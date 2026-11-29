@@ -177,3 +177,173 @@ def test_sinal_minimo_cliente_evita_classificacao_prematura():
     assert has_sufficient_customer_signal("Sou dentista e gostaria de saber o valor da lupa") is True
     assert has_sufficient_customer_signal("qto tempo leva para uma lupa ficar pronta?") is True
 
+
+def test_extract_message_media_identifica_audio_foto_video_e_ignora_pdf():
+    from bioma_api.lead_classifier import extract_message_media
+
+    voice_msg = {
+        "id": "m-audio-1",
+        "type": "incoming",
+        "message_type": "voice",
+        "attachment": {"type": "voice", "link": "https://cdn.example.com/audio.ogg", "file_name": "voice.ogg"},
+    }
+    photo_msg = {
+        "id": "m-img-1",
+        "type": "incoming",
+        "attachment": {"type": "picture", "link": "https://cdn.example.com/foto.jpg", "file_name": "foto.jpg"},
+    }
+    video_file_msg = {
+        "id": "m-vid-1",
+        "type": "incoming",
+        "attachment": {"type": "file", "link": "https://cdn.example.com/defeito.mp4", "file_name": "defeito.mp4"},
+    }
+    pdf_msg = {
+        "id": "m-pdf-1",
+        "type": "incoming",
+        "attachment": {"type": "file", "link": "https://cdn.example.com/catalogo.pdf", "file_name": "catalogo.pdf"},
+    }
+    text_only_msg = {"id": "m-txt-1", "type": "incoming", "text": "Olá"}
+
+    audio = extract_message_media(voice_msg)
+    assert audio is not None and audio.kind == "audio" and audio.mime_type == "audio/ogg" and audio.key == "m-audio-1"
+
+    photo = extract_message_media(photo_msg)
+    assert photo is not None and photo.kind == "image" and photo.mime_type == "image/jpeg"
+
+    video = extract_message_media(video_file_msg)
+    assert video is not None and video.kind == "video" and video.mime_type == "video/mp4"
+
+    assert extract_message_media(pdf_msg) is None
+    assert extract_message_media(text_only_msg) is None
+
+
+def test_build_state_injeta_midia_apenas_do_cliente_e_classifica_audio_sem_texto():
+    from bioma_api.lead_classifier import has_sufficient_customer_signal
+
+    messages = [
+        {
+            "id": "m1",
+            "type": "incoming",
+            "text": "",
+            "created_at": 1,
+            "attachment": {"type": "voice", "link": "https://cdn.example.com/a1.ogg"},
+        },
+        {
+            "id": "m2",
+            "type": "outgoing",
+            "text": "Segue nosso catálogo",
+            "created_at": 2,
+            "attachment": {"type": "picture", "link": "https://cdn.example.com/banner.png"},
+        },
+        {
+            "id": "m3",
+            "type": "incoming",
+            "text": "Segue foto",
+            "created_at": 3,
+            "attachment": {"type": "picture", "link": "https://cdn.example.com/foto.jpg"},
+        },
+    ]
+    media_texts = {
+        "m1": "Olá, sou dentista em Belo Horizonte e quero saber o preço da lupa Galileana",
+        "m2": "Ignorar foto do atendente",
+        "m3": "Print de catálogo mostrando lupa Galileana",
+    }
+    transcript, customer = build_state(messages, media_texts)
+
+    assert "Cliente: [áudio]: Olá, sou dentista em Belo Horizonte e quero saber o preço da lupa Galileana" in transcript
+    assert "Ignorar foto do atendente" not in transcript
+    assert "Cliente: Segue foto [foto]: Print de catálogo mostrando lupa Galileana" in transcript
+    assert has_sufficient_customer_signal(customer) is True
+
+    decisions = classify_with_rules(customer, "11999998888", SPECS)
+    assert decisions["segmento"]["values"] == ["Dental"]
+    assert decisions["produto"]["values"] == ["Galileana"]
+    assert decisions["solicitacao"]["values"] == ["Preço"]
+    assert decisions["uf"] == {"values": ["MG"], "confidence": 0.95, "source": "texto"}
+
+
+def test_extract_media_with_gemini_monta_payload_e_extrai_texto(monkeypatch):
+    from unittest.mock import MagicMock
+    from bioma_api import lead_classifier
+
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        res = MagicMock()
+        res.raise_for_status = lambda: None
+        res.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "Sou médico cirurgião em SP."}]}}]
+        }
+        return res
+
+    monkeypatch.setattr(lead_classifier.httpx, "post", fake_post)
+    out = lead_classifier.extract_media_with_gemini(b"audio-bytes", "audio/ogg", "audio", "key-123", "gemini-2.5-flash")
+
+    assert out == "Sou médico cirurgião em SP."
+    assert "gemini-2.5-flash:generateContent" in captured["url"]
+    assert captured["headers"]["x-goog-api-key"] == "key-123"
+    inline = captured["json"]["contents"][0]["parts"][1]["inline_data"]
+    assert inline["mime_type"] == "audio/ogg"
+
+
+def test_enrich_customer_media_cache_skip_e_sem_chave(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    messages = [
+        {"id": "att-1", "type": "outgoing", "created_at": 10, "attachment": {"type": "voice", "link": "https://a.kommo.com/1.ogg"}},
+        {"id": "cached-1", "type": "incoming", "created_at": 20, "attachment": {"type": "voice", "link": "https://a.kommo.com/2.ogg"}},
+        {"id": "big-1", "type": "incoming", "created_at": 30, "attachment": {"type": "video", "link": "https://a.kommo.com/3.mp4"}},
+        {"id": "new-1", "type": "incoming", "created_at": 40, "attachment": {"type": "picture", "link": "https://a.kommo.com/4.jpg"}},
+    ]
+
+    monkeypatch.setattr(kommo_portal, "connect", MagicMock())
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_media_transcriptions",
+        lambda _conn, _org, _keys: {"cached-1": {"status": "ok", "extracted_text": "Texto em cache"}},
+    )
+    upserts = []
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "upsert_media_transcription",
+        lambda _conn, _org, key, lead_id, kind, mime, fname, txt, status, err=None: upserts.append((key, status, txt, err)),
+    )
+
+    # 1. Sem GEMINI_API_KEY: retorna cache e não baixa novas mídias
+    monkeypatch.setattr(
+        kommo_portal,
+        "get_settings",
+        lambda: SimpleNamespace(gemini_api_key=None, media_extraction_model="gemini-2.5-flash", media_max_bytes=100, media_max_items_per_lead=6),
+    )
+    download_calls = []
+    monkeypatch.setattr(kommo_portal, "_download_customer_media", lambda *args: download_calls.append(args))
+    res_no_key = kommo_portal._enrich_customer_media(org_id, MagicMock(), 999, messages)
+    assert res_no_key == {"cached-1": "Texto em cache"}
+    assert download_calls == []
+
+    # 2. Com GEMINI_API_KEY: pula vídeo grande, extrai imagem nova, ignora anexo do atendente
+    monkeypatch.setattr(
+        kommo_portal,
+        "get_settings",
+        lambda: SimpleNamespace(gemini_api_key="gem-key", media_extraction_model="gemini-2.5-flash", media_max_bytes=100, media_max_items_per_lead=6),
+    )
+    monkeypatch.setattr(
+        kommo_portal,
+        "_download_customer_media",
+        lambda _api, media, _max: (None, None, "skipped_too_large") if media.key == "big-1" else (b"img", "image/jpeg", None),
+    )
+    monkeypatch.setattr(kommo_portal.lead_classifier, "extract_media_with_gemini", lambda *_args: "Foto de lupa quebrada")
+
+    res_with_key = kommo_portal._enrich_customer_media(org_id, MagicMock(), 999, messages)
+    assert res_with_key == {"cached-1": "Texto em cache", "new-1": "Foto de lupa quebrada"}
+    assert ("big-1", "skipped", None, "skipped_too_large") in upserts
+    assert ("new-1", "ok", "Foto de lupa quebrada", None) in upserts
+    assert all(item[0] != "att-1" for item in upserts)
+

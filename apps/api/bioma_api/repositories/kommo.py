@@ -396,3 +396,51 @@ def touch_webhook(conn, organization_id: UUID) -> None:
         "update kommo_webhooks set last_event_at = now(), events_received = events_received + 1 where organization_id = %s",
         (organization_id,),
     )
+
+
+def get_media_transcriptions(conn, organization_id: UUID, message_keys: list[str]) -> dict[str, dict]:
+    if not message_keys:
+        return {}
+    rows = conn.execute(
+        """
+        select message_key, media_kind, extracted_text, status
+        from kommo_media_transcriptions
+        where organization_id = %s
+          and message_key = any(%s)
+          and status in ('ok', 'skipped')
+        """,
+        (organization_id, message_keys),
+    ).fetchall()
+    return {row["message_key"]: dict(row) for row in rows}
+
+
+def upsert_media_transcription(
+    conn,
+    organization_id: UUID,
+    message_key: str,
+    lead_id: int,
+    media_kind: str,
+    mime_type: str | None,
+    file_name: str | None,
+    extracted_text: str | None,
+    status: str,
+    error: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        insert into kommo_media_transcriptions (
+            organization_id, message_key, lead_id, media_kind, mime_type,
+            file_name, extracted_text, status, error
+        )
+        values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        on conflict (organization_id, message_key) do update set
+            media_kind = excluded.media_kind,
+            mime_type = excluded.mime_type,
+            file_name = excluded.file_name,
+            extracted_text = excluded.extracted_text,
+            status = excluded.status,
+            error = excluded.error,
+            created_at = now()
+        """,
+        (organization_id, message_key, lead_id, media_kind, mime_type, file_name, extracted_text, status, error),
+    )

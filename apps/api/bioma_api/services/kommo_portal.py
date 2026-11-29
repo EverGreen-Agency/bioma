@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import secrets
 import time
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
@@ -35,6 +37,8 @@ from bioma_api.repositories import client_hub as client_hub_repo
 from bioma_api.repositories import kommo as kommo_repo
 from bioma_api.services import kommo_crm
 from bioma_api.worker_bridge import _ensure_worker_in_path
+
+logger = logging.getLogger(__name__)
 
 DUPLICATE_TAG = "[DUPLICADO]"
 WEBHOOK_EVENTS = ["add_message", "add_lead"]
@@ -67,6 +71,7 @@ def _audit(conn, organization_id: UUID, event: str, metadata: dict) -> None:
 class KommoApi:
     def __init__(self, subdomain: str, token: str):
         self.subdomain = subdomain
+        self.token = token
         self._client = httpx.Client(
             base_url=f"https://{subdomain}.kommo.com",
             timeout=40,
@@ -119,9 +124,16 @@ def public_dashboard(slug: str, days: int) -> dict:
 
 def _engine_info() -> dict:
     settings = get_settings()
-    if settings.decision_model_api_key:
-        return {"engine": "modelo", "label": f"Modelo de decisão ({settings.decision_model_name}) + regras"}
-    return {"engine": "regras", "label": "Regras e DDD (sem chave de modelo de decisão)"}
+    base = (
+        {"engine": "modelo", "label": f"Modelo de decisão ({settings.decision_model_name}) + regras"}
+        if settings.decision_model_api_key
+        else {"engine": "regras", "label": "Regras e DDD (sem chave de modelo de decisão)"}
+    )
+    return {
+        **base,
+        "media_enabled": bool(settings.gemini_api_key),
+        "media_model": settings.media_extraction_model,
+    }
 
 
 def eg_status(slug: str) -> dict:
@@ -472,7 +484,166 @@ def _contact_phone(api: KommoApi, lead: dict) -> str | None:
     return None
 
 
-def _classify_lead(api: KommoApi, specs: list[lead_classifier.FieldSpec], lead_id: int, write: bool) -> dict:
+def _download_customer_media(
+    api: KommoApi,
+    media: lead_classifier.MediaAttachment,
+    max_bytes: int,
+) -> tuple[bytes | None, str | None, str | None]:
+    """Baixa mídia enviada pelo cliente respeitando teto de bytes e sem vazar token para CDNs."""
+    parsed = urlparse(media.url)
+    hostname = (parsed.hostname or "").lower()
+    headers = {"Authorization": f"Bearer {api.token}"} if hostname.endswith(".kommo.com") and getattr(api, "token", None) else {}
+
+    with httpx.Client(follow_redirects=True, timeout=30) as client:
+        with client.stream("GET", media.url, headers=headers) as response:
+            response.raise_for_status()
+            content_length = response.headers.get("content-length")
+            if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+                return None, None, "skipped_too_large"
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    return None, None, "skipped_too_large"
+                chunks.append(chunk)
+
+            raw_ct = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+            resolved_mime = raw_ct if raw_ct.startswith(("audio/", "image/", "video/")) else media.mime_type
+            return b"".join(chunks), resolved_mime, None
+
+
+def _enrich_customer_media(
+    organization_id: UUID | None,
+    api: KommoApi,
+    lead_id: int,
+    messages: list[dict],
+) -> dict[str, str]:
+    """Extrai texto de áudios, fotos e vídeos enviados pelo cliente com cache no Postgres."""
+    candidates: list[tuple[int, lead_classifier.MediaAttachment]] = []
+    for msg in messages:
+        if not lead_classifier.is_customer_message(msg):
+            continue
+        media = lead_classifier.extract_message_media(msg)
+        if media:
+            candidates.append((int(msg.get("created_at") or 0), media))
+    if not candidates:
+        return {}
+
+    settings = get_settings()
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    selected: list[lead_classifier.MediaAttachment] = []
+    seen_keys: set[str] = set()
+    for _ts, media in candidates:
+        if media.key in seen_keys:
+            continue
+        seen_keys.add(media.key)
+        selected.append(media)
+        if len(selected) >= settings.media_max_items_per_lead:
+            break
+
+    keys = [m.key for m in selected]
+    cached: dict[str, dict] = {}
+    if organization_id:
+        try:
+            with connect() as conn:
+                cached = kommo_repo.get_media_transcriptions(conn, organization_id, keys)
+        except Exception as exc:
+            logger.warning("Falha ao consultar cache kommo_media_transcriptions: %s", exc)
+
+    results: dict[str, str] = {}
+    to_process: list[lead_classifier.MediaAttachment] = []
+    for media in selected:
+        entry = cached.get(media.key)
+        if entry:
+            if entry.get("status") == "ok" and entry.get("extracted_text"):
+                results[media.key] = str(entry["extracted_text"])
+            continue
+        to_process.append(media)
+
+    if not to_process or not settings.gemini_api_key:
+        return results
+
+    for media in to_process:
+        try:
+            content, resolved_mime, skip_reason = _download_customer_media(api, media, settings.media_max_bytes)
+            if skip_reason or content is None:
+                if organization_id:
+                    try:
+                        with connect() as conn:
+                            kommo_repo.upsert_media_transcription(
+                                conn,
+                                organization_id,
+                                media.key,
+                                lead_id,
+                                media.kind,
+                                media.mime_type,
+                                media.file_name,
+                                None,
+                                "skipped",
+                                skip_reason,
+                            )
+                    except Exception as cache_exc:
+                        logger.warning("Falha ao gravar skip de mídia no cache: %s", cache_exc)
+                continue
+
+            mime = resolved_mime or media.mime_type or "application/octet-stream"
+            extracted = lead_classifier.extract_media_with_gemini(
+                content,
+                mime,
+                media.kind,
+                settings.gemini_api_key,
+                settings.media_extraction_model,
+            )
+            if extracted:
+                results[media.key] = extracted
+            if organization_id:
+                try:
+                    with connect() as conn:
+                        kommo_repo.upsert_media_transcription(
+                            conn,
+                            organization_id,
+                            media.key,
+                            lead_id,
+                            media.kind,
+                            mime,
+                            media.file_name,
+                            extracted,
+                            "ok",
+                            None,
+                        )
+                except Exception as cache_exc:
+                    logger.warning("Falha ao gravar transcrição de mídia no cache: %s", cache_exc)
+        except Exception as exc:
+            logger.warning("Falha ao processar mídia %s do lead %s: %s", media.key, lead_id, exc)
+            if organization_id:
+                try:
+                    with connect() as conn:
+                        kommo_repo.upsert_media_transcription(
+                            conn,
+                            organization_id,
+                            media.key,
+                            lead_id,
+                            media.kind,
+                            media.mime_type,
+                            media.file_name,
+                            None,
+                            "error",
+                            str(exc)[:200],
+                        )
+                except Exception:
+                    pass
+    return results
+
+
+def _classify_lead(
+    api: KommoApi,
+    specs: list[lead_classifier.FieldSpec],
+    lead_id: int,
+    write: bool,
+    organization_id: UUID | None = None,
+) -> dict:
     lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
     filled = {
         _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
@@ -484,7 +655,8 @@ def _classify_lead(api: KommoApi, specs: list[lead_classifier.FieldSpec], lead_i
     contact_id = main_contact.get("id") if main_contact else None
 
     messages = _lead_messages(api, lead_id, contact_id)
-    transcript, customer_text = lead_classifier.build_state(messages)
+    media_texts = _enrich_customer_media(organization_id, api, lead_id, messages)
+    transcript, customer_text = lead_classifier.build_state(messages, media_texts)
     phone = _contact_phone(api, lead)
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
@@ -565,7 +737,7 @@ def _cached_field_specs(api: KommoApi, org_id: UUID) -> list[lead_classifier.Fie
 
 def _classify_and_store(org_id: UUID, api: KommoApi, specs, lead_id: int, write: bool, trigger: str) -> dict:
     try:
-        result = _classify_lead(api, specs, lead_id, write)
+        result = _classify_lead(api, specs, lead_id, write, organization_id=org_id)
         error = result.get("model_error")
     except httpx.HTTPError as exc:
         detail = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]

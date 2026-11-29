@@ -15,9 +15,14 @@ O classificador nunca escolhe um valor que não seja opção do campo no Kommo.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import mimetypes
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -263,22 +268,208 @@ def is_customer_message(message: dict[str, Any]) -> bool:
     return False
 
 
-def build_state(messages: list[dict[str, Any]]) -> tuple[str, str]:
+_AUDIO_EXTS = {".ogg", ".oga", ".opus", ".mp3", ".wav", ".m4a", ".aac", ".amr", ".flac"}
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif"}
+_VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".webm"}
+_MEDIA_LABEL = {"audio": "áudio", "image": "foto", "video": "vídeo"}
+_DEFAULT_MIME = {"audio": "audio/ogg", "image": "image/jpeg", "video": "video/mp4"}
+
+_MEDIA_PROMPTS = {
+    "audio": (
+        "Transcreva fielmente em português o que o cliente falou neste áudio de atendimento comercial. "
+        "Retorne apenas a transcrição, sem comentários extras. Se estiver inaudível ou sem fala, retorne vazio."
+    ),
+    "image": (
+        "Descreva objetivamente em até 2 frases curtas em português o que aparece nesta imagem enviada por um "
+        "cliente de lupas cirúrgicas/odontológicas (ex.: modelo de lupa, print de catálogo/anúncio, peça danificada, "
+        "especialidade ou texto visível). Não invente detalhes."
+    ),
+    "video": (
+        "Resuma objetivamente em até 3 frases curtas em português o que o cliente fala e mostra neste vídeo "
+        "(transcrição de falas relevantes e elementos visuais como produto, modelo ou defeito). Não invente detalhes."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class MediaAttachment:
+    """Anexo de mídia (áudio, foto ou vídeo) associado a uma mensagem do chat."""
+
+    key: str
+    kind: str  # "audio" | "image" | "video"
+    url: str
+    mime_type: str | None
+    file_name: str | None
+
+
+def message_media_key(
+    message: dict[str, Any],
+    url: str = "",
+    kind: str = "",
+    file_name: str | None = None,
+) -> str:
+    msg_id = message.get("id") or message.get("uid")
+    if msg_id:
+        return str(msg_id)
+    base = f"{message.get('created_at') or ''}|{kind}|{file_name or ''}|{url.split('?', 1)[0]}"
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()[:32]
+
+
+def _classify_media_kind(raw_type: str, mime_type: str | None, file_name: str | None, url: str) -> str | None:
+    norm_type = raw_type.strip().lower()
+    if norm_type in ("voice", "audio", "voice_note"):
+        return "audio"
+    if norm_type in ("picture", "image", "photo", "sticker"):
+        return "image"
+    if norm_type in ("video", "video_note"):
+        return "video"
+
+    norm_mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    if norm_mime.startswith("audio/"):
+        return "audio"
+    if norm_mime.startswith("image/"):
+        return "image"
+    if norm_mime.startswith("video/"):
+        return "video"
+
+    for candidate in (file_name or "", urlparse(url).path):
+        ext = PurePosixPath(candidate.lower()).suffix
+        if ext in _AUDIO_EXTS:
+            return "audio"
+        if ext in _IMAGE_EXTS:
+            return "image"
+        if ext in _VIDEO_EXTS:
+            return "video"
+    return None
+
+
+def _media_candidates(message: dict[str, Any]) -> list[tuple[str, str, str | None, str | None]]:
+    items: list[tuple[str, str, str | None, str | None]] = []
+    msg_type = str(message.get("message_type") or message.get("type") or "")
+
+    attachment = message.get("attachment")
+    if isinstance(attachment, dict):
+        url = str(attachment.get("link") or attachment.get("url") or "").strip()
+        items.append((
+            url,
+            str(attachment.get("type") or msg_type),
+            attachment.get("mime_type"),
+            attachment.get("file_name") or attachment.get("name"),
+        ))
+
+    attachments = message.get("attachments")
+    if isinstance(attachments, list):
+        for att in attachments:
+            if not isinstance(att, dict):
+                continue
+            url = str(att.get("link") or att.get("url") or "").strip()
+            items.append((
+                url,
+                str(att.get("type") or msg_type),
+                att.get("mime_type"),
+                att.get("file_name") or att.get("name"),
+            ))
+
+    media_url = message.get("media")
+    if isinstance(media_url, str) and media_url.strip():
+        items.append((media_url.strip(), msg_type, message.get("mime_type"), message.get("file_name")))
+
+    return items
+
+
+def extract_message_media(message: dict[str, Any]) -> MediaAttachment | None:
+    """Extrai o primeiro anexo de áudio, foto ou vídeo suportado de uma mensagem do Kommo."""
+    for url, raw_type, mime_type, file_name in _media_candidates(message):
+        if not url.startswith(("http://", "https://")):
+            continue
+        kind = _classify_media_kind(raw_type, mime_type, file_name, url)
+        if not kind:
+            continue
+        resolved_mime = (mime_type or "").split(";", 1)[0].strip().lower() or None
+        if not resolved_mime:
+            guessed, _ = mimetypes.guess_type(file_name or url.split("?", 1)[0])
+            if guessed and guessed.startswith(f"{kind}/"):
+                resolved_mime = guessed
+            else:
+                resolved_mime = _DEFAULT_MIME[kind]
+        return MediaAttachment(
+            key=message_media_key(message, url=url, kind=kind, file_name=file_name),
+            kind=kind,
+            url=url,
+            mime_type=resolved_mime,
+            file_name=file_name,
+        )
+    return None
+
+
+def extract_media_with_gemini(
+    content: bytes,
+    mime_type: str,
+    media_kind: str,
+    api_key: str,
+    model: str = "gemini-2.5-flash",
+) -> str:
+    """Transcreve áudio ou resume foto/vídeo via API REST do Gemini sem dependências extras."""
+    prompt = _MEDIA_PROMPTS.get(media_kind, _MEDIA_PROMPTS["image"])
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(content).decode("ascii")}},
+                ]
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 400},
+    }
+    response = httpx.post(
+        endpoint,
+        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=45,
+    )
+    response.raise_for_status()
+    candidates = response.json().get("candidates") or []
+    if not candidates:
+        return ""
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    texts = [str(part.get("text") or "").strip() for part in parts if isinstance(part, dict) and part.get("text")]
+    return " ".join(texts).strip()
+
+
+def build_state(
+    messages: list[dict[str, Any]],
+    media_texts: dict[str, str] | None = None,
+) -> tuple[str, str]:
     """Devolve (transcrição para o modelo, só as falas do cliente para as regras).
 
-    Corta pelo meio quando a conversa é longa: o começo diz o que o cliente quer,
-    o fim diz no que deu.
+    Quando `media_texts` é informado, injeta transcrições/descrições de áudio, foto e vídeo
+    apenas nas mensagens do cliente. Corta pelo meio quando a conversa é longa.
     """
     lines = []
     customer = []
     for message in sorted(messages, key=lambda m: m.get("created_at") or 0):
         text = (message.get("text") or "").strip()
-        if not text:
-            continue
         incoming = is_customer_message(message)
-        lines.append(f"{'Cliente' if incoming else 'Atendente'}: {text}")
+
+        media_extracted = ""
+        media_segment = ""
+        if incoming and media_texts:
+            media = extract_message_media(message)
+            if media:
+                media_extracted = (media_texts.get(media.key) or "").strip()
+                if media_extracted:
+                    media_segment = f"[{_MEDIA_LABEL[media.kind]}]: {media_extracted}"
+
+        combined_line = " ".join(part for part in (text, media_segment) if part).strip()
+        if not combined_line:
+            continue
+        lines.append(f"{'Cliente' if incoming else 'Atendente'}: {combined_line}")
         if incoming:
-            customer.append(text)
+            raw_customer = " ".join(part for part in (text, media_extracted) if part).strip()
+            if raw_customer:
+                customer.append(raw_customer)
     transcript = "\n".join(lines)
     if len(transcript) > _STATE_BUDGET:
         head = transcript[: int(_STATE_BUDGET * 0.6)]

@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     decision_model_url: str = "https://api.typesafe.ai/v1/systemone"
     decision_model_api_key: str | None = None
     decision_model_name: str = "jev-latest"
+    # Extração de mídia de mensagens do cliente no Kommo (áudio, foto, vídeo curto -> texto para Laya AI).
+    # Usa a API REST do Gemini via httpx (sem novas dependências). Sem chave, ignora anexos graciosamente.
+    gemini_api_key: str | None = Field(
+        default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    )
+    media_extraction_model: str = "gemini-2.5-flash"
+    media_max_bytes: int = 12 * 1024 * 1024  # 12 MB teto seguro para inline_data
+    media_max_items_per_lead: int = 6
 
     @field_validator("secret_encryption_key")
     @classmethod
