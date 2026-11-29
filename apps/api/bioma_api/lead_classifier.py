@@ -587,5 +587,8 @@ def payload_for_kommo(decisions: dict[str, dict[str, Any]], specs: list[FieldSpe
         if not spec or key in already_filled:
             continue
         values = decision["values"] if spec.multiple else decision["values"][:1]
-        payload.append({"field_id": spec.field_id, "values": [{"enum_id": spec.options[value]} for value in values]})
+        enum_items = [{"enum_id": spec.options[value]} for value in values if value in spec.options]
+        if not enum_items:
+            continue
+        payload.append({"field_id": spec.field_id, "values": enum_items})
     return payload

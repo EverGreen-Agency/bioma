@@ -444,3 +444,97 @@ def upsert_media_transcription(
         """,
         (organization_id, message_key, lead_id, media_kind, mime_type, file_name, extracted_text, status, error),
     )
+
+
+def upsert_classification_feedback(
+    conn,
+    organization_id: UUID,
+    lead_id: int,
+    field_key: str,
+    predicted_values: list[str],
+    predicted_confidence: float | None,
+    predicted_source: str | None,
+    corrected_values: list[str],
+    is_false_positive: bool,
+    transcript_excerpt: str | None,
+    note: str | None,
+) -> None:
+    conn.execute(
+        """
+        insert into kommo_classification_feedback (
+            organization_id, lead_id, field_key, predicted_values, predicted_confidence,
+            predicted_source, corrected_values, is_false_positive, transcript_excerpt, note
+        )
+        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        on conflict (organization_id, lead_id, field_key) do update set
+            predicted_values = excluded.predicted_values,
+            predicted_confidence = excluded.predicted_confidence,
+            predicted_source = excluded.predicted_source,
+            corrected_values = excluded.corrected_values,
+            is_false_positive = excluded.is_false_positive,
+            transcript_excerpt = coalesce(excluded.transcript_excerpt, kommo_classification_feedback.transcript_excerpt),
+            note = excluded.note,
+            created_at = now()
+        """,
+        (
+            organization_id,
+            lead_id,
+            field_key,
+            Jsonb(predicted_values),
+            predicted_confidence,
+            predicted_source,
+            Jsonb(corrected_values),
+            is_false_positive,
+            transcript_excerpt,
+            note,
+        ),
+    )
+
+
+def update_lead_classification_fields(
+    conn,
+    organization_id: UUID,
+    lead_id: int,
+    fields: dict,
+    new_status: str | None = None,
+) -> None:
+    if new_status is not None:
+        conn.execute(
+            """
+            update kommo_lead_classifications
+            set fields = %s, status = %s, classified_at = now()
+            where organization_id = %s and lead_id = %s
+            """,
+            (Jsonb(fields), new_status, organization_id, lead_id),
+        )
+    else:
+        conn.execute(
+            """
+            update kommo_lead_classifications
+            set fields = %s, classified_at = now()
+            where organization_id = %s and lead_id = %s
+            """,
+            (Jsonb(fields), organization_id, lead_id),
+        )
+
+
+def count_classification_feedback(conn, organization_id: UUID) -> int:
+    row = conn.execute(
+        "select count(*) as total from kommo_classification_feedback where organization_id = %s",
+        (organization_id,),
+    ).fetchone()
+    return int(row["total"]) if row else 0
+
+
+def list_classification_feedback(conn, organization_id: UUID, limit: int = 5000):
+    return conn.execute(
+        """
+        select id, lead_id, field_key, predicted_values, predicted_confidence,
+               predicted_source, corrected_values, is_false_positive, transcript_excerpt, note, created_at
+        from kommo_classification_feedback
+        where organization_id = %s
+        order by created_at desc
+        limit %s
+        """,
+        (organization_id, limit),
+    ).fetchall()

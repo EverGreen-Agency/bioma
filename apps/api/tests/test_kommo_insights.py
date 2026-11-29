@@ -128,3 +128,58 @@ def test_sem_leads_devolve_painel_vazio_sem_quebrar():
     assert dashboard["timeline"] == []
     assert dashboard["totals"]["last_lead_at"] is None
     assert dashboard["pipelines"][0]["leads"] == 0
+
+
+def test_exclui_contatos_internos_e_tags_de_teste_do_dashboard():
+    from bioma_api.univet_internal_contacts import match_internal_contact
+
+    # Telefones da planilha da Bruna com e sem 9º dígito
+    assert match_internal_contact(["+55 11 95038-2748"])["name"] == "BRUNO LUPAS"
+    assert match_internal_contact(["31 99672-3305"])["name"] == "CARLOS"
+    assert match_internal_contact(["4792320266"])["name"] == "PAULO"
+    assert match_internal_contact(["11 99999-0000"]) is None
+
+    interno_planilha = compact_lead(
+        {
+            "id": 101,
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": WON_STATUS_ID,
+            "price": 15000,
+            "_embedded": {
+                "contacts": [{"custom_fields_values": [{"field_code": "PHONE", "values": [{"value": "+55 11 92050-8321"}]}]}],
+                "tags": [],
+            },
+        }
+    )
+    interno_tag = compact_lead(
+        {
+            "id": 102,
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": 10,
+            "price": 0,
+            "_embedded": {"tags": [{"name": "UNIVET_INTERNO"}]},
+        }
+    )
+    teste_tag = compact_lead(
+        {
+            "id": 103,
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": 10,
+            "price": 0,
+            "_embedded": {"tags": [{"name": "TESTE_EG"}]},
+        }
+    )
+    cliente_real = raw_lead(104, 1, status_id=WON_STATUS_ID, price=12000)
+
+    dashboard = build_dashboard([interno_planilha, interno_tag, teste_tag, cliente_real], PIPELINES, 30, NOW)
+    assert dashboard["totals"]["leads"] == 1
+    assert dashboard["totals"]["leads_all_time"] == 1
+    assert dashboard["totals"]["won"] == 1
+    assert dashboard["totals"]["won_value"] == 12000.0
+    assert dashboard["totals"]["excluded_internal"] == 3

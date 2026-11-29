@@ -2272,6 +2272,38 @@ button.uvBarListRow:hover {
   color: #fff;
 }
 
+.uvSourceTag.humano {
+  background: #9333ea;
+  color: #fff;
+}
+
+.uvFeedbackEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--uv-surface);
+  border: 1px solid var(--uv-line-strong);
+  margin-top: 4px;
+}
+
+.uvFeedbackSelect {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--uv-line-strong);
+  background: var(--uv-surface-2);
+  color: var(--uv-text);
+  font-size: 12px;
+}
+
+.uvFeedbackChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
 .uvVerdict.sugerido {
   color: #38bdf8;
   background: rgba(56, 189, 248, 0.12);

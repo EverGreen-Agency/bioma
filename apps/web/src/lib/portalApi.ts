@@ -158,10 +158,40 @@ export type EgClassificationField = {
   label: string;
   values: string[];
   confidence: number;
-  source: "modelo" | "regra" | "ddd" | "texto";
+  source: "modelo" | "regra" | "ddd" | "texto" | "humano";
   already_filled: boolean;
   written: boolean;
-  status?: "sugerido" | "gravado" | "mantido";
+  corrected?: boolean;
+  is_false_positive?: boolean;
+  original_values?: string[];
+  status?: "sugerido" | "gravado" | "mantido" | "corrigido_falso_positivo";
+};
+
+export type EgFieldOptionSpec = {
+  key: string;
+  label: string;
+  multiple: boolean;
+  options: string[];
+};
+
+export type EgInternalContactMatch = {
+  contact_id: number;
+  kommo_name: string;
+  sheet_name: string;
+  phone_masked: string;
+  has_tag: boolean;
+  lead_ids: number[];
+  leads_missing_tag_ids: number[];
+};
+
+export type EgInternalContactsScan = {
+  internal_list_size: number;
+  contacts_scanned: number;
+  matched_contacts: number;
+  contacts_missing_tag: number;
+  linked_leads_total: number;
+  leads_missing_tag: number;
+  matches: EgInternalContactMatch[];
 };
 
 export type EgClassificationResults = {
@@ -170,6 +200,7 @@ export type EgClassificationResults = {
     suggested?: number;
     written_leads?: number;
     waiting_customer?: number;
+    feedback_count?: number;
   };
   page: number;
   page_size: number;
@@ -285,5 +316,36 @@ export const portalApi = {
     portalRequest<{ status: string; config: { google_ads_id: string | null; meta_ads_id: string | null; google_ads_status: string; meta_ads_status: string } }>(
       `/portal-api/${slug}/eg/ads-config`,
       { method: "POST", key, body: payload }
+    ),
+
+  classificationFieldOptions: (slug: string, key: string) =>
+    portalRequest<{ fields: EgFieldOptionSpec[] }>(`/portal-api/${slug}/eg/classification/field-options`, { key }),
+
+  submitClassificationFeedback: (
+    slug: string,
+    key: string,
+    leadId: number,
+    payload: { field_key: string; corrected_values: string[]; is_false_positive?: boolean; note?: string },
+  ) =>
+    portalRequest<{ status: string; lead_id: number; field_key: string; feedback_count: number; fields: EgClassificationField[] }>(
+      `/portal-api/${slug}/eg/classification/leads/${leadId}/feedback`,
+      { method: "POST", key, body: payload },
+    ),
+
+  downloadClassificationFeedback: async (slug: string, key: string) => {
+    const headers: Record<string, string> = {};
+    if (key) headers.Authorization = `Portal ${key}`;
+    const res = await fetch(`${apiBaseUrl}/portal-api/${slug}/eg/classification/feedback/export`, { headers });
+    if (!res.ok) throw new PortalError(`Erro ${res.status}`, res.status);
+    return res.text();
+  },
+
+  scanInternalContacts: (slug: string, key: string) =>
+    portalRequest<EgInternalContactsScan>(`/portal-api/${slug}/eg/internal-contacts/scan`, { method: "POST", key }),
+
+  applyInternalTags: (slug: string, key: string) =>
+    portalRequest<{ status: string; contacts_tagged: number; leads_tagged: number; errors: string[] }>(
+      `/portal-api/${slug}/eg/internal-contacts/apply-tags`,
+      { method: "POST", key },
     ),
 };

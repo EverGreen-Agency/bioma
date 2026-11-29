@@ -15,6 +15,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
+from bioma_api.univet_internal_contacts import is_internal_lead
+
 WON_STATUS_ID = 142
 LOST_STATUS_ID = 143
 
@@ -105,6 +107,11 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
                         emails.append(clean_email)
 
     loss_reasons = (lead.get("_embedded") or {}).get("loss_reason") or []
+    tags = [
+        str(t.get("name")).strip()
+        for t in ((lead.get("_embedded") or {}).get("tags") or [])
+        if isinstance(t, dict) and t.get("name")
+    ]
     return {
         "id": lead.get("id"),
         "created_at": lead.get("created_at") or 0,
@@ -114,6 +121,7 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
         "status_id": lead.get("status_id"),
         "price": lead.get("price") or 0,
         "loss_reason": (loss_reasons[0].get("name") if loss_reasons else None),
+        "tags": list(dict.fromkeys(tags)),
         "dims": dims,
         "has_visit": has_visit,
         "utm": utm,
@@ -167,11 +175,13 @@ def build_dashboard(
     now_ts: float,
 ) -> dict[str, Any]:
     """Monta o painel para os leads criados nos últimos `days` dias (0 = todo o histórico)."""
+    external_leads = [lead for lead in leads if not is_internal_lead(lead)]
+    excluded_internal_count = len(leads) - len(external_leads)
     window_start = now_ts - days * 86400 if days > 0 else 0
     previous_start = window_start - days * 86400 if days > 0 else 0
-    scoped = [lead for lead in leads if lead["created_at"] >= window_start]
+    scoped = [lead for lead in external_leads if lead["created_at"] >= window_start]
     previous = (
-        [lead for lead in leads if previous_start <= lead["created_at"] < window_start] if days > 0 else []
+        [lead for lead in external_leads if previous_start <= lead["created_at"] < window_start] if days > 0 else []
     )
     total = len(scoped)
 
@@ -272,7 +282,7 @@ def build_dashboard(
     return {
         "period_days": days,
         "totals": {
-            "leads_all_time": len(leads),
+            "leads_all_time": len(external_leads),
             "leads": total,
             "leads_previous": len(previous) if days > 0 else None,
             "open": total - len(won) - len(lost),
@@ -283,10 +293,11 @@ def build_dashboard(
                 sum(lead["price"] for lead in scoped if _stage_kind(lead["status_id"]) == "open")
             ),
             "with_visit": sum(1 for lead in scoped if lead["has_visit"]),
-            "last_lead_at": max((lead["created_at"] for lead in leads), default=None),
-            "last_activity_at": max((lead["updated_at"] for lead in leads), default=None),
+            "last_lead_at": max((lead["created_at"] for lead in external_leads), default=None),
+            "last_activity_at": max((lead["updated_at"] for lead in external_leads), default=None),
             "stale_open": len(stale_ids),
             "without_rep": sum(1 for lead in scoped if not lead["dims"].get("representante")),
+            "excluded_internal": excluded_internal_count,
         },
         "stale_after_days": STALE_AFTER_DAYS,
         "reps": reps,
