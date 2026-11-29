@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, CircleDashed, Edit3, Lock, Unlock } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Edit3, Lock, Unlock } from "lucide-react";
 import { fmtInt, fmtPct } from "../../data/univet/univetPortalData";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import { portalApi, type EgStatus } from "../../lib/portalApi";
@@ -251,18 +251,61 @@ export function ConnectionsChecklist({
     },
   ];
   const done = items.filter((item) => item.on).length;
+  const [isExpanded, setIsExpanded] = useState(false);
 
   return (
-    <section className="uvCard">
-      <div className="uvCardHeader">
+    <section className="uvCard" style={{ padding: isExpanded ? "22px 24px 24px" : "18px 24px", transition: "padding 0.2s ease" }}>
+      <div
+        className="uvCardHeader"
+        onClick={() => setIsExpanded((prev) => !prev)}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          cursor: "pointer",
+          userSelect: "none",
+          marginBottom: isExpanded ? 16 : 0,
+        }}
+        title={isExpanded ? "Clique para recolher o card" : "Clique para expandir o card"}
+      >
         <div>
           <h3 className="uvCardTitle">Conexões do painel e Mídia Paga</h3>
           <p className="uvCardSubtitle">
             {done} de {items.length} prontas. Cada conexão destrava um bloco da apresentação e do BI.
           </p>
         </div>
+        <button
+          type="button"
+          className="uvBtnGhost"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 12,
+            fontWeight: 600,
+            padding: "5px 12px",
+            borderRadius: 6,
+            color: "var(--uv-accent-ink)",
+            border: "1px solid var(--uv-line)",
+            background: "var(--uv-surface-2)",
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsExpanded((prev) => !prev);
+          }}
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? "Recolher conexões" : "Expandir conexões"}
+        >
+          <span>{isExpanded ? "Recolher" : "Expandir"}</span>
+          {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
       </div>
-      <ul className="uvChecklist">
+
+      {isExpanded && (
+        <>
+          <ul className="uvChecklist">
         {items.map((item) => (
           <li key={item.name} className={item.on ? "uvChecklistOn" : undefined}>
             <span className="uvChecklistIcon">{item.on ? <CheckCircle2 size={15} /> : <CircleDashed size={15} />}</span>
@@ -422,6 +465,8 @@ export function ConnectionsChecklist({
           </div>
         )}
       </div>
+        </>
+      )}
     </section>
   );
 }

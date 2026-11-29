@@ -26,6 +26,7 @@ class KommoDashboardTotals(BaseModel):
     last_activity_at: int | None
     stale_open: int = 0
     without_rep: int = 0
+    excluded_internal: int = 0
 
 
 class KommoUfCount(BaseModel):

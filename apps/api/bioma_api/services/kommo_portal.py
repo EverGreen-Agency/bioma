@@ -19,15 +19,18 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
+import logging
 import secrets
 import time
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, status
 
-from bioma_api import kommo_insights, lead_classifier
+from bioma_api import kommo_insights, lead_classifier, univet_internal_contacts
 from bioma_api.config import get_settings
 from bioma_api.crypto import decrypt_secret, encrypt_secret, require_encryption_configured
 from bioma_api.db import connect
@@ -35,6 +38,8 @@ from bioma_api.repositories import client_hub as client_hub_repo
 from bioma_api.repositories import kommo as kommo_repo
 from bioma_api.services import kommo_crm
 from bioma_api.worker_bridge import _ensure_worker_in_path
+
+logger = logging.getLogger(__name__)
 
 DUPLICATE_TAG = "[DUPLICADO]"
 WEBHOOK_EVENTS = ["add_message", "add_lead"]
@@ -67,6 +72,7 @@ def _audit(conn, organization_id: UUID, event: str, metadata: dict) -> None:
 class KommoApi:
     def __init__(self, subdomain: str, token: str):
         self.subdomain = subdomain
+        self.token = token
         self._client = httpx.Client(
             base_url=f"https://{subdomain}.kommo.com",
             timeout=40,
@@ -119,9 +125,16 @@ def public_dashboard(slug: str, days: int) -> dict:
 
 def _engine_info() -> dict:
     settings = get_settings()
-    if settings.decision_model_api_key:
-        return {"engine": "modelo", "label": f"Modelo de decisão ({settings.decision_model_name}) + regras"}
-    return {"engine": "regras", "label": "Regras e DDD (sem chave de modelo de decisão)"}
+    base = (
+        {"engine": "modelo", "label": f"Modelo de decisão ({settings.decision_model_name}) + regras"}
+        if settings.decision_model_api_key
+        else {"engine": "regras", "label": "Regras e DDD (sem chave de modelo de decisão)"}
+    )
+    return {
+        **base,
+        "media_enabled": bool(settings.gemini_api_key),
+        "media_model": settings.media_extraction_model,
+    }
 
 
 def eg_status(slug: str) -> dict:
@@ -472,7 +485,166 @@ def _contact_phone(api: KommoApi, lead: dict) -> str | None:
     return None
 
 
-def _classify_lead(api: KommoApi, specs: list[lead_classifier.FieldSpec], lead_id: int, write: bool) -> dict:
+def _download_customer_media(
+    api: KommoApi,
+    media: lead_classifier.MediaAttachment,
+    max_bytes: int,
+) -> tuple[bytes | None, str | None, str | None]:
+    """Baixa mídia enviada pelo cliente respeitando teto de bytes e sem vazar token para CDNs."""
+    parsed = urlparse(media.url)
+    hostname = (parsed.hostname or "").lower()
+    headers = {"Authorization": f"Bearer {api.token}"} if hostname.endswith(".kommo.com") and getattr(api, "token", None) else {}
+
+    with httpx.Client(follow_redirects=True, timeout=30) as client:
+        with client.stream("GET", media.url, headers=headers) as response:
+            response.raise_for_status()
+            content_length = response.headers.get("content-length")
+            if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+                return None, None, "skipped_too_large"
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    return None, None, "skipped_too_large"
+                chunks.append(chunk)
+
+            raw_ct = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+            resolved_mime = raw_ct if raw_ct.startswith(("audio/", "image/", "video/")) else media.mime_type
+            return b"".join(chunks), resolved_mime, None
+
+
+def _enrich_customer_media(
+    organization_id: UUID | None,
+    api: KommoApi,
+    lead_id: int,
+    messages: list[dict],
+) -> dict[str, str]:
+    """Extrai texto de áudios, fotos e vídeos enviados pelo cliente com cache no Postgres."""
+    candidates: list[tuple[int, lead_classifier.MediaAttachment]] = []
+    for msg in messages:
+        if not lead_classifier.is_customer_message(msg):
+            continue
+        media = lead_classifier.extract_message_media(msg)
+        if media:
+            candidates.append((int(msg.get("created_at") or 0), media))
+    if not candidates:
+        return {}
+
+    settings = get_settings()
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    selected: list[lead_classifier.MediaAttachment] = []
+    seen_keys: set[str] = set()
+    for _ts, media in candidates:
+        if media.key in seen_keys:
+            continue
+        seen_keys.add(media.key)
+        selected.append(media)
+        if len(selected) >= settings.media_max_items_per_lead:
+            break
+
+    keys = [m.key for m in selected]
+    cached: dict[str, dict] = {}
+    if organization_id:
+        try:
+            with connect() as conn:
+                cached = kommo_repo.get_media_transcriptions(conn, organization_id, keys)
+        except Exception as exc:
+            logger.warning("Falha ao consultar cache kommo_media_transcriptions: %s", exc)
+
+    results: dict[str, str] = {}
+    to_process: list[lead_classifier.MediaAttachment] = []
+    for media in selected:
+        entry = cached.get(media.key)
+        if entry:
+            if entry.get("status") == "ok" and entry.get("extracted_text"):
+                results[media.key] = str(entry["extracted_text"])
+            continue
+        to_process.append(media)
+
+    if not to_process or not settings.gemini_api_key:
+        return results
+
+    for media in to_process:
+        try:
+            content, resolved_mime, skip_reason = _download_customer_media(api, media, settings.media_max_bytes)
+            if skip_reason or content is None:
+                if organization_id:
+                    try:
+                        with connect() as conn:
+                            kommo_repo.upsert_media_transcription(
+                                conn,
+                                organization_id,
+                                media.key,
+                                lead_id,
+                                media.kind,
+                                media.mime_type,
+                                media.file_name,
+                                None,
+                                "skipped",
+                                skip_reason,
+                            )
+                    except Exception as cache_exc:
+                        logger.warning("Falha ao gravar skip de mídia no cache: %s", cache_exc)
+                continue
+
+            mime = resolved_mime or media.mime_type or "application/octet-stream"
+            extracted = lead_classifier.extract_media_with_gemini(
+                content,
+                mime,
+                media.kind,
+                settings.gemini_api_key,
+                settings.media_extraction_model,
+            )
+            if extracted:
+                results[media.key] = extracted
+            if organization_id:
+                try:
+                    with connect() as conn:
+                        kommo_repo.upsert_media_transcription(
+                            conn,
+                            organization_id,
+                            media.key,
+                            lead_id,
+                            media.kind,
+                            mime,
+                            media.file_name,
+                            extracted,
+                            "ok",
+                            None,
+                        )
+                except Exception as cache_exc:
+                    logger.warning("Falha ao gravar transcrição de mídia no cache: %s", cache_exc)
+        except Exception as exc:
+            logger.warning("Falha ao processar mídia %s do lead %s: %s", media.key, lead_id, exc)
+            if organization_id:
+                try:
+                    with connect() as conn:
+                        kommo_repo.upsert_media_transcription(
+                            conn,
+                            organization_id,
+                            media.key,
+                            lead_id,
+                            media.kind,
+                            media.mime_type,
+                            media.file_name,
+                            None,
+                            "error",
+                            str(exc)[:200],
+                        )
+                except Exception:
+                    pass
+    return results
+
+
+def _classify_lead(
+    api: KommoApi,
+    specs: list[lead_classifier.FieldSpec],
+    lead_id: int,
+    write: bool,
+    organization_id: UUID | None = None,
+) -> dict:
     lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
     filled = {
         _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
@@ -484,7 +656,8 @@ def _classify_lead(api: KommoApi, specs: list[lead_classifier.FieldSpec], lead_i
     contact_id = main_contact.get("id") if main_contact else None
 
     messages = _lead_messages(api, lead_id, contact_id)
-    transcript, customer_text = lead_classifier.build_state(messages)
+    media_texts = _enrich_customer_media(organization_id, api, lead_id, messages)
+    transcript, customer_text = lead_classifier.build_state(messages, media_texts)
     phone = _contact_phone(api, lead)
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
@@ -565,7 +738,7 @@ def _cached_field_specs(api: KommoApi, org_id: UUID) -> list[lead_classifier.Fie
 
 def _classify_and_store(org_id: UUID, api: KommoApi, specs, lead_id: int, write: bool, trigger: str) -> dict:
     try:
-        result = _classify_lead(api, specs, lead_id, write)
+        result = _classify_lead(api, specs, lead_id, write, organization_id=org_id)
         error = result.get("model_error")
     except httpx.HTTPError as exc:
         detail = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]
@@ -785,10 +958,14 @@ def classification_results(slug: str, page: int, page_size: int) -> dict:
         config = kommo_repo.get_config_public(conn, org["id"])
         summary = kommo_repo.classification_summary(conn, org["id"])
         rows = kommo_repo.list_lead_classifications(conn, org["id"], page_size, (page - 1) * page_size)
+        try:
+            feedback_count = kommo_repo.count_classification_feedback(conn, org["id"])
+        except Exception:
+            feedback_count = 0
     labels = {key: label for key, label, _names in kommo_insights.DIMENSIONS}
     return {
         "subdomain": config["subdomain"] if config else None,
-        "summary": {**dict(summary), **_engine_info()},
+        "summary": {**dict(summary), **_engine_info(), "feedback_count": feedback_count},
         "page": page,
         "page_size": page_size,
         "results": [
@@ -1064,4 +1241,359 @@ def save_ads_config(slug: str, google_ads_id: str | None, meta_ads_id: str | Non
     }
     _ADS_FALLBACK_CACHE[slug] = updated_config
     return {"status": "ok", "config": updated_config}
+
+
+# --- Feedback Loop de Treino da Laya AI ---------------------------------------
+
+
+def classification_field_options(slug: str) -> dict:
+    """Retorna os campos configuráveis do classificador e suas opções reais do Kommo."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        api = _api(conn, org["id"])
+    try:
+        specs = _cached_field_specs(api, org["id"])
+    except httpx.HTTPError as exc:
+        raise kommo_crm._kommo_error(exc) from exc
+    finally:
+        api.close()
+
+    labels = {key: label for key, label, _names in kommo_insights.DIMENSIONS}
+    return {
+        "fields": [
+            {
+                "key": spec.key,
+                "label": labels.get(spec.key, spec.name),
+                "multiple": spec.multiple,
+                "options": list(spec.options.keys()),
+            }
+            for spec in specs
+        ]
+    }
+
+
+def submit_classification_feedback(
+    slug: str,
+    lead_id: int,
+    field_key: str,
+    corrected_values: list[str],
+    is_false_positive: bool = False,
+    note: str | None = None,
+) -> dict:
+    """Registra correção humana sobre um campo classificado para dataset RLCD e atualiza a sugestão."""
+    if field_key not in lead_classifier.TARGET_FIELDS:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Campo inválido: {field_key}")
+
+    cleaned_values = [str(v).strip() for v in (corrected_values or []) if str(v).strip()]
+    if not is_false_positive and not cleaned_values:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Selecione ao menos uma opção correta ou marque como falso positivo.",
+        )
+
+    with connect() as conn:
+        org = _organization(conn, slug)
+        row = kommo_repo.get_lead_classification_detail(conn, org["id"], lead_id)
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead ainda não classificado.")
+        api = _api(conn, org["id"])
+
+    transcript_excerpt: str | None = None
+    try:
+        lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+        contacts = (lead.get("_embedded") or {}).get("contacts") or []
+        main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
+        contact_id = main_contact.get("id") if main_contact else None
+        messages = _lead_messages(api, lead_id, contact_id)
+        media_texts = _enrich_customer_media(org["id"], api, lead_id, messages)
+        transcript, _ = lead_classifier.build_state(messages, media_texts)
+        if transcript:
+            transcript_excerpt = transcript[:1800]
+    except Exception:
+        transcript_excerpt = None
+    finally:
+        api.close()
+
+    fields = dict(row["fields"] or {})
+    prev = dict(fields.get(field_key) or {})
+    predicted_values = list(prev.get("original_values") or prev.get("values") or [])
+    predicted_confidence = prev.get("confidence")
+    predicted_source = prev.get("source") if prev.get("source") != "humano" else None
+
+    if is_false_positive:
+        updated_entry = {
+            "values": [],
+            "confidence": 1.0,
+            "source": "humano",
+            "corrected": True,
+            "is_false_positive": True,
+            "original_values": predicted_values,
+            "already_filled": bool(prev.get("already_filled")),
+            "written": False,
+            "status": "corrigido_falso_positivo",
+        }
+    else:
+        updated_entry = {
+            "values": cleaned_values,
+            "confidence": 1.0,
+            "source": "humano",
+            "corrected": True,
+            "is_false_positive": False,
+            "original_values": predicted_values,
+            "already_filled": bool(prev.get("already_filled")),
+            "written": False,
+            "status": "sugerido",
+        }
+    fields[field_key] = updated_entry
+
+    new_lead_status = "sugerido" if (not is_false_positive and row["status"] in ("aguardando_cliente", "sem_sinal", "sem_conversa")) else None
+
+    with connect() as conn:
+        kommo_repo.upsert_classification_feedback(
+            conn,
+            org["id"],
+            lead_id,
+            field_key,
+            predicted_values,
+            float(predicted_confidence) if predicted_confidence is not None else None,
+            predicted_source,
+            [] if is_false_positive else cleaned_values,
+            is_false_positive,
+            transcript_excerpt,
+            (note or "").strip() or None,
+        )
+        kommo_repo.update_lead_classification_fields(conn, org["id"], lead_id, fields, new_lead_status)
+        feedback_count = kommo_repo.count_classification_feedback(conn, org["id"])
+        _audit(
+            conn,
+            org["id"],
+            "kommo.classification_feedback",
+            {"lead_id": lead_id, "field_key": field_key, "is_false_positive": is_false_positive},
+        )
+
+    labels = {key: label for key, label, _names in kommo_insights.DIMENSIONS}
+    return {
+        "status": "ok",
+        "lead_id": lead_id,
+        "field_key": field_key,
+        "feedback_count": feedback_count,
+        "fields": [{"key": key, "label": labels.get(key, key), **val} for key, val in fields.items()],
+    }
+
+
+def export_classification_feedback_jsonl(slug: str) -> str:
+    """Exporta as correções humanas em formato JSONL pronto para fine-tuning RLCD da Laya."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        rows = kommo_repo.list_classification_feedback(conn, org["id"])
+
+    lines: list[str] = []
+    for row in rows:
+        record = {
+            "lead_id": row["lead_id"],
+            "field_key": row["field_key"],
+            "question": lead_classifier.TARGET_FIELDS.get(row["field_key"], row["field_key"]),
+            "state": row["transcript_excerpt"] or "",
+            "predicted": row["predicted_values"] or [],
+            "predicted_confidence": row["predicted_confidence"],
+            "predicted_source": row["predicted_source"],
+            "target": [lead_classifier.UNDECIDED] if row["is_false_positive"] else (row["corrected_values"] or []),
+            "is_false_positive": bool(row["is_false_positive"]),
+            "note": row["note"],
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        }
+        lines.append(json.dumps(record, ensure_ascii=False))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+# --- Contatos Internos da Univet (UNIVET_INTERNO) -----------------------------
+
+
+def _collect_internal_contacts(api: KommoApi) -> dict[str, Any]:
+    """Varre os contatos do Kommo cruzando com a lista de 36 números internos da Univet."""
+    contacts_scanned = 0
+    matched_raw: list[dict[str, Any]] = []
+    all_lead_ids: list[int] = []
+
+    for page in range(1, 21):
+        res = api.request("GET", "/api/v4/contacts", params={"limit": 250, "page": page, "with": "leads"})
+        batch = (res.get("_embedded") or {}).get("contacts") or []
+        if not batch:
+            break
+        contacts_scanned += len(batch)
+        for contact in batch:
+            phones: list[str] = []
+            for f in contact.get("custom_fields_values") or []:
+                if (f.get("field_code") or "").upper() == "PHONE":
+                    for val in f.get("values") or []:
+                        if val.get("value"):
+                            phones.append(str(val["value"]))
+            sheet_match = univet_internal_contacts.match_internal_contact(phones)
+            existing_tags = [
+                str(t.get("name")).strip()
+                for t in ((contact.get("_embedded") or {}).get("tags") or [])
+                if isinstance(t, dict) and t.get("name")
+            ]
+            has_tag = any(t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in existing_tags)
+            if not sheet_match and not has_tag:
+                continue
+
+            lead_ids = [
+                int(l["id"])
+                for l in ((contact.get("_embedded") or {}).get("leads") or [])
+                if isinstance(l, dict) and l.get("id")
+            ]
+            all_lead_ids.extend(lead_ids)
+            matched_raw.append(
+                {
+                    "contact_id": int(contact["id"]),
+                    "kommo_name": contact.get("name") or "Sem nome",
+                    "sheet_name": sheet_match["name"] if sheet_match else "(já tagueado)",
+                    "phone_masked": univet_internal_contacts.mask_phone(phones[0] if phones else (sheet_match["phone"] if sheet_match else None)),
+                    "existing_tags": existing_tags,
+                    "has_tag": has_tag,
+                    "lead_ids": lead_ids,
+                }
+            )
+        if not (res.get("_links") or {}).get("next"):
+            break
+
+    # Lê as tags atuais de todos os leads vinculados em lotes de 50
+    lead_tags_by_id: dict[int, list[str]] = {}
+    unique_lead_ids = list(dict.fromkeys(all_lead_ids))
+    for i in range(0, len(unique_lead_ids), 50):
+        chunk = unique_lead_ids[i : i + 50]
+        params = [("limit", "50")] + [("filter[id][]", str(lid)) for lid in chunk]
+        l_res = api.request("GET", "/api/v4/leads", params=params)
+        for lead in (l_res.get("_embedded") or {}).get("leads") or []:
+            lid = int(lead["id"])
+            lead_tags_by_id[lid] = [
+                str(t.get("name")).strip()
+                for t in ((lead.get("_embedded") or {}).get("tags") or [])
+                if isinstance(t, dict) and t.get("name")
+            ]
+
+    matches: list[dict[str, Any]] = []
+    leads_missing_total = 0
+    for item in matched_raw:
+        missing_lids = [
+            lid
+            for lid in item["lead_ids"]
+            if not any(t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in lead_tags_by_id.get(lid, []))
+        ]
+        leads_missing_total += len(missing_lids)
+        matches.append({**item, "leads_missing_tag_ids": missing_lids})
+
+    return {
+        "internal_list_size": len(univet_internal_contacts.UNIVET_INTERNAL_CONTACTS),
+        "contacts_scanned": contacts_scanned,
+        "matched_contacts": len(matches),
+        "contacts_missing_tag": sum(1 for m in matches if not m["has_tag"]),
+        "linked_leads_total": len(unique_lead_ids),
+        "leads_missing_tag": leads_missing_total,
+        "matches": matches,
+        "lead_tags_by_id": lead_tags_by_id,
+    }
+
+
+def scan_internal_contacts(slug: str) -> dict:
+    """Identifica contatos e leads internos da Univet no Kommo sem alterar dados."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        api = _api(conn, org["id"])
+    try:
+        result = _collect_internal_contacts(api)
+    except httpx.HTTPError as exc:
+        raise kommo_crm._kommo_error(exc) from exc
+    finally:
+        api.close()
+
+    return {
+        "internal_list_size": result["internal_list_size"],
+        "contacts_scanned": result["contacts_scanned"],
+        "matched_contacts": result["matched_contacts"],
+        "contacts_missing_tag": result["contacts_missing_tag"],
+        "linked_leads_total": result["linked_leads_total"],
+        "leads_missing_tag": result["leads_missing_tag"],
+        "matches": [
+            {
+                "contact_id": m["contact_id"],
+                "kommo_name": m["kommo_name"],
+                "sheet_name": m["sheet_name"],
+                "phone_masked": m["phone_masked"],
+                "has_tag": m["has_tag"],
+                "lead_ids": m["lead_ids"],
+                "leads_missing_tag_ids": m["leads_missing_tag_ids"],
+            }
+            for m in result["matches"]
+        ],
+    }
+
+
+def apply_internal_tags(slug: str) -> dict:
+    """Aplica a tag `UNIVET_INTERNO` em lote nos contatos e leads internos encontrados."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        api = _api(conn, org["id"])
+
+    contacts_tagged = 0
+    leads_tagged = 0
+    errors: list[str] = []
+    try:
+        scan = _collect_internal_contacts(api)
+        tag_name = univet_internal_contacts.INTERNAL_TAG_NAME
+
+        contacts_payload = [
+            {
+                "id": m["contact_id"],
+                "_embedded": {"tags": [{"name": t} for t in m["existing_tags"]] + [{"name": tag_name}]},
+            }
+            for m in scan["matches"]
+            if not m["has_tag"]
+        ]
+        for i in range(0, len(contacts_payload), 50):
+            chunk = contacts_payload[i : i + 50]
+            try:
+                api.request("PATCH", "/api/v4/contacts", json=chunk)
+                contacts_tagged += len(chunk)
+            except httpx.HTTPError as exc:
+                errors.append(f"Contatos: {str(exc)[:140]}")
+
+        lead_tags_by_id = scan["lead_tags_by_id"]
+        pending_lids = list(
+            dict.fromkeys(lid for m in scan["matches"] for lid in m["leads_missing_tag_ids"])
+        )
+        leads_payload = [
+            {
+                "id": lid,
+                "_embedded": {"tags": [{"name": t} for t in lead_tags_by_id.get(lid, [])] + [{"name": tag_name}]},
+            }
+            for lid in pending_lids
+        ]
+        for i in range(0, len(leads_payload), 50):
+            chunk = leads_payload[i : i + 50]
+            try:
+                api.request("PATCH", "/api/v4/leads", json=chunk)
+                leads_tagged += len(chunk)
+            except httpx.HTTPError as exc:
+                errors.append(f"Leads: {str(exc)[:140]}")
+    except httpx.HTTPError as exc:
+        raise kommo_crm._kommo_error(exc) from exc
+    finally:
+        api.close()
+
+    with connect() as conn:
+        _audit(
+            conn,
+            org["id"],
+            "kommo.internal_tags_applied",
+            {"contacts_tagged": contacts_tagged, "leads_tagged": leads_tagged},
+        )
+
+    return {
+        "status": "ok",
+        "contacts_tagged": contacts_tagged,
+        "leads_tagged": leads_tagged,
+        "errors": errors,
+    }
 

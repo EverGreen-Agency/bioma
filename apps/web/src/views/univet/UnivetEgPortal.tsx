@@ -5,23 +5,30 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleDashed,
   Cpu,
+  Download,
   ExternalLink,
   Filter,
   MapPin,
+  PenLine,
   Play,
   Radio,
   RefreshCw,
   ScanSearch,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Square,
   CheckSquare,
+  Tag,
   Trash2,
   UploadCloud,
   Users,
+  X,
 } from "lucide-react";
 import { fmtBRL, fmtInt, fmtPct } from "../../data/univet/univetPortalData";
 import { formatDateTime } from "../../components/KommoRealDashboard";
@@ -33,6 +40,8 @@ import {
   type EgApplyProgress,
   type EgClassificationField,
   type EgClassifyProgress,
+  type EgFieldOptionSpec,
+  type EgInternalContactsScan,
 } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
@@ -53,6 +62,7 @@ const SOURCE_LABEL: Record<EgClassificationField["source"], string> = {
   regra: "Regra",
   ddd: "DDD",
   texto: "Texto",
+  humano: "Treino Humano",
 };
 const STATUS_LABEL: Record<string, string> = {
   sugerido: "Sugerido (Pendente)",
@@ -107,10 +117,21 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
+
+  const [internalScan, setInternalScan] = useState<EgInternalContactsScan | null>(null);
+  const [editingField, setEditingField] = useState<{
+    leadId: number;
+    key: string;
+    label: string;
+    multiple: boolean;
+    options: string[];
+    selected: string[];
+    isFalsePositive: boolean;
+  } | null>(null);
 
   const [subdomain, setSubdomain] = useState("");
   const [token, setToken] = useState("");
@@ -128,6 +149,8 @@ export function UnivetEgPortal() {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
   const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
+  const [showAllOrders, setShowAllOrders] = useState(false);
+  const INITIAL_ORDERS_COUNT = 8;
 
   const [excludedReps, setExcludedReps] = useState<string[]>(() => {
     try {
@@ -170,6 +193,12 @@ export function UnivetEgPortal() {
     enabled: Boolean(data?.kommo.configured),
     placeholderData: (previous) => previous,
     refetchInterval: liveStream ? 4000 : false,
+  });
+  const fieldOptionsQuery = useQuery({
+    queryKey: ["eg-field-options", SLUG, key],
+    queryFn: () => portalApi.classificationFieldOptions(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    staleTime: 300_000,
   });
 
   const activeLead =
@@ -396,6 +425,69 @@ export function UnivetEgPortal() {
       } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
       return `Limpeza no Kommo concluída: ${fmtInt(totalCleared)} leads limpos (${fmtInt(totalFields)} campos zerados no CRM).`;
     });
+  };
+
+  const handleScanInternalContacts = () =>
+    run("internal_scan", async () => {
+      const res = await portalApi.scanInternalContacts(SLUG, key);
+      setInternalScan(res);
+      return `Varredura concluída: ${fmtInt(res.matched_contacts)} contatos internos e ${fmtInt(res.linked_leads_total)} leads vinculados encontrados (${fmtInt(res.contacts_missing_tag)} contatos e ${fmtInt(res.leads_missing_tag)} leads sem tag).`;
+    });
+
+  const handleApplyInternalTags = () =>
+    run("internal_tag", async () => {
+      const res = await portalApi.applyInternalTags(SLUG, key);
+      const refreshed = await portalApi.scanInternalContacts(SLUG, key);
+      setInternalScan(refreshed);
+      const errNote = res.errors.length > 0 ? ` Avisos: ${res.errors.join("; ")}` : "";
+      return `Tag UNIVET_INTERNO aplicada em ${fmtInt(res.contacts_tagged)} contatos e ${fmtInt(res.leads_tagged)} leads.${errNote}`;
+    });
+
+  const openFieldFeedbackEditor = (
+    leadId: number,
+    spec: EgFieldOptionSpec,
+    existing?: EgClassificationField,
+  ) => {
+    setEditingField({
+      leadId,
+      key: spec.key,
+      label: spec.label,
+      multiple: spec.multiple,
+      options: spec.options,
+      selected: existing?.values ? [...existing.values] : [],
+      isFalsePositive: Boolean(existing?.is_false_positive),
+    });
+  };
+
+  const handleSaveFeedback = () => {
+    if (!editingField) return;
+    const draft = editingField;
+    return run("feedback", async () => {
+      const res = await portalApi.submitClassificationFeedback(SLUG, key, draft.leadId, {
+        field_key: draft.key,
+        corrected_values: draft.isFalsePositive ? [] : draft.selected,
+        is_false_positive: draft.isFalsePositive,
+      });
+      setEditingField(null);
+      return draft.isFalsePositive
+        ? `Falso positivo registrado para "${draft.label}" no Lead #${draft.leadId}. Dataset agora soma ${fmtInt(res.feedback_count)} correções.`
+        : `Correção salva para treino (${draft.label}: ${draft.selected.join(", ")}). Dataset agora soma ${fmtInt(res.feedback_count)} correções.`;
+    });
+  };
+
+  const handleExportFeedback = async () => {
+    try {
+      const jsonl = await portalApi.downloadClassificationFeedback(SLUG, key);
+      const blob = new Blob([jsonl], { type: "application/x-ndjson;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "laya-feedback-univet.jsonl";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(errorMessage(err));
+    }
   };
 
 
@@ -695,7 +787,7 @@ export function UnivetEgPortal() {
                           </td>
                         </tr>
                       ) : (
-                        filteredOrders.map((order) => (
+                        (showAllOrders ? filteredOrders : filteredOrders.slice(0, INITIAL_ORDERS_COUNT)).map((order) => (
                           <tr key={order.codigo_pedido}>
                             <td>
                               <strong style={{ fontFamily: "monospace", fontSize: 13, color: "var(--uv-text)" }}>{order.codigo_pedido}</strong>
@@ -787,6 +879,39 @@ export function UnivetEgPortal() {
                     </tbody>
                   </table>
                 </div>
+
+                {filteredOrders.length > INITIAL_ORDERS_COUNT && (
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="uvBtnGhost"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        padding: "7px 18px",
+                        borderRadius: 8,
+                        border: "1px solid var(--uv-line)",
+                        background: "var(--uv-surface-2)",
+                        color: "var(--uv-text)",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => setShowAllOrders((prev) => !prev)}
+                    >
+                      {showAllOrders ? (
+                        <>
+                          <ChevronUp size={15} /> Mostrar menos
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={15} /> Mostrar mais ({filteredOrders.length - INITIAL_ORDERS_COUNT} pedidos restantes)
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
               </section>
 
               {/* Rede de Representantes & Territórios Comerciais (Bloco Separado) */}
@@ -1100,11 +1225,96 @@ export function UnivetEgPortal() {
                 )}
               </section>
 
+              {/* Contatos Internos Univet (UNIVET_INTERNO) */}
+              <section className="uvCard">
+                <div className="uvCardHeader">
+                  <div>
+                    <h3 className="uvCardTitle" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <ShieldCheck size={16} style={{ color: "var(--uv-accent-ink)" }} />
+                      Contatos Internos Univet (UNIVET_INTERNO)
+                    </h3>
+                    <p className="uvCardSubtitle">
+                      36 números internos da Univet protegidos + exclusão automática das tags <code>UNIVET_INTERNO</code> e <code>TESTE_EG</code> no BI e painel real.
+                    </p>
+                  </div>
+                  <div className="uvControlGroup">
+                    <button type="button" className="uvBtnSecondary" disabled={busy !== null} onClick={handleScanInternalContacts}>
+                      <ScanSearch size={14} className={busy === "internal_scan" ? "uvSpin" : undefined} />
+                      {busy === "internal_scan" ? "Varrendo Kommo..." : "Validar base no Kommo"}
+                    </button>
+                    <button
+                      type="button"
+                      className="uvBtnPrimary"
+                      disabled={busy !== null || !internalScan || (internalScan.contacts_missing_tag === 0 && internalScan.leads_missing_tag === 0)}
+                      onClick={handleApplyInternalTags}
+                    >
+                      <Tag size={13} />
+                      {busy === "internal_tag" ? "Aplicando tag..." : "Aplicar tag UNIVET_INTERNO no Kommo"}
+                    </button>
+                  </div>
+                </div>
+
+                {!internalScan ? (
+                  <p className="uvEmpty">
+                    Clique em "Validar base no Kommo" para cruzar os 36 contatos da planilha da Bruna com o CRM ao vivo e identificar quem ainda está sem a tag <code>UNIVET_INTERNO</code>.
+                  </p>
+                ) : (
+                  <>
+                    <div className="uvKpiRow">
+                      <Tile label="Contatos encontrados" value={fmtInt(internalScan.matched_contacts)} caption={`de ${fmtInt(internalScan.contacts_scanned)} varridos`} />
+                      <Tile label="Contatos sem tag" value={fmtInt(internalScan.contacts_missing_tag)} caption="aguardando UNIVET_INTERNO" />
+                      <Tile label="Leads vinculados" value={fmtInt(internalScan.linked_leads_total)} caption="oportunidades ligadas a internos" />
+                      <Tile label="Leads sem tag" value={fmtInt(internalScan.leads_missing_tag)} caption="pendentes de tagueamento" />
+                    </div>
+                    {internalScan.matches.length > 0 ? (
+                      <div className="uvTableWrap" style={{ marginTop: 12 }}>
+                        <table className="uvTable">
+                          <thead>
+                            <tr>
+                              <th>Planilha Bruna</th>
+                              <th>Contato no Kommo</th>
+                              <th>Telefone</th>
+                              <th className="uvNum">Leads</th>
+                              <th>Tag UNIVET_INTERNO</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {internalScan.matches.map((m) => (
+                              <tr key={m.contact_id}>
+                                <td><strong>{m.sheet_name}</strong></td>
+                                <td>
+                                  <a className="uvLink" href={`${kommoUrl}/contacts/detail/${m.contact_id}`} target="_blank" rel="noreferrer">
+                                    {m.kommo_name} <ExternalLink size={11} />
+                                  </a>
+                                </td>
+                                <td style={{ fontFamily: "monospace", fontSize: 12 }}>{m.phone_masked}</td>
+                                <td className="uvNum">{fmtInt(m.lead_ids.length)}</td>
+                                <td>
+                                  {m.has_tag && m.leads_missing_tag_ids.length === 0 ? (
+                                    <span className="uvVerdict uvVerdictGood">Completa</span>
+                                  ) : (
+                                    <span className="uvVerdict uvVerdictWarn">
+                                      {!m.has_tag ? "Falta no contato" : `${fmtInt(m.leads_missing_tag_ids.length)} lead(s) sem tag`}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="uvEmpty">Nenhum dos 36 contatos internos foi localizado nos contatos atuais do Kommo.</p>
+                    )}
+                  </>
+                )}
+              </section>
+
               {/* Feed Descendente de Classificações em Tempo Real */}
               <section className="uvCard">
                 <div className="uvCardHeader">
                   <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
                       <h3 className="uvCardTitle">Feed de Classificação em Tempo Real</h3>
                       <button
                         type="button"
@@ -1115,6 +1325,20 @@ export function UnivetEgPortal() {
                         <span className="uvLiveDot" />
                         {liveStream ? "Ao Vivo (a cada 4s)" : "Pausado"}
                       </button>
+                      <span className="uvLatencyBadge" style={{ background: "rgba(168, 85, 247, 0.14)", color: "#d8b4fe", borderColor: "rgba(168, 85, 247, 0.35)" }}>
+                        Dataset de Treino: {fmtInt(results.data?.summary.feedback_count ?? 0)} correções
+                      </span>
+                      {(results.data?.summary.feedback_count ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          className="uvBtnGhost"
+                          style={{ fontSize: 11, padding: "3px 9px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                          onClick={handleExportFeedback}
+                          title="Baixar arquivo .jsonl com suas correções para fine-tuning RLCD da Laya AI"
+                        >
+                          <Download size={12} /> Exportar treino (.jsonl)
+                        </button>
+                      )}
                     </div>
                     <p className="uvCardSubtitle">
                       Lista cronológica descendente: a cada webhook de mensagem nova ou execução em lote, os leads classificados descem nesta lista.
@@ -1346,32 +1570,240 @@ export function UnivetEgPortal() {
                           </p>
                         ) : (
                           <div className="uvInspectorGrid">
-                            {activeLead.fields.map((f) => (
-                              <div key={f.key} className="uvInspectorField">
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                  <span style={{ fontSize: 11, color: "var(--uv-text-3)", fontWeight: 550 }}>{f.label}</span>
-                                  <span className={`uvSourceTag ${f.source}`}>
-                                    {f.source === "modelo" ? "Laya AI" : f.source === "ddd" ? "DDD" : f.source === "texto" ? "Texto" : "Regra"}
-                                  </span>
-                                </div>
-                                <div style={{ fontSize: 13, fontWeight: 700, color: "var(--uv-text)" }}>
-                                  {f.values.join(", ")}
-                                </div>
-                                <div>
-                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--uv-text-3)" }}>
-                                    <span>Confiança</span>
-                                    <strong style={{ fontFamily: "monospace" }}>{fmtPct(f.confidence, 0)}</strong>
+                            {activeLead.fields.map((f) => {
+                              const spec = fieldOptionsQuery.data?.fields.find((s) => s.key === f.key);
+                              const isEditing = editingField?.leadId === activeLead.lead_id && editingField?.key === f.key;
+                              return (
+                                <div key={f.key} className="uvInspectorField">
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                                    <span style={{ fontSize: 11, color: "var(--uv-text-3)", fontWeight: 550 }}>{f.label}</span>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                      <span className={`uvSourceTag ${f.source}`}>
+                                        {SOURCE_LABEL[f.source] ?? f.source}
+                                      </span>
+                                      {spec && !isEditing && (
+                                        <button
+                                          type="button"
+                                          className="uvBtnGhost"
+                                          style={{ fontSize: 10, padding: "2px 6px", display: "inline-flex", alignItems: "center", gap: 3 }}
+                                          disabled={busy !== null}
+                                          onClick={() => openFieldFeedbackEditor(activeLead.lead_id, spec, f)}
+                                          title="Corrigir classificação e salvar para treino dos pesos da Laya"
+                                        >
+                                          <PenLine size={10} /> Corrigir
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
-                                  <div className="uvConfidenceTrack">
-                                    <div className="uvConfidenceFill" style={{ width: `${Math.min(100, Math.max(8, f.confidence * 100))}%` }} />
-                                  </div>
+
+                                  {f.corrected && f.original_values && f.original_values.length > 0 && (
+                                    <div style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
+                                      <span style={{ textDecoration: "line-through", opacity: 0.7 }}>{f.original_values.join(", ")}</span>
+                                      {" → "}
+                                      <strong style={{ color: f.is_false_positive ? "var(--uv-warning)" : "#d8b4fe" }}>
+                                        {f.is_false_positive ? "Marcado como falso positivo" : f.values.join(", ")}
+                                      </strong>
+                                    </div>
+                                  )}
+
+                                  {!isEditing ? (
+                                    <>
+                                      <div style={{ fontSize: 13, fontWeight: 700, color: f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text)" }}>
+                                        {f.is_false_positive ? "Falso positivo (não gravar)" : f.values.join(", ")}
+                                      </div>
+                                      <div>
+                                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--uv-text-3)" }}>
+                                          <span>Confiança</span>
+                                          <strong style={{ fontFamily: "monospace" }}>{fmtPct(f.confidence, 0)}</strong>
+                                        </div>
+                                        <div className="uvConfidenceTrack">
+                                          <div className="uvConfidenceFill" style={{ width: `${Math.min(100, Math.max(8, f.confidence * 100))}%` }} />
+                                        </div>
+                                      </div>
+                                      <div style={{ fontSize: 10, color: f.written ? "var(--uv-good)" : f.status === "sugerido" ? "#38bdf8" : f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600, marginTop: 2 }}>
+                                        {f.written ? "Gravado no Kommo" : f.status === "sugerido" ? "Sugerido (Pendente)" : f.is_false_positive ? "Falso positivo registrado" : "Mantido (já preenchido)"}
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="uvFeedbackEditor">
+                                      {!editingField.isFalsePositive && (
+                                        editingField.multiple ? (
+                                          <div className="uvFeedbackChips">
+                                            {editingField.options.map((opt) => {
+                                              const active = editingField.selected.includes(opt);
+                                              return (
+                                                <button
+                                                  key={opt}
+                                                  type="button"
+                                                  className={`uvChipBtn ${active ? "active" : ""}`}
+                                                  style={active ? { background: "var(--uv-accent)", color: "#0b1a15", borderColor: "var(--uv-accent)", fontWeight: 700 } : undefined}
+                                                  onClick={() =>
+                                                    setEditingField((prev) =>
+                                                      prev
+                                                        ? {
+                                                            ...prev,
+                                                            selected: active
+                                                              ? prev.selected.filter((x) => x !== opt)
+                                                              : [...prev.selected, opt],
+                                                          }
+                                                        : null
+                                                    )
+                                                  }
+                                                >
+                                                  {opt}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        ) : (
+                                          <select
+                                            className="uvFeedbackSelect"
+                                            value={editingField.selected[0] ?? ""}
+                                            onChange={(e) =>
+                                              setEditingField((prev) =>
+                                                prev ? { ...prev, selected: e.target.value ? [e.target.value] : [] } : null
+                                              )
+                                            }
+                                          >
+                                            <option value="">Selecione a resposta correta...</option>
+                                            {editingField.options.map((opt) => (
+                                              <option key={opt} value={opt}>{opt}</option>
+                                            ))}
+                                          </select>
+                                        )
+                                      )}
+                                      <label className="uvCheck" style={{ fontSize: 11 }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={editingField.isFalsePositive}
+                                          onChange={(e) =>
+                                            setEditingField((prev) => (prev ? { ...prev, isFalsePositive: e.target.checked } : null))
+                                          }
+                                        />
+                                        Falso positivo (não preencher)
+                                      </label>
+                                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                        <button
+                                          type="button"
+                                          className="uvBtnActionQuick"
+                                          disabled={busy !== null || (!editingField.isFalsePositive && editingField.selected.length === 0)}
+                                          onClick={handleSaveFeedback}
+                                        >
+                                          <Check size={11} /> {busy === "feedback" ? "Salvando..." : "Salvar para treino"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="uvBtnGhost"
+                                          style={{ fontSize: 11, padding: "2px 7px" }}
+                                          onClick={() => setEditingField(null)}
+                                        >
+                                          <X size={11} /> Cancelar
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
-                                <div style={{ fontSize: 10, color: f.written ? "var(--uv-good)" : f.status === "sugerido" ? "#38bdf8" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600, marginTop: 2 }}>
-                                  {f.written ? "Gravado no Kommo" : f.status === "sugerido" ? "Sugerido (Pendente)" : "Mantido (já preenchido)"}
-                                </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
+                        )}
+
+                        {fieldOptionsQuery.data && (
+                          (() => {
+                            const presentKeys = new Set(activeLead.fields.map((f) => f.key));
+                            const missingSpecs = fieldOptionsQuery.data.fields.filter((s) => !presentKeys.has(s.key));
+                            if (missingSpecs.length === 0) return null;
+                            const editingMissing =
+                              editingField?.leadId === activeLead.lead_id && !presentKeys.has(editingField.key)
+                                ? editingField
+                                : null;
+                            return (
+                              <div style={{ marginTop: 8, paddingTop: 10, borderTop: "1px dashed var(--uv-line)", display: "flex", flexDirection: "column", gap: 8 }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                  <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>Campos não detectados pela IA:</span>
+                                  {missingSpecs.map((spec) => (
+                                    <button
+                                      key={spec.key}
+                                      type="button"
+                                      className="uvBtnGhost"
+                                      style={{ fontSize: 11, padding: "2px 8px" }}
+                                      disabled={busy !== null}
+                                      onClick={() => openFieldFeedbackEditor(activeLead.lead_id, spec)}
+                                    >
+                                      + Ensinar {spec.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {editingMissing && (
+                                  <div className="uvFeedbackEditor" style={{ maxWidth: 420 }}>
+                                    <strong style={{ fontSize: 12 }}>Ensinar campo: {editingMissing.label}</strong>
+                                    {editingMissing.multiple ? (
+                                      <div className="uvFeedbackChips">
+                                        {editingMissing.options.map((opt) => {
+                                          const active = editingMissing.selected.includes(opt);
+                                          return (
+                                            <button
+                                              key={opt}
+                                              type="button"
+                                              className="uvChipBtn"
+                                              style={active ? { background: "var(--uv-accent)", color: "#0b1a15", borderColor: "var(--uv-accent)", fontWeight: 700 } : undefined}
+                                              onClick={() =>
+                                                setEditingField((prev) =>
+                                                  prev
+                                                    ? {
+                                                        ...prev,
+                                                        selected: active
+                                                          ? prev.selected.filter((x) => x !== opt)
+                                                          : [...prev.selected, opt],
+                                                      }
+                                                    : null
+                                                )
+                                              }
+                                            >
+                                              {opt}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <select
+                                        className="uvFeedbackSelect"
+                                        value={editingMissing.selected[0] ?? ""}
+                                        onChange={(e) =>
+                                          setEditingField((prev) =>
+                                            prev ? { ...prev, selected: e.target.value ? [e.target.value] : [] } : null
+                                          )
+                                        }
+                                      >
+                                        <option value="">Selecione a resposta correta...</option>
+                                        {editingMissing.options.map((opt) => (
+                                          <option key={opt} value={opt}>{opt}</option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <div style={{ display: "flex", gap: 6 }}>
+                                      <button
+                                        type="button"
+                                        className="uvBtnActionQuick"
+                                        disabled={busy !== null || editingMissing.selected.length === 0}
+                                        onClick={handleSaveFeedback}
+                                      >
+                                        <Check size={11} /> {busy === "feedback" ? "Salvando..." : "Salvar para treino"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="uvBtnGhost"
+                                        style={{ fontSize: 11, padding: "2px 7px" }}
+                                        onClick={() => setEditingField(null)}
+                                      >
+                                        <X size={11} /> Cancelar
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
                         )}
                       </div>
                     )}
@@ -1486,13 +1918,13 @@ export function UnivetEgPortal() {
                                     title={`${field.label}: ${field.values.join(", ")} (${SOURCE_LABEL[field.source]} · ${fmtPct(field.confidence, 0)})`}
                                   >
                                     <span style={{ color: "var(--uv-text-3)", fontSize: 11 }}>{field.label}:</span>
-                                    <strong>{field.values.join(", ")}</strong>
+                                    <strong>{field.is_false_positive ? "Falso positivo" : field.values.join(", ")}</strong>
                                     <span className={`uvSourceTag ${field.source}`}>
-                                      {field.source === "modelo" ? "Laya AI" : field.source === "ddd" ? "DDD" : field.source === "texto" ? "Texto" : "Regra"}
+                                      {SOURCE_LABEL[field.source] ?? field.source}
                                     </span>
                                     <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
-                                    <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
-                                      {field.written ? "Gravado" : field.status === "sugerido" ? "Sugerido" : "Mantido"}
+                                    <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
+                                      {field.is_false_positive ? "Falso positivo" : field.written ? "Gravado" : field.status === "sugerido" ? "Sugerido" : "Mantido"}
                                     </span>
                                   </div>
                                 ))}

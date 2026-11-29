@@ -7,6 +7,7 @@ O painel devolve só agregados. As rotas `/eg` exigem a chave do portal no cabe�
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from bioma_api.schemas.kommo import KommoDashboardResponse
@@ -173,5 +174,58 @@ def portal_eg_get_ads_config(slug: str) -> dict:
 def portal_eg_save_ads_config(slug: str, payload: PortalAdsConfigInput) -> dict:
     """Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID."""
     return kommo_portal.save_ads_config(slug, payload.google_ads_id, payload.meta_ads_id)
+
+
+class PortalClassificationFeedbackInput(BaseModel):
+    field_key: str
+    corrected_values: list[str] = Field(default_factory=list)
+    is_false_positive: bool = False
+    note: str | None = None
+
+
+@router.get("/eg/classification/field-options", dependencies=[Depends(admin_key)])
+def portal_eg_classification_field_options(slug: str) -> dict:
+    """Lista os campos e opções reais do Kommo para correção e treino da Laya AI."""
+    return kommo_portal.classification_field_options(slug)
+
+
+@router.post("/eg/classification/leads/{lead_id}/feedback", dependencies=[Depends(admin_key)])
+def portal_eg_classification_feedback(
+    slug: str,
+    lead_id: int,
+    payload: PortalClassificationFeedbackInput,
+) -> dict:
+    """Salva correção humana sobre classificação da Laya AI para dataset de fine-tuning RLCD."""
+    return kommo_portal.submit_classification_feedback(
+        slug,
+        lead_id,
+        payload.field_key,
+        payload.corrected_values,
+        payload.is_false_positive,
+        payload.note,
+    )
+
+
+@router.get("/eg/classification/feedback/export", dependencies=[Depends(admin_key)])
+def portal_eg_export_feedback(slug: str) -> PlainTextResponse:
+    """Exporta o dataset de correções humanas em JSONL pronto para treino da Laya AI."""
+    jsonl = kommo_portal.export_classification_feedback_jsonl(slug)
+    return PlainTextResponse(
+        content=jsonl,
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="laya-feedback-{slug}.jsonl"'},
+    )
+
+
+@router.post("/eg/internal-contacts/scan", dependencies=[Depends(admin_key)])
+def portal_eg_scan_internal_contacts(slug: str) -> dict:
+    """Varre contatos e leads no Kommo cruzando com os 36 números internos da Univet."""
+    return kommo_portal.scan_internal_contacts(slug)
+
+
+@router.post("/eg/internal-contacts/apply-tags", dependencies=[Depends(admin_key)])
+def portal_eg_apply_internal_tags(slug: str) -> dict:
+    """Aplica a tag UNIVET_INTERNO nos contatos e leads internos encontrados no Kommo."""
+    return kommo_portal.apply_internal_tags(slug)
 
 

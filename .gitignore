@@ -62,6 +62,9 @@ apps/web/coverage/
 # Documentos binários e anexos de clientes
 *.docx
 *.doc
+*.pdf
+*.xlsx
+
 
 # Dados mock gerados localmente para Looker Studio
 apps/api/seed_data/looker_mock/
