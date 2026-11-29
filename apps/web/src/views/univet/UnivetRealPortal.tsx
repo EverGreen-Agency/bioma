@@ -40,6 +40,7 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
   const [showPresentation, setShowPresentation] = useState(() => isPresentationTabEnabled());
+  const [logoFailed, setLogoFailed] = useState(false);
   const current = window.location.pathname.replace(/\/$/, "");
   const normalizedCurrent = current.startsWith("/portal") ? current : `/portal${current}`;
 
@@ -82,7 +83,18 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
     <div className="uvPortalWrapper">
       <header className="uvPortalHeader">
         <div className="uvBrand">
-          <div className="uvMonogram" aria-hidden="true">U</div>
+          <div className="uvMonogram" aria-hidden="true">
+            {logoFailed ? (
+              <span className="uvMonogramFallback" aria-hidden="true">U</span>
+            ) : (
+              <img
+                src="/images/univet/univet-pictograma.webp"
+                alt="Univet Loupes"
+                className="uvBrandLogoIcon"
+                onError={() => setLogoFailed(true)}
+              />
+            )}
+          </div>
           <div>
             <h1 className="uvBrandTitle">Univet Loupes</h1>
             <span className="uvBrandSubtitle">{subtitle}</span>
