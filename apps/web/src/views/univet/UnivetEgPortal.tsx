@@ -15,6 +15,7 @@ import {
   MapPin,
   PenLine,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   ScanSearch,
@@ -27,6 +28,7 @@ import {
   Tag,
   Trash2,
   UploadCloud,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -37,6 +39,7 @@ import {
   isEgAuthorized,
   portalApi,
   savePortalKey,
+  type CustomInternalContact,
   type EgApplyProgress,
   type EgClassificationField,
   type EgClassifyProgress,
@@ -56,6 +59,7 @@ const SLUG = "univet";
 const DEDUP_BATCH = 15;
 const CLASSIFY_BATCH = 5;
 const STORAGE_KEY_EXCLUDED_REPS = "univet_eg_excluded_reps";
+const STORAGE_KEY_CUSTOM_CONTACTS = "univet_eg_custom_internal_contacts";
 
 const SOURCE_LABEL: Record<EgClassificationField["source"], string> = {
   modelo: "Laya AI",
@@ -151,6 +155,44 @@ export function UnivetEgPortal() {
   const [orderSearch, setOrderSearch] = useState("");
   const [showAllOrders, setShowAllOrders] = useState(false);
   const INITIAL_ORDERS_COUNT = 8;
+
+  const [customContacts, setCustomContacts] = useState<CustomInternalContact[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CUSTOM_CONTACTS);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactPhone, setNewContactPhone] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(customContacts));
+    } catch {
+      // ignora quota
+    }
+  }, [customContacts]);
+
+  useEffect(() => {
+    if (!key) return;
+    portalApi
+      .listCustomInternalContacts(SLUG, key)
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setCustomContacts((prev) => {
+            const map = new Map<string, CustomInternalContact>();
+            prev.forEach((c) => map.set(c.phone.replace(/\D/g, ""), c));
+            list.forEach((c) => map.set(c.phone.replace(/\D/g, ""), c));
+            return Array.from(map.values());
+          });
+        }
+      })
+      .catch(() => {});
+  }, [key]);
 
   const [excludedReps, setExcludedReps] = useState<string[]>(() => {
     try {
@@ -427,17 +469,67 @@ export function UnivetEgPortal() {
     });
   };
 
+  const handleAddCustomContact = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = newContactName.trim();
+    const phone = newContactPhone.trim();
+    if (!name || !phone) return;
+
+    const newContact: CustomInternalContact = { name, phone };
+    const cleanDigits = phone.replace(/\D/g, "");
+    const updated = [
+      ...customContacts.filter((c) => c.phone.replace(/\D/g, "") !== cleanDigits),
+      newContact,
+    ];
+    setCustomContacts(updated);
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(updated));
+    } catch {}
+    setNewContactName("");
+    setNewContactPhone("");
+    setNotice(`Contato interno "${name}" (${phone}) salvo com sucesso. Clique em "Validar base no Kommo" para localizá-lo.`);
+
+    try {
+      const res = await portalApi.addCustomInternalContact(SLUG, key, { name, phone });
+      if (res?.id) {
+        setCustomContacts((prev) =>
+          prev.map((c) => (c.phone === phone ? { ...c, id: res.id } : c))
+        );
+      }
+    } catch {
+      // mantido em localStorage
+    }
+  };
+
+  const handleDeleteCustomContact = async (idOrPhone: string) => {
+    const updated = customContacts.filter((c) =>
+      c.id ? c.id !== idOrPhone : c.phone !== idOrPhone
+    );
+    setCustomContacts(updated);
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(updated));
+    } catch {}
+    if (idOrPhone.includes("-") && idOrPhone.length > 20) {
+      try {
+        await portalApi.deleteCustomInternalContact(SLUG, key, idOrPhone);
+      } catch {}
+    }
+  };
+
   const handleScanInternalContacts = () =>
     run("internal_scan", async () => {
-      const res = await portalApi.scanInternalContacts(SLUG, key);
+      const res = await portalApi.scanInternalContacts(SLUG, key, customContacts);
       setInternalScan(res);
       return `Varredura concluída: ${fmtInt(res.matched_contacts)} contatos internos e ${fmtInt(res.linked_leads_total)} leads vinculados encontrados (${fmtInt(res.contacts_missing_tag)} contatos e ${fmtInt(res.leads_missing_tag)} leads sem tag).`;
     });
 
-  const handleApplyInternalTags = () =>
+  const handleApplyInternalTags = (targetContactId?: number) =>
     run("internal_tag", async () => {
-      const res = await portalApi.applyInternalTags(SLUG, key);
-      const refreshed = await portalApi.scanInternalContacts(SLUG, key);
+      const opts = targetContactId
+        ? { contact_ids: [targetContactId], extra_contacts: customContacts }
+        : { extra_contacts: customContacts };
+      const res = await portalApi.applyInternalTags(SLUG, key, opts);
+      const refreshed = await portalApi.scanInternalContacts(SLUG, key, customContacts);
       setInternalScan(refreshed);
       const errNote = res.errors.length > 0 ? ` Avisos: ${res.errors.join("; ")}` : "";
       return `Tag UNIVET_INTERNO aplicada em ${fmtInt(res.contacts_tagged)} contatos e ${fmtInt(res.leads_tagged)} leads.${errNote}`;
@@ -1234,7 +1326,7 @@ export function UnivetEgPortal() {
                       Contatos Internos Univet (UNIVET_INTERNO)
                     </h3>
                     <p className="uvCardSubtitle">
-                      36 números internos da Univet protegidos + exclusão automática das tags <code>UNIVET_INTERNO</code> e <code>TESTE_EG</code> no BI e painel real.
+                      36 números canônicos da Univet + {customContacts.length} números adicionais monitorados. Exclusão automática das tags <code>UNIVET_INTERNO</code> e <code>TESTE_EG</code> no BI e painel real.
                     </p>
                   </div>
                   <div className="uvControlGroup">
@@ -1246,7 +1338,7 @@ export function UnivetEgPortal() {
                       type="button"
                       className="uvBtnPrimary"
                       disabled={busy !== null || !internalScan || (internalScan.contacts_missing_tag === 0 && internalScan.leads_missing_tag === 0)}
-                      onClick={handleApplyInternalTags}
+                      onClick={() => handleApplyInternalTags()}
                     >
                       <Tag size={13} />
                       {busy === "internal_tag" ? "Aplicando tag..." : "Aplicar tag UNIVET_INTERNO no Kommo"}
@@ -1254,9 +1346,101 @@ export function UnivetEgPortal() {
                   </div>
                 </div>
 
+                {/* Área de Cadastro Rápido de Contatos Internos Adicionais */}
+                <div style={{ marginTop: 14, marginBottom: 14, padding: "12px 14px", background: "var(--uv-surface-2)", borderRadius: 8, border: "1px solid var(--uv-line)" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+                    <strong style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                      <UserPlus size={14} style={{ color: "var(--uv-accent-ink)" }} />
+                      Cadastrar Novo Número Interno / Teste:
+                    </strong>
+                    <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
+                      Total: {36 + customContacts.length} números ({customContacts.length > 0 ? `36 da lista oficial + ${customContacts.length} adicionais` : "36 da lista oficial"})
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleAddCustomContact} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="text"
+                      placeholder="Nome do colaborador (ex: Eduardo EG / Teste)"
+                      value={newContactName}
+                      onChange={(e) => setNewContactName(e.target.value)}
+                      style={{
+                        flex: "1 1 200px",
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        borderRadius: 6,
+                        background: "var(--uv-surface)",
+                        border: "1px solid var(--uv-line)",
+                        color: "var(--uv-text)",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Telefone / WhatsApp (ex: 11 98888-7777)"
+                      value={newContactPhone}
+                      onChange={(e) => setNewContactPhone(e.target.value)}
+                      style={{
+                        flex: "1 1 200px",
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        borderRadius: 6,
+                        background: "var(--uv-surface)",
+                        border: "1px solid var(--uv-line)",
+                        color: "var(--uv-text)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="uvBtnSecondary"
+                      disabled={!newContactName.trim() || !newContactPhone.trim() || busy !== null}
+                      style={{ fontSize: 12, padding: "6px 14px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <Plus size={13} /> Adicionar
+                    </button>
+                  </form>
+
+                  {customContacts.length > 0 && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                      {customContacts.map((c, idx) => (
+                        <span
+                          key={c.id || idx}
+                          className="uvChip"
+                          style={{
+                            fontSize: 11,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "3px 8px",
+                            background: "var(--uv-surface-3)",
+                            border: "1px solid var(--uv-line)",
+                          }}
+                        >
+                          <strong>{c.name}:</strong> {c.phone}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomContact(c.id || c.phone)}
+                            style={{
+                              background: "transparent",
+                              border: "none",
+                              color: "var(--uv-text-3)",
+                              cursor: "pointer",
+                              padding: 0,
+                              display: "flex",
+                              alignItems: "center",
+                            }}
+                            title="Remover este número"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {!internalScan ? (
                   <p className="uvEmpty">
-                    Clique em "Validar base no Kommo" para cruzar os 36 contatos da planilha da Bruna com o CRM ao vivo e identificar quem ainda está sem a tag <code>UNIVET_INTERNO</code>.
+                    Clique em "Validar base no Kommo" para cruzar os números cadastrados com o CRM ao vivo e identificar quem ainda está sem a tag <code>UNIVET_INTERNO</code>.
                   </p>
                 ) : (
                   <>
@@ -1271,11 +1455,12 @@ export function UnivetEgPortal() {
                         <table className="uvTable">
                           <thead>
                             <tr>
-                              <th>Planilha Bruna</th>
+                              <th>Origem / Nome</th>
                               <th>Contato no Kommo</th>
                               <th>Telefone</th>
                               <th className="uvNum">Leads</th>
                               <th>Tag UNIVET_INTERNO</th>
+                              <th>Ação Rápida</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1298,13 +1483,31 @@ export function UnivetEgPortal() {
                                     </span>
                                   )}
                                 </td>
+                                <td>
+                                  {!m.has_tag || m.leads_missing_tag_ids.length > 0 ? (
+                                    <button
+                                      type="button"
+                                      className="uvBtnGhost"
+                                      style={{ fontSize: 11, padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                      disabled={busy !== null}
+                                      onClick={() => handleApplyInternalTags(m.contact_id)}
+                                      title="Aplicar tag UNIVET_INTERNO neste contato e em seus leads"
+                                    >
+                                      <Tag size={11} /> Taguear
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: 11, color: "var(--uv-good)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                      <Check size={12} /> Tagueado
+                                    </span>
+                                  )}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       </div>
                     ) : (
-                      <p className="uvEmpty">Nenhum dos 36 contatos internos foi localizado nos contatos atuais do Kommo.</p>
+                      <p className="uvEmpty">Nenhum dos contatos internos foi localizado nos contatos atuais do Kommo.</p>
                     )}
                   </>
                 )}

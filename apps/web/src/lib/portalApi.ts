@@ -174,6 +174,13 @@ export type EgFieldOptionSpec = {
   options: string[];
 };
 
+export type CustomInternalContact = {
+  id?: string;
+  name: string;
+  phone: string;
+  created_at?: string;
+};
+
 export type EgInternalContactMatch = {
   contact_id: number;
   kommo_name: string;
@@ -340,12 +347,36 @@ export const portalApi = {
     return res.text();
   },
 
-  scanInternalContacts: (slug: string, key: string) =>
-    portalRequest<EgInternalContactsScan>(`/portal-api/${slug}/eg/internal-contacts/scan`, { method: "POST", key }),
+  listCustomInternalContacts: (slug: string, key: string) =>
+    portalRequest<CustomInternalContact[]>(`/portal-api/${slug}/eg/internal-contacts`, { key }),
 
-  applyInternalTags: (slug: string, key: string) =>
+  addCustomInternalContact: (slug: string, key: string, contact: { name: string; phone: string }) =>
+    portalRequest<CustomInternalContact>(`/portal-api/${slug}/eg/internal-contacts`, {
+      method: "POST",
+      key,
+      body: contact,
+    }),
+
+  deleteCustomInternalContact: (slug: string, key: string, contactId: string) =>
+    portalRequest<{ deleted: boolean }>(`/portal-api/${slug}/eg/internal-contacts/${contactId}`, {
+      method: "DELETE",
+      key,
+    }),
+
+  scanInternalContacts: (slug: string, key: string, extraContacts?: CustomInternalContact[]) =>
+    portalRequest<EgInternalContactsScan>(`/portal-api/${slug}/eg/internal-contacts/scan`, {
+      method: "POST",
+      key,
+      body: extraContacts && extraContacts.length > 0 ? { extra_contacts: extraContacts } : undefined,
+    }),
+
+  applyInternalTags: (slug: string, key: string, options?: { contact_ids?: number[]; extra_contacts?: CustomInternalContact[] }) =>
     portalRequest<{ status: string; contacts_tagged: number; leads_tagged: number; errors: string[] }>(
       `/portal-api/${slug}/eg/internal-contacts/apply-tags`,
-      { method: "POST", key },
+      {
+        method: "POST",
+        key,
+        body: options,
+      },
     ),
 };

@@ -10,7 +10,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from bioma_api.schemas.kommo import KommoDashboardResponse
+from bioma_api.schemas.kommo import (
+    CustomInternalContactIn,
+    InternalContactsScanIn,
+    InternalTagsApplyIn,
+    KommoDashboardResponse,
+)
 from bioma_api.services import kommo_portal
 
 router = APIRouter(prefix="/portal-api/{slug}", tags=["portal"])
@@ -217,15 +222,38 @@ def portal_eg_export_feedback(slug: str) -> PlainTextResponse:
     )
 
 
+@router.get("/eg/internal-contacts", dependencies=[Depends(admin_key)])
+def portal_eg_list_custom_internal_contacts(slug: str) -> list[dict]:
+    """Lista contatos internos cadastrados manualmente para a organização."""
+    return kommo_portal.list_custom_internal_contacts(slug)
+
+
+@router.post("/eg/internal-contacts", dependencies=[Depends(admin_key)])
+def portal_eg_add_custom_internal_contact(slug: str, body: CustomInternalContactIn) -> dict:
+    """Cadastra um novo contato interno para exclusão e tagueamento."""
+    return kommo_portal.add_custom_internal_contact(slug, body.name, body.phone)
+
+
+@router.delete("/eg/internal-contacts/{contact_id}", dependencies=[Depends(admin_key)])
+def portal_eg_delete_custom_internal_contact(slug: str, contact_id: str) -> dict:
+    """Remove um contato interno customizado."""
+    kommo_portal.delete_custom_internal_contact(slug, contact_id)
+    return {"deleted": True}
+
+
 @router.post("/eg/internal-contacts/scan", dependencies=[Depends(admin_key)])
-def portal_eg_scan_internal_contacts(slug: str) -> dict:
-    """Varre contatos e leads no Kommo cruzando com os 36 números internos da Univet."""
-    return kommo_portal.scan_internal_contacts(slug)
+def portal_eg_scan_internal_contacts(slug: str, body: InternalContactsScanIn | None = None) -> dict:
+    """Varre contatos e leads no Kommo cruzando com os números internos da Univet e extras."""
+    extras = [c.dict() for c in body.extra_contacts] if body and body.extra_contacts else None
+    return kommo_portal.scan_internal_contacts(slug, extra_contacts=extras)
 
 
 @router.post("/eg/internal-contacts/apply-tags", dependencies=[Depends(admin_key)])
-def portal_eg_apply_internal_tags(slug: str) -> dict:
+def portal_eg_apply_internal_tags(slug: str, body: InternalTagsApplyIn | None = None) -> dict:
     """Aplica a tag UNIVET_INTERNO nos contatos e leads internos encontrados no Kommo."""
-    return kommo_portal.apply_internal_tags(slug)
+    cids = body.contact_ids if body else None
+    extras = [c.dict() for c in body.extra_contacts] if body and body.extra_contacts else None
+    return kommo_portal.apply_internal_tags(slug, contact_ids=cids, extra_contacts=extras)
+
 
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class KommoRankedItem(BaseModel):
@@ -188,3 +188,25 @@ class KommoDedupRunDetail(BaseModel):
     page: int
     page_size: int
     clusters: list[KommoDedupCluster]
+
+
+class CustomInternalContactIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    phone: str = Field(..., min_length=6, max_length=40)
+
+
+class CustomInternalContactOut(BaseModel):
+    id: str
+    name: str
+    phone: str
+    created_at: str | None = None
+
+
+class InternalContactsScanIn(BaseModel):
+    extra_contacts: list[CustomInternalContactIn] | None = None
+
+
+class InternalTagsApplyIn(BaseModel):
+    contact_ids: list[int] | None = None
+    extra_contacts: list[CustomInternalContactIn] | None = None
+

@@ -1409,8 +1409,76 @@ def export_classification_feedback_jsonl(slug: str) -> str:
 # --- Contatos Internos da Univet (UNIVET_INTERNO) -----------------------------
 
 
-def _collect_internal_contacts(api: KommoApi) -> dict[str, Any]:
-    """Varre os contatos do Kommo cruzando com a lista de 36 números internos da Univet."""
+def list_custom_internal_contacts(slug: str) -> list[dict[str, Any]]:
+    """Recupera contatos internos adicionais cadastrados no banco para o slug."""
+    try:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            rows = conn.execute(
+                """
+                select id, name, phone, created_at
+                from kommo_internal_contacts
+                where organization_id = %s
+                order by created_at desc
+                """,
+                (org["id"],),
+            ).fetchall()
+            return [
+                {
+                    "id": str(r["id"]),
+                    "name": str(r["name"]),
+                    "phone": str(r["phone"]),
+                    "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+                }
+                for r in rows
+            ]
+    except Exception:
+        return []
+
+
+def add_custom_internal_contact(slug: str, name: str, phone: str) -> dict[str, Any]:
+    """Cadastra um novo contato interno para exclusão e tagueamento."""
+    clean_name = name.strip()
+    clean_phone = phone.strip()
+    with connect() as conn:
+        org = _organization(conn, slug)
+        row = conn.execute(
+            """
+            insert into kommo_internal_contacts (organization_id, name, phone)
+            values (%s, %s, %s)
+            returning id, name, phone, created_at
+            """,
+            (org["id"], clean_name, clean_phone),
+        ).fetchone()
+        conn.commit()
+        return {
+            "id": str(row["id"]),
+            "name": row["name"],
+            "phone": row["phone"],
+            "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        }
+
+
+def delete_custom_internal_contact(slug: str, contact_id: str) -> bool:
+    """Remove um contato interno customizado do banco de dados."""
+    try:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            conn.execute(
+                "delete from kommo_internal_contacts where organization_id = %s and id = %s",
+                (org["id"], contact_id),
+            )
+            conn.commit()
+            return True
+    except Exception:
+        return False
+
+
+def _collect_internal_contacts(
+    api: KommoApi,
+    custom_contacts: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Varre os contatos do Kommo cruzando com a lista da Univet (seed + customizados)."""
     contacts_scanned = 0
     matched_raw: list[dict[str, Any]] = []
     all_lead_ids: list[int] = []
@@ -1428,7 +1496,7 @@ def _collect_internal_contacts(api: KommoApi) -> dict[str, Any]:
                     for val in f.get("values") or []:
                         if val.get("value"):
                             phones.append(str(val["value"]))
-            sheet_match = univet_internal_contacts.match_internal_contact(phones)
+            sheet_match = univet_internal_contacts.match_internal_contact(phones, extra_contacts=custom_contacts)
             existing_tags = [
                 str(t.get("name")).strip()
                 for t in ((contact.get("_embedded") or {}).get("tags") or [])
@@ -1484,8 +1552,9 @@ def _collect_internal_contacts(api: KommoApi) -> dict[str, Any]:
         leads_missing_total += len(missing_lids)
         matches.append({**item, "leads_missing_tag_ids": missing_lids})
 
+    total_list_size = len(univet_internal_contacts.UNIVET_INTERNAL_CONTACTS) + len(custom_contacts or [])
     return {
-        "internal_list_size": len(univet_internal_contacts.UNIVET_INTERNAL_CONTACTS),
+        "internal_list_size": total_list_size,
         "contacts_scanned": contacts_scanned,
         "matched_contacts": len(matches),
         "contacts_missing_tag": sum(1 for m in matches if not m["has_tag"]),
@@ -1496,13 +1565,20 @@ def _collect_internal_contacts(api: KommoApi) -> dict[str, Any]:
     }
 
 
-def scan_internal_contacts(slug: str) -> dict:
+def scan_internal_contacts(slug: str, extra_contacts: list[dict[str, str]] | None = None) -> dict:
     """Identifica contatos e leads internos da Univet no Kommo sem alterar dados."""
+    db_contacts = list_custom_internal_contacts(slug)
+    merged_custom = {c["phone"]: c for c in db_contacts}
+    for ec in extra_contacts or []:
+        if ec.get("phone"):
+            merged_custom[ec["phone"]] = ec
+    all_custom = list(merged_custom.values())
+
     with connect() as conn:
         org = _organization(conn, slug)
         api = _api(conn, org["id"])
     try:
-        result = _collect_internal_contacts(api)
+        result = _collect_internal_contacts(api, custom_contacts=all_custom)
     except httpx.HTTPError as exc:
         raise kommo_crm._kommo_error(exc) from exc
     finally:
@@ -1530,8 +1606,19 @@ def scan_internal_contacts(slug: str) -> dict:
     }
 
 
-def apply_internal_tags(slug: str) -> dict:
-    """Aplica a tag `UNIVET_INTERNO` em lote nos contatos e leads internos encontrados."""
+def apply_internal_tags(
+    slug: str,
+    contact_ids: list[int] | None = None,
+    extra_contacts: list[dict[str, str]] | None = None,
+) -> dict:
+    """Aplica a tag `UNIVET_INTERNO` em lote ou em contatos específicos encontrados."""
+    db_contacts = list_custom_internal_contacts(slug)
+    merged_custom = {c["phone"]: c for c in db_contacts}
+    for ec in extra_contacts or []:
+        if ec.get("phone"):
+            merged_custom[ec["phone"]] = ec
+    all_custom = list(merged_custom.values())
+
     with connect() as conn:
         org = _organization(conn, slug)
         api = _api(conn, org["id"])
@@ -1540,15 +1627,20 @@ def apply_internal_tags(slug: str) -> dict:
     leads_tagged = 0
     errors: list[str] = []
     try:
-        scan = _collect_internal_contacts(api)
+        scan = _collect_internal_contacts(api, custom_contacts=all_custom)
         tag_name = univet_internal_contacts.INTERNAL_TAG_NAME
+
+        target_matches = [
+            m for m in scan["matches"]
+            if contact_ids is None or m["contact_id"] in contact_ids
+        ]
 
         contacts_payload = [
             {
                 "id": m["contact_id"],
                 "_embedded": {"tags": [{"name": t} for t in m["existing_tags"]] + [{"name": tag_name}]},
             }
-            for m in scan["matches"]
+            for m in target_matches
             if not m["has_tag"]
         ]
         for i in range(0, len(contacts_payload), 50):
@@ -1561,7 +1653,7 @@ def apply_internal_tags(slug: str) -> dict:
 
         lead_tags_by_id = scan["lead_tags_by_id"]
         pending_lids = list(
-            dict.fromkeys(lid for m in scan["matches"] for lid in m["leads_missing_tag_ids"])
+            dict.fromkeys(lid for m in target_matches for lid in m["leads_missing_tag_ids"])
         )
         leads_payload = [
             {

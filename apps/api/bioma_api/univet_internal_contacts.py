@@ -91,13 +91,20 @@ def _build_phone_index() -> dict[str, dict[str, str]]:
 _INTERNAL_PHONE_INDEX = _build_phone_index()
 
 
-def match_internal_contact(phones: list[str] | None) -> dict[str, str] | None:
-    """Retorna o registro da planilha se qualquer telefone corresponder a um número interno."""
+def match_internal_contact(
+    phones: list[str] | None,
+    extra_contacts: list[dict[str, str]] | None = None,
+) -> dict[str, str] | None:
+    """Retorna o registro da planilha ou cadastro customizado se qualquer telefone corresponder a um número interno."""
     for phone in phones or []:
         for key in phone_match_keys(phone):
             hit = _INTERNAL_PHONE_INDEX.get(key)
             if hit:
                 return hit
+            if extra_contacts:
+                for entry in extra_contacts:
+                    if entry.get("phone") and key in phone_match_keys(entry["phone"]):
+                        return entry
     return None
 
 
@@ -109,11 +116,11 @@ def has_excluded_tag(tags: list[str] | None) -> bool:
     return False
 
 
-def is_internal_lead(lead: dict[str, Any]) -> bool:
+def is_internal_lead(lead: dict[str, Any], extra_contacts: list[dict[str, str]] | None = None) -> bool:
     """Identifica leads internos ou de teste que não devem poluir KPIs do BI."""
     if has_excluded_tag(lead.get("tags")):
         return True
-    return match_internal_contact(lead.get("phones")) is not None
+    return match_internal_contact(lead.get("phones"), extra_contacts=extra_contacts) is not None
 
 
 def mask_phone(raw: str | None) -> str:
