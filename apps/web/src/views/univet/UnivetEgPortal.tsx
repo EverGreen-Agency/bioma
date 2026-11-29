@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleDashed,
   Cpu,
   Download,
@@ -147,6 +149,8 @@ export function UnivetEgPortal() {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
   const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
+  const [showAllOrders, setShowAllOrders] = useState(false);
+  const INITIAL_ORDERS_COUNT = 8;
 
   const [excludedReps, setExcludedReps] = useState<string[]>(() => {
     try {
@@ -783,7 +787,7 @@ export function UnivetEgPortal() {
                           </td>
                         </tr>
                       ) : (
-                        filteredOrders.map((order) => (
+                        (showAllOrders ? filteredOrders : filteredOrders.slice(0, INITIAL_ORDERS_COUNT)).map((order) => (
                           <tr key={order.codigo_pedido}>
                             <td>
                               <strong style={{ fontFamily: "monospace", fontSize: 13, color: "var(--uv-text)" }}>{order.codigo_pedido}</strong>
@@ -875,6 +879,39 @@ export function UnivetEgPortal() {
                     </tbody>
                   </table>
                 </div>
+
+                {filteredOrders.length > INITIAL_ORDERS_COUNT && (
+                  <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="uvBtnGhost"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        padding: "7px 18px",
+                        borderRadius: 8,
+                        border: "1px solid var(--uv-line)",
+                        background: "var(--uv-surface-2)",
+                        color: "var(--uv-text)",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => setShowAllOrders((prev) => !prev)}
+                    >
+                      {showAllOrders ? (
+                        <>
+                          <ChevronUp size={15} /> Mostrar menos
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={15} /> Mostrar mais ({filteredOrders.length - INITIAL_ORDERS_COUNT} pedidos restantes)
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
               </section>
 
               {/* Rede de Representantes & Territórios Comerciais (Bloco Separado) */}
