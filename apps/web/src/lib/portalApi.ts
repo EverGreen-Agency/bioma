@@ -164,6 +164,10 @@ export type EgClassificationField = {
   corrected?: boolean;
   is_false_positive?: boolean;
   original_values?: string[];
+  from_stage?: string;
+  from_status_id?: number;
+  status_id?: number;
+  pipeline_id?: number;
   status?: "sugerido" | "gravado" | "mantido" | "corrigido_falso_positivo";
 };
 
@@ -280,13 +284,13 @@ export const portalApi = {
 
 
   applyClassificationLead: (slug: string, key: string, leadId: number) =>
-    portalRequest<{ status: string; lead_id: number; fields_written: number; fields: Record<string, EgClassificationField> }>(
+    portalRequest<{ status: string; lead_id: number; fields_written: number; stage_moved?: boolean; fields: Record<string, EgClassificationField> }>(
       `/portal-api/${slug}/eg/classification/leads/${leadId}/apply`,
       { method: "POST", key },
     ),
 
   applyClassificationBatch: (slug: string, key: string, limit: number) =>
-    portalRequest<{ processed: number; fields_written: number; remaining: number }>(
+    portalRequest<{ processed: number; fields_written: number; stages_moved?: number; remaining: number }>(
       `/portal-api/${slug}/eg/classification/apply-batch`,
       { method: "POST", key, body: { limit } },
     ),

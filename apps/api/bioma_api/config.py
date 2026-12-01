@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     decision_model_url: str = "https://api.typesafe.ai/v1/systemone"
     decision_model_api_key: str | None = None
     decision_model_name: str = "jev-latest"
+    # Chave futura para mover etapa automaticamente no webhook (False = 100% Human-in-the-Loop).
+    kommo_auto_move_stage: bool = False
     # Extração de mídia de mensagens do cliente no Kommo (áudio, foto, vídeo curto -> texto para Laya AI).
     # Usa a API REST do Gemini via httpx (sem novas dependências). Sem chave, ignora anexos graciosamente.
     gemini_api_key: str | None = Field(

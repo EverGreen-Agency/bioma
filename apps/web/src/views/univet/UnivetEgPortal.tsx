@@ -400,38 +400,45 @@ export function UnivetEgPortal() {
       const ids = Array.from(selectedLeadIds);
       if (ids.length === 0) return;
       let totalFields = 0;
+      let totalStagesMoved = 0;
       for (const id of ids) {
         try {
           const res = await portalApi.applyClassificationLead(SLUG, key, id);
           totalFields += res.fields_written;
+          if (res.stage_moved) totalStagesMoved += 1;
         } catch {
           // ignora falhas individuais para continuar lote
         }
       }
       setSelectedLeadIds(new Set());
       void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      return `Gravado com sucesso! ${fmtInt(ids.length)} leads selecionados foram salvos no Kommo (${fmtInt(totalFields)} campos preenchidos).`;
+      const stageNote = totalStagesMoved > 0 ? ` · ${fmtInt(totalStagesMoved)} etapa(s) movida(s)` : "";
+      return `Gravado com sucesso! ${fmtInt(ids.length)} leads selecionados foram salvos no Kommo (${fmtInt(totalFields)} atualizações${stageNote}).`;
     });
 
   const handleApplyLead = (leadId: number) =>
     run("apply_lead", async () => {
       const res = await portalApi.applyClassificationLead(SLUG, key, leadId);
       void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      return `Gravado com sucesso! Lead #${leadId} atualizado no Kommo com ${res.fields_written} campos preenchidos.`;
+      const stageNote = res.stage_moved ? " (incluindo transição de etapa no funil)" : "";
+      return `Gravado com sucesso! Lead #${leadId} atualizado no Kommo com ${res.fields_written} atualização(ões)${stageNote}.`;
     });
 
   const handleApplyBatch = () =>
     run("apply_batch", async () => {
       let totalApplied = 0;
       let totalFields = 0;
-      let last: { processed: number; fields_written: number; remaining: number } | null = null;
+      let totalStages = 0;
+      let last: { processed: number; fields_written: number; stages_moved?: number; remaining: number } | null = null;
       do {
         last = await portalApi.applyClassificationBatch(SLUG, key, 10);
         totalApplied += last.processed;
         totalFields += last.fields_written;
+        totalStages += last.stages_moved ?? 0;
         void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
       } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
-      return `Lote enviado com sucesso ao Kommo: ${fmtInt(totalApplied)} leads aprovados (${fmtInt(totalFields)} campos gravados no CRM).`;
+      const stageNote = totalStages > 0 ? ` · ${fmtInt(totalStages)} etapa(s) movida(s)` : "";
+      return `Lote enviado com sucesso ao Kommo: ${fmtInt(totalApplied)} leads aprovados (${fmtInt(totalFields)} atualizações${stageNote}).`;
     });
 
   const handleResetHistory = () =>
@@ -1776,10 +1783,17 @@ export function UnivetEgPortal() {
                             {activeLead.fields.map((f) => {
                               const spec = fieldOptionsQuery.data?.fields.find((s) => s.key === f.key);
                               const isEditing = editingField?.leadId === activeLead.lead_id && editingField?.key === f.key;
+                              const isStage = f.key === "etapa";
                               return (
-                                <div key={f.key} className="uvInspectorField">
+                                <div
+                                  key={f.key}
+                                  className="uvInspectorField"
+                                  style={isStage ? { borderColor: "rgba(56, 189, 248, 0.35)", background: "rgba(56, 189, 248, 0.05)" } : undefined}
+                                >
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                                    <span style={{ fontSize: 11, color: "var(--uv-text-3)", fontWeight: 550 }}>{f.label}</span>
+                                    <span style={{ fontSize: 11, color: isStage ? "#38bdf8" : "var(--uv-text-3)", fontWeight: 600 }}>
+                                      {f.label}
+                                    </span>
                                     <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                                       <span className={`uvSourceTag ${f.source}`}>
                                         {SOURCE_LABEL[f.source] ?? f.source}
@@ -1804,7 +1818,7 @@ export function UnivetEgPortal() {
                                       <span style={{ textDecoration: "line-through", opacity: 0.7 }}>{f.original_values.join(", ")}</span>
                                       {" → "}
                                       <strong style={{ color: f.is_false_positive ? "var(--uv-warning)" : "#d8b4fe" }}>
-                                        {f.is_false_positive ? "Marcado como falso positivo" : f.values.join(", ")}
+                                        {f.is_false_positive ? (isStage ? "Manter etapa atual" : "Marcado como falso positivo") : f.values.join(", ")}
                                       </strong>
                                     </div>
                                   )}
@@ -1812,7 +1826,17 @@ export function UnivetEgPortal() {
                                   {!isEditing ? (
                                     <>
                                       <div style={{ fontSize: 13, fontWeight: 700, color: f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text)" }}>
-                                        {f.is_false_positive ? "Falso positivo (não gravar)" : f.values.join(", ")}
+                                        {f.is_false_positive ? (
+                                          isStage ? "Manter etapa atual (não mover)" : "Falso positivo (não gravar)"
+                                        ) : isStage && f.from_stage ? (
+                                          <span>
+                                            <span style={{ color: "var(--uv-text-3)", fontWeight: 500 }}>{f.from_stage}</span>
+                                            {" → "}
+                                            <span style={{ color: "#38bdf8" }}>{f.values.join(", ")}</span>
+                                          </span>
+                                        ) : (
+                                          f.values.join(", ")
+                                        )}
                                       </div>
                                       <div>
                                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--uv-text-3)" }}>
@@ -1824,7 +1848,21 @@ export function UnivetEgPortal() {
                                         </div>
                                       </div>
                                       <div style={{ fontSize: 10, color: f.written ? "var(--uv-good)" : f.status === "sugerido" ? "#38bdf8" : f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600, marginTop: 2 }}>
-                                        {f.written ? "Gravado no Kommo" : f.status === "sugerido" ? "Sugerido (Pendente)" : f.is_false_positive ? "Falso positivo registrado" : "Mantido (já preenchido)"}
+                                        {f.written
+                                          ? isStage
+                                            ? "Etapa movida no Kommo"
+                                            : "Gravado no Kommo"
+                                          : f.status === "sugerido"
+                                          ? isStage
+                                            ? "Transição sugerida (Pendente)"
+                                            : "Sugerido (Pendente)"
+                                          : f.is_false_positive
+                                          ? isStage
+                                            ? "Manter etapa registrado"
+                                            : "Falso positivo registrado"
+                                          : isStage
+                                          ? "Etapa mantida (trava de segurança)"
+                                          : "Mantido (já preenchido)"}
                                       </div>
                                     </>
                                   ) : (
@@ -2114,23 +2152,44 @@ export function UnivetEgPortal() {
                               </div>
                             ) : (
                               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                                {row.fields.map((field) => (
-                                  <div
-                                    key={field.key}
-                                    className={`uvDecisionPill source-${field.source}`}
-                                    title={`${field.label}: ${field.values.join(", ")} (${SOURCE_LABEL[field.source]} · ${fmtPct(field.confidence, 0)})`}
-                                  >
-                                    <span style={{ color: "var(--uv-text-3)", fontSize: 11 }}>{field.label}:</span>
-                                    <strong>{field.is_false_positive ? "Falso positivo" : field.values.join(", ")}</strong>
-                                    <span className={`uvSourceTag ${field.source}`}>
-                                      {SOURCE_LABEL[field.source] ?? field.source}
-                                    </span>
-                                    <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
-                                    <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
-                                      {field.is_false_positive ? "Falso positivo" : field.written ? "Gravado" : field.status === "sugerido" ? "Sugerido" : "Mantido"}
-                                    </span>
-                                  </div>
-                                ))}
+                                {row.fields.map((field) => {
+                                  const isStage = field.key === "etapa";
+                                  const displayValue = field.is_false_positive
+                                    ? isStage
+                                      ? "Manter etapa"
+                                      : "Falso positivo"
+                                    : isStage && field.from_stage
+                                    ? `${field.from_stage} → ${field.values.join(", ")}`
+                                    : field.values.join(", ");
+                                  return (
+                                    <div
+                                      key={field.key}
+                                      className={`uvDecisionPill source-${field.source}`}
+                                      style={isStage ? { borderColor: "rgba(56, 189, 248, 0.4)", background: "rgba(56, 189, 248, 0.08)" } : undefined}
+                                      title={`${field.label}: ${displayValue} (${SOURCE_LABEL[field.source]} · ${fmtPct(field.confidence, 0)})`}
+                                    >
+                                      <span style={{ color: isStage ? "#38bdf8" : "var(--uv-text-3)", fontSize: 11 }}>{field.label}:</span>
+                                      <strong>{displayValue}</strong>
+                                      <span className={`uvSourceTag ${field.source}`}>
+                                        {SOURCE_LABEL[field.source] ?? field.source}
+                                      </span>
+                                      <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
+                                      <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
+                                        {field.is_false_positive
+                                          ? isStage
+                                            ? "Mantida"
+                                            : "Falso positivo"
+                                          : field.written
+                                          ? isStage
+                                            ? "Movida"
+                                            : "Gravado"
+                                          : field.status === "sugerido"
+                                          ? "Sugerido"
+                                          : "Mantido"}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
 

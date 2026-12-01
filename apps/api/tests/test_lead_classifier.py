@@ -347,3 +347,119 @@ def test_enrich_customer_media_cache_skip_e_sem_chave(monkeypatch):
     assert ("new-1", "ok", "Foto de lupa quebrada", None) in upserts
     assert all(item[0] != "att-1" for item in upserts)
 
+
+_UNIVET_PIPELINE_RAW = [
+    {
+        "id": 9001,
+        "name": "Univet Loupes | Inbound",
+        "_embedded": {
+            "statuses": [
+                {"id": 100, "name": "Etapa de Leads de Entrada", "sort": 10},
+                {"id": 101, "name": "01 Qualificação IA", "sort": 20},
+                {"id": 102, "name": "02 Primeiro atendimento", "sort": 30},
+                {"id": 103, "name": "03 Clientes em dúvida", "sort": 40},
+                {"id": 104, "name": "04 Repescagem", "sort": 50},
+                {"id": 105, "name": "05 Pós-Venda", "sort": 60},
+                {"id": 106, "name": "06 Representante", "sort": 70},
+                {"id": 107, "name": "07 Aguardando visita na região", "sort": 80},
+                {"id": 108, "name": "08 Aguardando visita SP", "sort": 90},
+                {"id": 142, "name": "Venda Ganha", "sort": 10000},
+                {"id": 143, "name": "Venda Perdida", "sort": 11000},
+            ]
+        },
+    }
+]
+
+
+def test_transicao_etapa_so_atua_a_partir_da_03_e_nunca_retrocede():
+    from bioma_api.lead_classifier import (
+        STAGE_KEEP_CURRENT,
+        allowed_stage_targets,
+        build_stage_question,
+        can_apply_stage_transition,
+        find_stage,
+        parse_pipeline_stages,
+        stage_decision_from_answer,
+    )
+
+    stages = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)[9001]
+
+    # Etapas intocáveis: Entrada, 01, 02, 05 Pós-Venda, Venda Ganha, Venda Perdida
+    for sid in (100, 101, 102, 105, 142, 143):
+        st = find_stage(stages, status_id=sid)
+        assert allowed_stage_targets(st, stages) == []
+
+    # A partir de 03 Clientes em dúvida: pode ir para 04, 05, 06, 07, 08 ou Venda Perdida (nunca Venda Ganha)
+    st03 = find_stage(stages, status_id=103)
+    targets03 = allowed_stage_targets(st03, stages)
+    assert [t.status_id for t in targets03] == [104, 105, 106, 107, 108, 143]
+
+    # Pergunta inclui opção de manter etapa atual e orienta a não usar DDD
+    q = build_stage_question(st03, targets03)
+    assert STAGE_KEEP_CURRENT in q["criteria"]
+    assert "nunca o DDD" in q["instructions"]
+
+    # Limiar de confiança: 0.84 rejeitado; 0.88 aceito; Venda Perdida exige >= 0.90
+    assert stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.84}, st03, targets03) is None
+    dec_rep = stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.88}, st03, targets03)
+    assert dec_rep is not None and dec_rep["status_id"] == 106 and dec_rep["from_stage"] == "03 Clientes em dúvida"
+    assert stage_decision_from_answer({"choice": "Venda Perdida", "confidence": 0.87}, st03, targets03) is None
+    dec_lost = stage_decision_from_answer({"choice": "Venda Perdida", "confidence": 0.92}, st03, targets03)
+    assert dec_lost is not None and dec_lost["status_id"] == 143
+
+    # Trava monotônica: 06 não volta p/ 03/04/05; 08 não volta p/ 06
+    st06 = find_stage(stages, status_id=106)
+    st08 = find_stage(stages, status_id=108)
+    assert [t.status_id for t in allowed_stage_targets(st06, stages)] == [107, 108, 143]
+    assert [t.status_id for t in allowed_stage_targets(st08, stages)] == [143]
+    assert can_apply_stage_transition(st08, st06, is_human_override=False) is False
+    assert can_apply_stage_transition(st06, st08, is_human_override=False) is True
+
+
+def test_apply_decisions_move_etapa_no_mesmo_funil_e_respeita_trava_ao_vivo():
+    from bioma_api.lead_classifier import parse_pipeline_stages
+    from bioma_api.services import kommo_portal
+
+    stages_by_pipeline = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)
+    patched = []
+
+    class FakeApi:
+        def __init__(self, live_status_id: int):
+            self.live_status_id = live_status_id
+
+        def request(self, method: str, path: str, **kwargs):
+            if method == "GET":
+                return {"id": 555, "pipeline_id": 9001, "status_id": self.live_status_id, "custom_fields_values": []}
+            patched.append((method, path, kwargs.get("json")))
+            return {}
+
+    decisions = {
+        "segmento": {"values": ["Dental"], "confidence": 0.92, "source": "modelo"},
+        "etapa": {
+            "values": ["06 Representante"],
+            "status_id": 106,
+            "pipeline_id": 9001,
+            "from_stage": "03 Clientes em dúvida",
+            "from_status_id": 103,
+            "confidence": 0.90,
+            "source": "modelo",
+        },
+    }
+
+    # 1. Lead ainda em 03: grava campo + move para 06 no mesmo PATCH, sem alterar pipeline_id
+    updated, written, moved = kommo_portal._apply_decisions_to_kommo(FakeApi(103), 555, decisions, SPECS, stages_by_pipeline)
+    assert moved is True
+    assert written == 2
+    assert updated["etapa"]["status"] == "gravado"
+    assert patched[0][2]["status_id"] == 106
+    assert "pipeline_id" not in patched[0][2]
+
+    # 2. Se a Bruna já avançou o lead para 08 manualmente, não retrocede para 06
+    patched.clear()
+    updated2, written2, moved2 = kommo_portal._apply_decisions_to_kommo(FakeApi(108), 555, decisions, SPECS, stages_by_pipeline)
+    assert moved2 is False
+    assert written2 == 1
+    assert updated2["etapa"]["status"] == "mantido"
+    assert "status_id" not in patched[0][2]
+
+

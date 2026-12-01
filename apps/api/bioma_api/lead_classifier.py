@@ -38,6 +38,16 @@ TARGET_FIELDS: dict[str, str] = {
     "uf": "Em qual estado brasileiro o cliente está?",
 }
 
+STAGE_FIELD_KEY = "etapa"
+STAGE_FIELD_LABEL = "Etapa do funil"
+STAGE_KEEP_CURRENT = "manter_etapa_atual"
+STAGE_QUESTION_PROMPT = "Com base na conversa completa até agora, para qual próxima etapa do funil este lead deve avançar?"
+STAGE_MIN_CONFIDENCE = 0.85
+STAGE_LOST_MIN_CONFIDENCE = 0.90
+
+KOMMO_WON_STATUS_ID = 142
+KOMMO_LOST_STATUS_ID = 143
+
 UNDECIDED = "nao_informado"
 MIN_CONFIDENCE = 0.80
 RULE_CONFIDENCE = 0.7
@@ -592,3 +602,255 @@ def payload_for_kommo(decisions: dict[str, dict[str, Any]], specs: list[FieldSpe
             continue
         payload.append({"field_id": spec.field_id, "values": enum_items})
     return payload
+
+
+# --- Classificação de Transição de Etapas (dentro do mesmo funil) -------------
+
+
+@dataclass(frozen=True)
+class StageInfo:
+    """Uma etapa de um pipeline do Kommo mapeada para código canônico."""
+
+    status_id: int
+    pipeline_id: int
+    name: str
+    code: str | None
+    sort: int
+
+
+_STAGE_CODE_PRIORITY: dict[str, int] = {
+    "entrada": 0,
+    "01_qualificacao_ia": 1,
+    "02_primeiro_atendimento": 2,
+    "03_duvida": 3,
+    "04_repescagem": 4,
+    "05_pos_venda": 5,
+    "06_representante": 6,
+    "07_visita_regiao": 7,
+    "08_visita_sp": 8,
+    "lost": 99,
+    "won": 100,
+}
+
+# Regras de progressão dentro do mesmo funil:
+# - Nunca toca em Entrada, 01 Qualificação IA, 02 Primeiro atendimento, 05 Pós-Venda, Ganho ou Perdido.
+# - Nunca retrocede etapas comerciais (06 não volta p/ 03/04; 07/08 não voltam p/ 03/04/05/06).
+# - Venda Ganha é exclusiva da triangulação Nomus ERP.
+_ALLOWED_STAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "03_duvida": ("04_repescagem", "05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
+    "04_repescagem": ("05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
+    "06_representante": ("07_visita_regiao", "08_visita_sp", "lost"),
+    "07_visita_regiao": ("lost",),
+    "08_visita_sp": ("lost",),
+}
+
+# Etapas humanas que aparecem como opções no editor de feedback / treino RLCD
+HUMAN_STAGE_TARGET_CODES: tuple[str, ...] = (
+    "04_repescagem",
+    "05_pos_venda",
+    "06_representante",
+    "07_visita_regiao",
+    "08_visita_sp",
+    "lost",
+)
+
+_STAGE_CRITERIA: dict[str, str] = {
+    "04_repescagem": (
+        "O cliente parou de responder após o atendimento humano, esfriou, ou afirmou que não quer ou não pode "
+        "avançar agora e prefere retomar depois."
+    ),
+    "05_pos_venda": (
+        "O atendimento trata na verdade de cliente já existente buscando pós-venda, garantia, reparo/manutenção "
+        "ou compra de peças/acessórios."
+    ),
+    "06_representante": (
+        "O cliente demonstrou interesse em compra ou demonstração e a equipe está encaminhando ou definindo qual "
+        "representante comercial vai atendê-lo, ainda SEM data ou visita presencial agendada."
+    ),
+    "07_visita_regiao": (
+        "Uma visita ou demonstração presencial JÁ FOI EFETIVAMENTE AGENDADA E CONFIRMADA na conversa em outra "
+        "cidade/estado FORA de São Paulo. Baseie-se APENAS no contexto explícito da conversa, nunca presuma região."
+    ),
+    "08_visita_sp": (
+        "Uma visita, demonstração presencial ou ida ao showroom JÁ FOI EFETIVAMENTE AGENDADA E CONFIRMADA na "
+        "conversa em São Paulo. Baseie-se APENAS no contexto explícito da conversa, nunca presuma SP."
+    ),
+    "lost": (
+        "O cliente recusou explicitamente comprar, desistiu de forma definitiva (ex.: fechou com concorrente, "
+        "achou fora do orçamento e encerrou) ou está claramente fora do perfil comercial da Univet."
+    ),
+}
+
+
+def canonical_stage_code(name: str | None, status_id: int | None = None) -> str | None:
+    """Mapeia o nome ou status_id de uma etapa do Kommo para um código canônico."""
+    if status_id == KOMMO_WON_STATUS_ID:
+        return "won"
+    if status_id == KOMMO_LOST_STATUS_ID:
+        return "lost"
+    norm = normalize(name)
+    if not norm:
+        return None
+    if "venda ganha" in norm or norm == "ganho":
+        return "won"
+    if "venda perdida" in norm or "perdido" in norm or "fechado e nao realizado" in norm:
+        return "lost"
+    if "leads de entrada" in norm or "unsorted" in norm or norm == "entrada":
+        return "entrada"
+    if norm.startswith("01 ") or "qualificacao ia" in norm:
+        return "01_qualificacao_ia"
+    if norm.startswith("02 ") or "primeiro atendimento" in norm:
+        return "02_primeiro_atendimento"
+    if norm.startswith("03 ") or "clientes em duvida" in norm or "em duvida" in norm:
+        return "03_duvida"
+    if norm.startswith("04 ") or "repescagem" in norm:
+        return "04_repescagem"
+    if norm.startswith("05 ") or "pos-venda" in norm or "pos venda" in norm:
+        return "05_pos_venda"
+    if norm.startswith("06 ") or "representante" in norm:
+        return "06_representante"
+    if norm.startswith("07 ") or "visita na regiao" in norm:
+        return "07_visita_regiao"
+    if norm.startswith("08 ") or "visita sp" in norm or "showroom sp" in norm:
+        return "08_visita_sp"
+    return None
+
+
+def parse_pipeline_stages(pipelines_raw: list[dict[str, Any]]) -> dict[int, list[StageInfo]]:
+    """Converte a resposta de `/api/v4/leads/pipelines` em etapas tipadas agrupadas por pipeline_id."""
+    by_pipeline: dict[int, list[StageInfo]] = {}
+    for pipe in pipelines_raw or []:
+        pid = pipe.get("id")
+        if pid is None:
+            continue
+        pid_int = int(pid)
+        statuses = ((pipe.get("_embedded") or {}).get("statuses")) or pipe.get("statuses") or []
+        stages: list[StageInfo] = []
+        for st in statuses:
+            sid = st.get("id")
+            if sid is None:
+                continue
+            sid_int = int(sid)
+            st_name = str(st.get("name") or "").strip() or (
+                "Venda Ganha" if sid_int == KOMMO_WON_STATUS_ID else "Venda Perdida" if sid_int == KOMMO_LOST_STATUS_ID else str(sid_int)
+            )
+            stages.append(
+                StageInfo(
+                    status_id=sid_int,
+                    pipeline_id=pid_int,
+                    name=st_name,
+                    code=canonical_stage_code(st_name, sid_int),
+                    sort=int(st.get("sort") or 0),
+                )
+            )
+        stages.sort(key=lambda s: (_STAGE_CODE_PRIORITY.get(s.code or "", 50), s.sort, s.status_id))
+        by_pipeline[pid_int] = stages
+    return by_pipeline
+
+
+def find_stage(stages: list[StageInfo], status_id: int | None = None, name: str | None = None) -> StageInfo | None:
+    """Localiza uma etapa dentro de um pipeline por `status_id` ou nome normalizado."""
+    if status_id is not None:
+        for st in stages:
+            if st.status_id == int(status_id):
+                return st
+    if name:
+        target_norm = normalize(name)
+        target_code = canonical_stage_code(name)
+        for st in stages:
+            if normalize(st.name) == target_norm:
+                return st
+        if target_code:
+            for st in stages:
+                if st.code == target_code:
+                    return st
+    return None
+
+
+def allowed_stage_targets(current_stage: StageInfo | None, pipeline_stages: list[StageInfo]) -> list[StageInfo]:
+    """Retorna as etapas de destino permitidas dentro do MESMO funil a partir da etapa atual."""
+    if not current_stage or not current_stage.code:
+        return []
+    allowed_codes = _ALLOWED_STAGE_TRANSITIONS.get(current_stage.code)
+    if not allowed_codes:
+        return []
+    by_code: dict[str, StageInfo] = {}
+    for st in pipeline_stages:
+        if st.pipeline_id != current_stage.pipeline_id or st.status_id == current_stage.status_id:
+            continue
+        if st.code in allowed_codes and st.code not in by_code:
+            by_code[st.code] = st
+    return [by_code[code] for code in allowed_codes if code in by_code]
+
+
+def build_stage_question(current_stage: StageInfo, targets: list[StageInfo]) -> dict[str, Any]:
+    """Monta a pergunta de escolha de etapa para a Laya (`/v1/systemone`) puramente por contexto."""
+    criteria: dict[str, str] = {}
+    for st in targets:
+        if st.code and st.code in _STAGE_CRITERIA:
+            criteria[st.name] = _STAGE_CRITERIA[st.code]
+    criteria[STAGE_KEEP_CURRENT] = (
+        f"Ainda não há evidência clara e suficiente na conversa para sair da etapa atual '{current_stage.name}'; "
+        f"manter o lead na etapa atual."
+    )
+    instructions = (
+        f"O lead está atualmente na etapa '{current_stage.name}'. {STAGE_QUESTION_PROMPT} "
+        f"(Atenção: escolha uma nova etapa APENAS se a conversa comprovar claramente a transição — por exemplo, "
+        f"agendamento efetivamente confirmado para etapas de visita, ou encaminhamento ativo para representante. "
+        f"Para distinguir visita em SP vs outra região, use APENAS o que foi dito na conversa, nunca o DDD. "
+        f"Na dúvida ou sem evidência suficiente, selecione obrigatoriamente '{STAGE_KEEP_CURRENT}')."
+    )
+    return {"type": "choice", "instructions": instructions, "criteria": criteria}
+
+
+def stage_decision_from_answer(
+    answer: dict[str, Any] | None,
+    current_stage: StageInfo,
+    targets: list[StageInfo],
+) -> dict[str, Any] | None:
+    """Converte a resposta da Laya sobre etapa em decisão validada e protegida por limiar."""
+    if not answer or not targets:
+        return None
+    choice = answer.get("choice")
+    confidence = float(answer.get("confidence") or 0.0)
+    if not choice or choice in (STAGE_KEEP_CURRENT, UNDECIDED):
+        return None
+    target = next((st for st in targets if st.name == choice), None)
+    if not target:
+        return None
+    min_conf = STAGE_LOST_MIN_CONFIDENCE if target.code == "lost" else STAGE_MIN_CONFIDENCE
+    if confidence < min_conf:
+        return None
+    return {
+        "values": [target.name],
+        "status_id": target.status_id,
+        "pipeline_id": target.pipeline_id,
+        "from_stage": current_stage.name,
+        "from_status_id": current_stage.status_id,
+        "confidence": round(confidence, 3),
+        "source": "modelo",
+    }
+
+
+def can_apply_stage_transition(
+    live_current_stage: StageInfo | None,
+    target_stage: StageInfo | None,
+    *,
+    is_human_override: bool = False,
+) -> bool:
+    """Valida ao vivo antes do PATCH se a movimentação respeita o mesmo funil e travas de segurança."""
+    if not live_current_stage or not target_stage:
+        return False
+    # Regra absoluta: nunca troca de pipeline e nunca mexe em lead já Ganho
+    if live_current_stage.pipeline_id != target_stage.pipeline_id:
+        return False
+    if live_current_stage.status_id == target_stage.status_id:
+        return False
+    if live_current_stage.code == "won" or target_stage.code == "won":
+        return False
+    if is_human_override:
+        # Correção humana explícita pode mover entre etapas válidas dentro do mesmo funil
+        return target_stage.code in HUMAN_STAGE_TARGET_CODES
+    allowed_codes = _ALLOWED_STAGE_TRANSITIONS.get(live_current_stage.code or "")
+    return bool(allowed_codes and target_stage.code in allowed_codes)
+
