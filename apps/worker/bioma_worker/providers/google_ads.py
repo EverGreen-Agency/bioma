@@ -19,15 +19,15 @@ def sync(
     date_from: date,
     date_to: date,
 ) -> int:
-    developer_token = settings.google_ads_developer_token
-    if not developer_token:
-        raise RuntimeError("GOOGLE_ADS_DEVELOPER_TOKEN não configurado no worker.")
+    developer_token = (settings.google_ads_developer_token or "").strip()
 
     customer_id = _digits(connection["external_account_id"])
     login_customer_id = _digits(
         connection.get("external_parent_id") or settings.google_ads_login_customer_id or ""
     )
-    headers = {"developer-token": developer_token}
+    headers: dict[str, str] = {}
+    if developer_token:
+        headers["developer-token"] = developer_token
     if login_customer_id:
         headers["login-customer-id"] = login_customer_id
 

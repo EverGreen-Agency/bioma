@@ -9,14 +9,14 @@ class WorkerSettings(BaseSettings):
     google_service_account_json: str | None = None
     google_ads_developer_token: str | None = None
     google_ads_login_customer_id: str | None = None
-    google_ads_api_version: str = "v21"
+    google_ads_api_version: str = "v23"
     google_request_timeout_seconds: float = 60
     meta_ads_access_token: str | None = None
-    meta_ads_api_version: str = "v21.0"
+    meta_ads_api_version: str = "v25.0"
     linkedin_ads_access_token: str | None = None
     linkedin_ads_api_version: str = "202504"
     instagram_access_token: str | None = None
-    instagram_api_version: str = "v21.0"
+    instagram_api_version: str = "v25.0"
     instagram_post_sync_limit: int = 50
     youtube_api_key: str | None = None
     google_places_api_key: str | None = None

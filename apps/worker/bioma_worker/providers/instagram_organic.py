@@ -6,11 +6,11 @@ import httpx
 
 from bioma_worker.storage import resolve_workspace_id, upsert_rows
 
-# Nomes de métrica variam entre versões da Graph API e entre tipos de mídia —
-# pedimos o conjunto mais amplo plausível e aceitamos o que vier; uma métrica
-# ausente vira 0 (dado real "não disponível"), nunca um valor inventado.
-FEED_METRICS = ("impressions", "reach", "saved", "shares")
-VIDEO_METRICS = ("plays", "reach", "saved", "shares", "ig_reels_avg_watch_time", "avg_watch_time")
+# Graph API v22+ substituiu `impressions` e `plays` pela métrica unificada `views`.
+# `ig_reels_avg_watch_time` só é aceita em Reels; se falhar em outro vídeo,
+# fazemos fallback para as métricas comuns sem zerar o post inteiro.
+FEED_METRICS = ("views", "reach", "saved", "shares")
+REELS_METRICS = ("views", "reach", "saved", "shares", "ig_reels_avg_watch_time")
 
 UPSERT_COLUMNS = (
     "workspace_id", "client_id", "ig_media_id", "permalink", "media_type", "caption",
@@ -28,7 +28,7 @@ def sync(
     date_from: date,
     date_to: date,
 ) -> int:
-    access_token = settings.instagram_access_token
+    access_token = settings.instagram_access_token or settings.meta_ads_access_token
     if not access_token:
         raise RuntimeError("INSTAGRAM_ACCESS_TOKEN não configurado no worker.")
 
@@ -79,25 +79,28 @@ def _fetch_media(client: httpx.Client, endpoint: str, params: dict[str, str], da
 
 def _fetch_insights(client: httpx.Client, settings, access_token: str, item: dict[str, Any]) -> dict[str, float]:
     media_type = (item.get("media_type") or "").upper()
-    metrics = VIDEO_METRICS if media_type in ("VIDEO", "REELS") else FEED_METRICS
+    candidates = (REELS_METRICS, FEED_METRICS) if media_type in ("VIDEO", "REELS") else (FEED_METRICS,)
     endpoint = f"https://graph.facebook.com/{settings.instagram_api_version}/{item['id']}/insights"
-    try:
-        response = client.get(endpoint, params={"access_token": access_token, "metric": ",".join(metrics)})
-        response.raise_for_status()
-        payload = response.json()
-        if "error" in payload:
-            return {}
-        return {
-            entry["name"]: (entry.get("values") or [{}])[0].get("value", 0)
-            for entry in payload.get("data", [])
-        }
-    except httpx.HTTPError:
-        # Uma falha pontual de insights não pode derrubar a sincronização do
-        # post inteiro — o post fica com métricas zeradas (dado real ausente).
-        return {}
+    for metrics in candidates:
+        try:
+            response = client.get(endpoint, params={"access_token": access_token, "metric": ",".join(metrics)})
+            response.raise_for_status()
+            payload = response.json()
+            if "error" in payload:
+                continue
+            return {
+                entry["name"]: (entry.get("values") or [{}])[0].get("value", 0)
+                for entry in payload.get("data", [])
+            }
+        except httpx.HTTPError:
+            continue
+    return {}
 
 
 def _row(workspace_id: UUID, client_id: UUID, item: dict[str, Any], insights: dict[str, float]) -> dict[str, Any]:
+    media_type = (item.get("media_type") or "IMAGE").upper()
+    views = int(insights.get("views") or insights.get("impressions") or 0)
+    plays = int(insights.get("plays") or (views if media_type in ("VIDEO", "REELS") else 0))
     watch_time_ms = insights.get("ig_reels_avg_watch_time") or insights.get("avg_watch_time")
     return {
         "workspace_id": workspace_id,
@@ -110,12 +113,12 @@ def _row(workspace_id: UUID, client_id: UUID, item: dict[str, Any], insights: di
         "media_url": item.get("media_url"),
         "thumbnail_url": item.get("thumbnail_url"),
         "reach": int(insights.get("reach") or 0),
-        "impressions": int(insights.get("impressions") or 0),
+        "impressions": views,
         "likes": int(item.get("like_count") or 0),
         "comments": int(item.get("comments_count") or 0),
         "shares": int(insights.get("shares") or 0),
         "saved": int(insights.get("saved") or 0),
-        "plays": int(insights.get("plays") or 0),
+        "plays": plays,
         "avg_watch_time_seconds": round(watch_time_ms / 1000, 2) if watch_time_ms else None,
     }
 
