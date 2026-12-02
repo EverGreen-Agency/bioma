@@ -934,7 +934,10 @@ def _apply_decisions_to_kommo(
         for k, v in decisions.items()
         if k != lead_classifier.STAGE_FIELD_KEY and not v.get("is_false_positive")
     }
-    payload = lead_classifier.payload_for_kommo(valid_field_decisions, specs, already_filled=set())
+    already_filled_to_keep = {
+        k for k in filled if not (valid_field_decisions.get(k) or {}).get("corrected")
+    }
+    payload = lead_classifier.payload_for_kommo(valid_field_decisions, specs, already_filled=already_filled_to_keep)
 
     stage_dec = decisions.get(lead_classifier.STAGE_FIELD_KEY)
     stage_moved = False
