@@ -163,7 +163,16 @@ def main() -> None:
 
     def cleanup() -> None:
         with connect() as conn:
-            for table in ("kommo_dedup_runs", "kommo_crm_snapshots", "kommo_lead_classifications", "kommo_webhooks", "kommo_integrations"):
+            for table in (
+                "kommo_classification_feedback",
+                "kommo_media_transcriptions",
+                "kommo_internal_contacts",
+                "kommo_dedup_runs",
+                "kommo_crm_snapshots",
+                "kommo_lead_classifications",
+                "kommo_webhooks",
+                "kommo_integrations",
+            ):
                 conn.execute(f"delete from {table} where organization_id = %s", (org_id,))
             conn.execute(
                 "delete from audit_logs where organization_id = %s and metadata ->> 'via' = 'portal_eg'", (org_id,)
@@ -230,13 +239,15 @@ def main() -> None:
         detail = client.get(f"{base}/eg/dedup/runs/{run_id}", headers=KEY).json()
         check(detail["progress"] == {"total": 1, "unified": 1, "errors": 0, "pending": 0}, "progresso registrado na varredura")
 
-        # --- Classificação
+        # --- Classificação (2 etapas Human-in-the-Loop: sugerir em lote -> aprovar no CRM)
         fake.writes.clear()
-        simulated = client.post(f"{base}/eg/classification/batch", headers=KEY, json={"limit": 10, "write": False}).json()
-        check(simulated["processed"] == 2 and fake.writes == [], "simulação lê os 2 leads e não escreve no Kommo")
-        batch = client.post(f"{base}/eg/classification/batch", headers=KEY, json={"limit": 10})
-        assert_status(batch, 200, "classificar lote")
-        check((batch.json()["processed"], batch.json()["remaining"]) == (2, 0), "2 leads lidos, fila zerada")
+        suggested = client.post(f"{base}/eg/classification/batch", headers=KEY, json={"limit": 10, "write": False})
+        assert_status(suggested, 200, "gerar sugestões em lote")
+        s_body = suggested.json()
+        check((s_body["processed"], s_body["remaining"]) == (2, 0) and fake.writes == [],
+              "sugestão em lote lê os 2 leads, zera a fila e não escreve no Kommo")
+        applied_batch = client.post(f"{base}/eg/classification/apply-batch", headers=KEY, json={"limit": 10})
+        assert_status(applied_batch, 200, "aprovar e gravar lote")
         patches = {path: payload for method, path, payload in fake.writes if method == "PATCH"}
         lead1 = {item["field_id"]: item["values"] for item in patches["/api/v4/leads/1"]["custom_fields_values"]}
         lead2 = {item["field_id"]: item["values"] for item in patches["/api/v4/leads/2"]["custom_fields_values"]}
