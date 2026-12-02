@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.10.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.9.0...bioma-web-v1.10.0) (2026-12-02)
+
+
+### Features
+
+* **univet:** cadastro dinamico de contatos internos e testes ([c64977e](https://github.com/EverGreen-Agency/bioma/commit/c64977edc209785735bb1f7f7c48bde32ed0b0d7))
+* **univet:** filtro de contatos internos e feedback loop laya ai ([0911790](https://github.com/EverGreen-Agency/bioma/commit/0911790103b8444965ac23560dd010618ddb57fe))
+* **univet:** infra Laya-Vega S3, benchmark A/B, transicao de etapas e fix Gemini ([9b2b559](https://github.com/EverGreen-Agency/bioma/commit/9b2b559f797f1a7f8e0d2bcb585590d9fca4d180))
+* **univet:** recolher card conexoes e paginar pedidos triangulacao ([54bf738](https://github.com/EverGreen-Agency/bioma/commit/54bf738e4ca3ca313690c5c923b7fa672405eb34))
+* **univet:** sugerir e aprovar transicao de etapas no funil pela laya ([c85b173](https://github.com/EverGreen-Agency/bioma/commit/c85b173f7f14fa91322421215fee13710c1fb893))
+* **web:** adicionar painel de calibracao Laya-Vega e benchmark shadow no portal EG ([b5aa275](https://github.com/EverGreen-Agency/bioma/commit/b5aa27542985bd48a2af42ab1586d4c5b6072c39))
+
+
+### Bug Fixes
+
+* **univet:** usar pictograma oficial da univet e fallback de logo ([916557d](https://github.com/EverGreen-Agency/bioma/commit/916557dab85b6064cc7dce74f0984f8a462b5fc4))
+
 ## [1.9.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.8.0...bioma-web-v1.9.0) (2026-11-11)
 
 
