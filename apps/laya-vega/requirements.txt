@@ -1,5 +1,5 @@
 # Micro-serviço laya-vega: CPU wheels do PyTorch são instalados separadamente no Dockerfile.
-laya==0.5.11
+laya==0.5.10
 vegaml>=0.20.5,<0.21.0
 fastapi>=0.115.0,<1.0.0
 uvicorn[standard]>=0.32.0,<1.0.0
