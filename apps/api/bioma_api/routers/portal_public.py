@@ -167,18 +167,25 @@ def portal_eg_classification_clear_batch(slug: str, payload: PortalBatchInput) -
 class PortalAdsConfigInput(BaseModel):
     google_ads_id: str | None = None
     meta_ads_id: str | None = None
+    instagram_id: str | None = None
 
 
 @router.get("/eg/ads-config", dependencies=[Depends(admin_key)])
 def portal_eg_get_ads_config(slug: str) -> dict:
-    """Obtém as contas cadastradas de Google Ads e Meta Ads."""
+    """Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram."""
     return kommo_portal.get_ads_config(slug)
 
 
 @router.post("/eg/ads-config", dependencies=[Depends(admin_key)])
 def portal_eg_save_ads_config(slug: str, payload: PortalAdsConfigInput) -> dict:
-    """Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID."""
-    return kommo_portal.save_ads_config(slug, payload.google_ads_id, payload.meta_ads_id)
+    """Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID."""
+    return kommo_portal.save_ads_config(slug, payload.google_ads_id, payload.meta_ads_id, payload.instagram_id)
+
+
+@router.post("/eg/ads-sync", dependencies=[Depends(admin_key)])
+def portal_eg_sync_ads(slug: str) -> dict:
+    """Enfileira a sincronização imediata das contas de mídia conectadas ao portal."""
+    return kommo_portal.sync_ads(slug)
 
 
 class PortalClassificationFeedbackInput(BaseModel):
