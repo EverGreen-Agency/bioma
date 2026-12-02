@@ -511,8 +511,17 @@ def _download_customer_media(
                 chunks.append(chunk)
 
             raw_ct = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+            data = b"".join(chunks)
+            if not data:
+                return None, None, "skipped_empty"
+            # Links expirados ou redirecionados de CDNs podem retornar HTML/JSON com HTTP 200.
+            head = data[:64].lstrip().lower()
+            if raw_ct.startswith(("text/", "application/json", "application/xml")) or head.startswith(
+                (b"<!doctype html", b"<html")
+            ):
+                return None, None, "skipped_invalid_content"
             resolved_mime = raw_ct if raw_ct.startswith(("audio/", "image/", "video/")) else media.mime_type
-            return b"".join(chunks), resolved_mime, None
+            return data, resolved_mime, None
 
 
 def _enrich_customer_media(
@@ -616,6 +625,13 @@ def _enrich_customer_media(
                         )
                 except Exception as cache_exc:
                     logger.warning("Falha ao gravar transcrição de mídia no cache: %s", cache_exc)
+        except lead_classifier.GeminiMediaAuthError as exc:
+            logger.warning(
+                "Extração de mídia desabilitada para o lead %s por credencial Gemini inválida: %s",
+                lead_id,
+                exc,
+            )
+            break
         except Exception as exc:
             logger.warning("Falha ao processar mídia %s do lead %s: %s", media.key, lead_id, exc)
             if organization_id:

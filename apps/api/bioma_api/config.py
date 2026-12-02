@@ -77,6 +77,28 @@ class Settings(BaseSettings):
     media_max_bytes: int = 12 * 1024 * 1024  # 12 MB teto seguro para inline_data
     media_max_items_per_lead: int = 6
 
+    @field_validator("gemini_api_key")
+    @classmethod
+    def validate_gemini_api_key(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        cleaned = v.strip()
+        # Evita disparar 400 API_KEY_INVALID em loop quando o ambiente tem placeholder (ex.: "none", "todo").
+        if len(cleaned) < 10 or cleaned.lower() in {
+            "none",
+            "null",
+            "todo",
+            "fake",
+            "test",
+            "n/a",
+            "false",
+            "disabled",
+            "placeholder",
+            "changeme",
+        }:
+            return None
+        return cleaned
+
     @field_validator("secret_encryption_key")
     @classmethod
     def validate_secret_encryption_key(cls, v: str | None) -> str | None:

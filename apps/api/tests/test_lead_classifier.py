@@ -463,3 +463,92 @@ def test_apply_decisions_move_etapa_no_mesmo_funil_e_respeita_trava_ao_vivo():
     assert "status_id" not in patched[0][2]
 
 
+def test_config_descarta_gemini_api_key_placeholder(monkeypatch):
+    from bioma_api.config import Settings
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    for placeholder in ("", "   ", "none", "null", "todo", "TEST", "abcd", "placeholder"):
+        assert Settings(_env_file=None, GEMINI_API_KEY=placeholder).gemini_api_key is None
+    assert (
+        Settings(_env_file=None, GEMINI_API_KEY="  AIzaSyD-chave-valida-de-teste-123  ").gemini_api_key
+        == "AIzaSyD-chave-valida-de-teste-123"
+    )
+    assert (
+        Settings(_env_file=None, GOOGLE_API_KEY="AIzaSyD-alias-google-api-key-456").gemini_api_key
+        == "AIzaSyD-alias-google-api-key-456"
+    )
+
+
+def test_normalize_gemini_mime_e_erro_chave_invalida(monkeypatch):
+    import httpx
+    import pytest
+    from bioma_api import lead_classifier
+
+    assert lead_classifier.normalize_gemini_mime("audio/oga; codecs=opus", "audio") == "audio/ogg"
+    assert lead_classifier.normalize_gemini_mime("audio/x-m4a", "audio") == "audio/mp4"
+    assert lead_classifier.normalize_gemini_mime("image/jpg", "image") == "image/jpeg"
+    assert lead_classifier.normalize_gemini_mime("application/octet-stream", "audio") == "audio/ogg"
+
+    def fake_post_invalid_key(url, headers=None, json=None, timeout=None):
+        req = httpx.Request("POST", url)
+        return httpx.Response(
+            400,
+            request=req,
+            json={
+                "error": {
+                    "code": 400,
+                    "message": "API key not valid. Please pass a valid API key.",
+                    "details": [{"reason": "API_KEY_INVALID"}],
+                }
+            },
+        )
+
+    monkeypatch.setattr(lead_classifier.httpx, "post", fake_post_invalid_key)
+    with pytest.raises(lead_classifier.GeminiMediaAuthError) as exc_info:
+        lead_classifier.extract_media_with_gemini(b"ogg", "audio/oga", "audio", "bad-key-value")
+    assert "API_KEY_INVALID" in str(exc_info.value)
+
+
+def test_enrich_customer_media_interrompe_em_chave_invalida_sem_sujar_cache(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+    from bioma_api import lead_classifier
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    messages = [
+        {"id": "m1", "type": "incoming", "created_at": 20, "attachment": {"type": "voice", "link": "https://a.kommo.com/1.ogg"}},
+        {"id": "m2", "type": "incoming", "created_at": 10, "attachment": {"type": "voice", "link": "https://a.kommo.com/2.ogg"}},
+    ]
+
+    monkeypatch.setattr(kommo_portal, "connect", MagicMock())
+    monkeypatch.setattr(kommo_portal.kommo_repo, "get_media_transcriptions", lambda *_args: {})
+    upserts = []
+    monkeypatch.setattr(kommo_portal.kommo_repo, "upsert_media_transcription", lambda *args: upserts.append(args))
+    monkeypatch.setattr(
+        kommo_portal,
+        "get_settings",
+        lambda: SimpleNamespace(gemini_api_key="AIza-chave-revogada", media_extraction_model="gemini-2.5-flash", media_max_bytes=1024, media_max_items_per_lead=6),
+    )
+
+    downloads = []
+    monkeypatch.setattr(
+        kommo_portal,
+        "_download_customer_media",
+        lambda _api, media, _max: (downloads.append(media.key) or b"audio", "audio/ogg", None),
+    )
+
+    def raise_auth(*_args):
+        raise lead_classifier.GeminiMediaAuthError("Gemini HTTP 400 (API_KEY_INVALID)")
+
+    monkeypatch.setattr(kommo_portal.lead_classifier, "extract_media_with_gemini", raise_auth)
+
+    res = kommo_portal._enrich_customer_media(org_id, MagicMock(), 999, messages)
+    assert res == {}
+    assert downloads == ["m1"]  # interrompe na 1a mídia sem tentar m2
+    assert upserts == []  # não grava erro no cache por falha de credencial
+
+
+

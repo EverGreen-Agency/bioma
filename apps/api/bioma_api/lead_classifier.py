@@ -283,6 +283,34 @@ _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif"}
 _VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".webm"}
 _MEDIA_LABEL = {"audio": "áudio", "image": "foto", "video": "vídeo"}
 _DEFAULT_MIME = {"audio": "audio/ogg", "image": "image/jpeg", "video": "video/mp4"}
+_GEMINI_MIME_ALIASES = {
+    "audio/oga": "audio/ogg",
+    "audio/opus": "audio/ogg",
+    "audio/x-ogg": "audio/ogg",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mpeg": "audio/mpeg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/mp4a-latm": "audio/mp4",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "image/jpg": "image/jpeg",
+    "video/quicktime": "video/mov",
+}
+
+
+class GeminiMediaAuthError(RuntimeError):
+    """Chave da API do Gemini inválida ou sem permissão para transcrição de mídia."""
+
+
+def normalize_gemini_mime(mime_type: str | None, media_kind: str) -> str:
+    """Normaliza MIME types do WhatsApp/Kommo para formatos aceitos pelo Gemini inline_data."""
+    cleaned = (mime_type or "").split(";", 1)[0].strip().lower()
+    if cleaned in _GEMINI_MIME_ALIASES:
+        return _GEMINI_MIME_ALIASES[cleaned]
+    if cleaned.startswith(("audio/", "image/", "video/")):
+        return cleaned
+    return _DEFAULT_MIME.get(media_kind, "image/jpeg")
 
 _MEDIA_PROMPTS = {
     "audio": (
@@ -421,13 +449,14 @@ def extract_media_with_gemini(
 ) -> str:
     """Transcreve áudio ou resume foto/vídeo via API REST do Gemini sem dependências extras."""
     prompt = _MEDIA_PROMPTS.get(media_kind, _MEDIA_PROMPTS["image"])
+    resolved_mime = normalize_gemini_mime(mime_type, media_kind)
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [
             {
                 "parts": [
                     {"text": prompt},
-                    {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(content).decode("ascii")}},
+                    {"inline_data": {"mime_type": resolved_mime, "data": base64.b64encode(content).decode("ascii")}},
                 ]
             }
         ],
@@ -439,7 +468,25 @@ def extract_media_with_gemini(
         json=payload,
         timeout=45,
     )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        detail = ""
+        reason = ""
+        try:
+            err = exc.response.json().get("error") or {}
+            detail = str(err.get("message") or "").strip()
+            for item in err.get("details") or []:
+                if isinstance(item, dict) and item.get("reason"):
+                    reason = str(item["reason"]).strip()
+                    break
+        except Exception:
+            detail = (exc.response.text or "")[:200].strip()
+        status = exc.response.status_code
+        summary = f"Gemini HTTP {status}" + (f" ({reason})" if reason else "") + (f": {detail}" if detail else "")
+        if status in (401, 403) or reason == "API_KEY_INVALID" or "api key not valid" in detail.lower():
+            raise GeminiMediaAuthError(summary) from exc
+        raise RuntimeError(summary) from exc
     candidates = response.json().get("candidates") or []
     if not candidates:
         return ""
