@@ -2833,10 +2833,27 @@ def _collect_internal_contacts(
     api: KommoApi,
     custom_contacts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Varre os contatos do Kommo cruzando com a lista da Univet (seed + customizados)."""
+    """Varre contatos e leads do Kommo cruzando com a lista oficial e tags internas/TESTE."""
     contacts_scanned = 0
-    matched_raw: list[dict[str, Any]] = []
+    matched_by_contact: dict[int, dict[str, Any]] = {}
+    contacts_by_id: dict[int, dict[str, Any]] = {}
     all_lead_ids: list[int] = []
+
+    def _extract_tags(entity: dict[str, Any]) -> list[str]:
+        return [
+            str(t.get("name")).strip()
+            for t in ((entity.get("_embedded") or {}).get("tags") or [])
+            if isinstance(t, dict) and t.get("name")
+        ]
+
+    def _extract_phones(contact: dict[str, Any]) -> list[str]:
+        phones: list[str] = []
+        for f in contact.get("custom_fields_values") or []:
+            if (f.get("field_code") or "").upper() == "PHONE":
+                for val in f.get("values") or []:
+                    if val.get("value"):
+                        phones.append(str(val["value"]))
+        return phones
 
     for page in range(1, 21):
         res = api.request("GET", "/api/v4/contacts", params={"limit": 250, "page": page, "with": "leads"})
@@ -2845,20 +2862,16 @@ def _collect_internal_contacts(
             break
         contacts_scanned += len(batch)
         for contact in batch:
-            phones: list[str] = []
-            for f in contact.get("custom_fields_values") or []:
-                if (f.get("field_code") or "").upper() == "PHONE":
-                    for val in f.get("values") or []:
-                        if val.get("value"):
-                            phones.append(str(val["value"]))
+            cid = int(contact["id"])
+            contacts_by_id[cid] = contact
+            phones = _extract_phones(contact)
             sheet_match = univet_internal_contacts.match_internal_contact(phones, extra_contacts=custom_contacts)
-            existing_tags = [
-                str(t.get("name")).strip()
-                for t in ((contact.get("_embedded") or {}).get("tags") or [])
-                if isinstance(t, dict) and t.get("name")
-            ]
-            has_tag = any(t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in existing_tags)
-            if not sheet_match and not has_tag:
+            existing_tags = _extract_tags(contact)
+            has_internal_tag = any(
+                t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in existing_tags
+            )
+            has_excluded = univet_internal_contacts.has_excluded_tag(existing_tags)
+            if not sheet_match and not has_excluded:
                 continue
 
             lead_ids = [
@@ -2867,34 +2880,98 @@ def _collect_internal_contacts(
                 if isinstance(l, dict) and l.get("id")
             ]
             all_lead_ids.extend(lead_ids)
-            matched_raw.append(
-                {
-                    "contact_id": int(contact["id"]),
-                    "kommo_name": contact.get("name") or "Sem nome",
-                    "sheet_name": sheet_match["name"] if sheet_match else "(já tagueado)",
-                    "phone_masked": univet_internal_contacts.mask_phone(phones[0] if phones else (sheet_match["phone"] if sheet_match else None)),
-                    "existing_tags": existing_tags,
-                    "has_tag": has_tag,
-                    "lead_ids": lead_ids,
-                }
-            )
+            excluded_tags = [t for t in existing_tags if univet_internal_contacts.is_excluded_tag_name(t)]
+            matched_by_contact[cid] = {
+                "contact_id": cid,
+                "kommo_name": contact.get("name") or "Sem nome",
+                "sheet_name": (
+                    sheet_match["name"]
+                    if sheet_match
+                    else f"Tag no contato ({', '.join(excluded_tags) or univet_internal_contacts.INTERNAL_TAG_NAME})"
+                ),
+                "phone_masked": univet_internal_contacts.mask_phone(
+                    phones[0] if phones else (sheet_match["phone"] if sheet_match else None)
+                ),
+                "existing_tags": existing_tags,
+                # Contatos encontrados apenas por tag TESTE*/UNIVET_INTERNO não precisam receber UNIVET_INTERNO se já têm tag excluída
+                "has_tag": has_internal_tag or (not sheet_match and has_excluded),
+                "lead_ids": lead_ids,
+            }
         if not (res.get("_links") or {}).get("next"):
             break
 
-    # Lê as tags atuais de todos os leads vinculados em lotes de 50
+    # Varre também os leads para incluir quem recebeu UNIVET_INTERNO ou TESTE* apenas no card do lead
     lead_tags_by_id: dict[int, list[str]] = {}
+    orphan_tagged_leads: list[dict[str, Any]] = []
+    for page in range(1, 21):
+        l_res = api.request("GET", "/api/v4/leads", params={"limit": 250, "page": page, "with": "contacts"})
+        l_batch = (l_res.get("_embedded") or {}).get("leads") or []
+        if not l_batch:
+            break
+        for lead in l_batch:
+            lid = int(lead["id"])
+            l_tags = _extract_tags(lead)
+            lead_tags_by_id[lid] = l_tags
+            if not univet_internal_contacts.has_excluded_tag(l_tags):
+                continue
+
+            all_lead_ids.append(lid)
+            c_refs = [
+                int(c["id"])
+                for c in ((lead.get("_embedded") or {}).get("contacts") or [])
+                if isinstance(c, dict) and c.get("id")
+            ]
+            excluded_l_tags = [t for t in l_tags if univet_internal_contacts.is_excluded_tag_name(t)]
+            if not c_refs:
+                orphan_tagged_leads.append({"lead": lead, "tags": l_tags, "excluded": excluded_l_tags})
+                continue
+
+            for cid in c_refs:
+                if cid in matched_by_contact:
+                    if lid not in matched_by_contact[cid]["lead_ids"]:
+                        matched_by_contact[cid]["lead_ids"].append(lid)
+                    continue
+                contact = contacts_by_id.get(cid) or {}
+                phones = _extract_phones(contact) if contact else []
+                existing_tags = _extract_tags(contact) if contact else []
+                matched_by_contact[cid] = {
+                    "contact_id": cid,
+                    "kommo_name": contact.get("name") or lead.get("name") or f"Contato #{cid}",
+                    "sheet_name": f"Tag no lead ({', '.join(excluded_l_tags)})",
+                    "phone_masked": univet_internal_contacts.mask_phone(phones[0] if phones else None),
+                    "existing_tags": existing_tags,
+                    "has_tag": True,
+                    "lead_ids": [lid],
+                }
+        if not (l_res.get("_links") or {}).get("next"):
+            break
+
+    # Lê as tags de leads vinculados ainda não carregados na paginação acima em lotes de 50
     unique_lead_ids = list(dict.fromkeys(all_lead_ids))
-    for i in range(0, len(unique_lead_ids), 50):
-        chunk = unique_lead_ids[i : i + 50]
+    missing_tag_lookup = [lid for lid in unique_lead_ids if lid not in lead_tags_by_id]
+    for i in range(0, len(missing_tag_lookup), 50):
+        chunk = missing_tag_lookup[i : i + 50]
         params = [("limit", "50")] + [("filter[id][]", str(lid)) for lid in chunk]
         l_res = api.request("GET", "/api/v4/leads", params=params)
         for lead in (l_res.get("_embedded") or {}).get("leads") or []:
             lid = int(lead["id"])
-            lead_tags_by_id[lid] = [
-                str(t.get("name")).strip()
-                for t in ((lead.get("_embedded") or {}).get("tags") or [])
-                if isinstance(t, dict) and t.get("name")
-            ]
+            lead_tags_by_id[lid] = _extract_tags(lead)
+
+    matched_raw = list(matched_by_contact.values())
+    for item in orphan_tagged_leads:
+        lead = item["lead"]
+        lid = int(lead["id"])
+        matched_raw.append(
+            {
+                "contact_id": -lid,
+                "kommo_name": lead.get("name") or f"Lead #{lid}",
+                "sheet_name": f"Lead sem contato ({', '.join(item['excluded'])})",
+                "phone_masked": "—",
+                "existing_tags": [],
+                "has_tag": True,
+                "lead_ids": [lid],
+            }
+        )
 
     matches: list[dict[str, Any]] = []
     leads_missing_total = 0
@@ -2902,7 +2979,7 @@ def _collect_internal_contacts(
         missing_lids = [
             lid
             for lid in item["lead_ids"]
-            if not any(t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in lead_tags_by_id.get(lid, []))
+            if not univet_internal_contacts.has_excluded_tag(lead_tags_by_id.get(lid, []))
         ]
         leads_missing_total += len(missing_lids)
         matches.append({**item, "leads_missing_tag_ids": missing_lids})
@@ -2996,7 +3073,7 @@ def apply_internal_tags(
                 "_embedded": {"tags": [{"name": t} for t in m["existing_tags"]] + [{"name": tag_name}]},
             }
             for m in target_matches
-            if not m["has_tag"]
+            if not m["has_tag"] and int(m["contact_id"]) > 0
         ]
         for i in range(0, len(contacts_payload), 50):
             chunk = contacts_payload[i : i + 50]
@@ -3083,8 +3160,13 @@ def _percentile(values: list[int], q: float) -> int | None:
     return int(ordered[idx])
 
 
-def get_vega_calibration_status(slug: str) -> dict[str, Any]:
-    """Retorna progresso de feedbacks por campo, mínimo para `fit()` e status da política no laya-vega."""
+def get_vega_calibration_status(slug: str, ping: bool = False) -> dict[str, Any]:
+    """Retorna progresso de feedbacks por campo, mínimo para `fit()` e status do laya-vega.
+
+    Quando `ping=False` (padrão ao abrir o portal), não faz requisições ao servidor GPU
+    do Modal, evitando cold starts/consumo de cota à toa. Passe `ping=True` apenas
+    quando o operador clicar para testar/acordar a GPU sob demanda.
+    """
     with connect() as conn:
         org = _organization(conn, slug)
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
@@ -3128,17 +3210,18 @@ def get_vega_calibration_status(slug: str) -> dict[str, Any]:
     service_health: dict[str, Any] | None = None
     policy_status: dict[str, Any] | None = None
     service_error: str | None = None
+    standby = bool(base_url and not ping)
 
-    if base_url:
+    if base_url and ping:
         try:
-            h_res = httpx.get(f"{base_url}/health", timeout=8)
+            h_res = httpx.get(f"{base_url}/health", timeout=45)
             h_res.raise_for_status()
             service_health = h_res.json()
             if api_key and isinstance(service_health, dict) and service_health.get("engine") == "vega-U":
                 p_res = httpx.get(
                     f"{base_url}/v1/policies/{org['id']}",
                     headers={"Authorization": f"Bearer {api_key}"},
-                    timeout=8,
+                    timeout=45,
                 )
                 if p_res.status_code == 200:
                     policy_status = p_res.json()
@@ -3149,6 +3232,7 @@ def get_vega_calibration_status(slug: str) -> dict[str, Any]:
         "mode": mode,
         "candidate_configured": bool(settings.decision_model_candidate_url and (settings.decision_model_candidate_api_key or settings.decision_model_api_key)),
         "vega_online": bool(service_health and service_health.get("engine") == "vega-U"),
+        "standby": standby,
         "service_health": service_health,
         "service_error": service_error,
         "policy": policy_status,
@@ -3337,7 +3421,7 @@ def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
                 cand_key,
                 "laya-vega",
                 policy_id=str(org["id"]),
-                timeout=settings.decision_model_timeout_seconds,
+                timeout=max(65, int(settings.decision_model_timeout_seconds or 45)),
             )
             ms_vega = int((time.perf_counter() - t1) * 1000)
             lat_vega.append(ms_vega)

@@ -4279,15 +4279,35 @@ export interface paths {
         };
         /**
          * Portal Eg Get Ads Config
-         * @description Obtém as contas cadastradas de Google Ads e Meta Ads.
+         * @description Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram.
          */
         get: operations["portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get"];
         put?: never;
         /**
          * Portal Eg Save Ads Config
-         * @description Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID.
+         * @description Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID.
          */
         post: operations["portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/ads-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Sync Ads
+         * @description Enfileira a sincronização imediata das contas de mídia conectadas ao portal.
+         */
+        post: operations["portal_eg_sync_ads_portal_api__slug__eg_ads_sync_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4561,6 +4581,9 @@ export interface paths {
         /**
          * Portal Eg Vega Status
          * @description Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.
+         *
+         *     Por padrão (`ping=False`), não acorda a GPU do Modal — apenas lê configuração local
+         *     e feedbacks no Postgres. Passe `ping=true` para testar/acordar a GPU sob demanda.
          */
         get: operations["portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get"];
         put?: never;
@@ -11460,6 +11483,97 @@ export interface components {
             /** Review Note */
             review_note?: string | null;
         };
+        /** InstagramOrganicSummary */
+        InstagramOrganicSummary: {
+            /**
+             * Comments
+             * @default 0
+             */
+            comments: number;
+            /**
+             * Engagement Total
+             * @default 0
+             */
+            engagement_total: number;
+            /**
+             * Likes
+             * @default 0
+             */
+            likes: number;
+            /**
+             * Posts Count
+             * @default 0
+             */
+            posts_count: number;
+            /**
+             * Reach
+             * @default 0
+             */
+            reach: number;
+            /**
+             * Saved
+             * @default 0
+             */
+            saved: number;
+            /**
+             * Shares
+             * @default 0
+             */
+            shares: number;
+            /**
+             * Top Posts
+             * @default []
+             */
+            top_posts: components["schemas"]["InstagramPostItem"][];
+            /**
+             * Views
+             * @default 0
+             */
+            views: number;
+        };
+        /** InstagramPostItem */
+        InstagramPostItem: {
+            /** Caption */
+            caption?: string | null;
+            /**
+             * Comments
+             * @default 0
+             */
+            comments: number;
+            /** Ig Media Id */
+            ig_media_id: string;
+            /**
+             * Likes
+             * @default 0
+             */
+            likes: number;
+            /** Media Type */
+            media_type: string;
+            /** Permalink */
+            permalink?: string | null;
+            /** Posted At */
+            posted_at?: string | null;
+            /**
+             * Reach
+             * @default 0
+             */
+            reach: number;
+            /**
+             * Saved
+             * @default 0
+             */
+            saved: number;
+            /**
+             * Shares
+             * @default 0
+             */
+            shares: number;
+            /**
+             * Views
+             * @default 0
+             */
+            views: number;
+        };
         /** InstagramPostSummary */
         InstagramPostSummary: {
             /** Avg Watch Time Seconds */
@@ -12005,6 +12119,7 @@ export interface components {
             dimensions: components["schemas"]["KommoDimension"][];
             /** Loss Reasons */
             loss_reasons: components["schemas"]["KommoRankedItem"][];
+            media?: components["schemas"]["MediaAnalyticsSummary"] | null;
             nomus?: components["schemas"]["NomusAnalyticsSummary"] | null;
             /** Period Days */
             period_days: number;
@@ -12812,6 +12927,151 @@ export interface components {
              * Format: uuid
              */
             workspace_id: string;
+        };
+        /** MediaAnalyticsSummary */
+        MediaAnalyticsSummary: {
+            /**
+             * Campaigns
+             * @default []
+             */
+            campaigns: components["schemas"]["MediaCampaignItem"][];
+            google_ads?: components["schemas"]["MediaChannelTotals"];
+            instagram?: components["schemas"]["InstagramOrganicSummary"];
+            meta_ads?: components["schemas"]["MediaChannelTotals"];
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["MediaSourceStatus"][];
+            /**
+             * Total Clicks
+             * @default 0
+             */
+            total_clicks: number;
+            /**
+             * Total Impressions
+             * @default 0
+             */
+            total_impressions: number;
+            /**
+             * Total Leads
+             * @default 0
+             */
+            total_leads: number;
+            /**
+             * Total Spend
+             * @default 0
+             */
+            total_spend: number;
+        };
+        /** MediaCampaignItem */
+        MediaCampaignItem: {
+            /** Campaign Id */
+            campaign_id: string;
+            /** Campaign Name */
+            campaign_name: string;
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Conversions
+             * @default 0
+             */
+            conversions: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /** Platform */
+            platform: string;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+            /** Status */
+            status?: string | null;
+        };
+        /** MediaChannelTotals */
+        MediaChannelTotals: {
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Conversions
+             * @default 0
+             */
+            conversions: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+        };
+        /** MediaSourceStatus */
+        MediaSourceStatus: {
+            /** Account Id */
+            account_id?: string | null;
+            /**
+             * Connected
+             * @default false
+             */
+            connected: boolean;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Synced At */
+            last_synced_at?: string | null;
+            /** Provider */
+            provider: string;
+            /**
+             * Status
+             * @default disconnected
+             */
+            status: string;
         };
         /** MilestoneCompletionRequest */
         MilestoneCompletionRequest: {
@@ -14192,6 +14452,8 @@ export interface components {
         PortalAdsConfigInput: {
             /** Google Ads Id */
             google_ads_id?: string | null;
+            /** Instagram Id */
+            instagram_id?: string | null;
             /** Meta Ads Id */
             meta_ads_id?: string | null;
         };
@@ -29096,6 +29358,41 @@ export interface operations {
             };
         };
     };
+    portal_eg_sync_ads_portal_api__slug__eg_ads_sync_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_classification_apply_batch_portal_api__slug__eg_classification_apply_batch_post: {
         parameters: {
             query?: never;
@@ -29581,7 +29878,9 @@ export interface operations {
     };
     portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get: {
         parameters: {
-            query?: never;
+            query?: {
+                ping?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

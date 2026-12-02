@@ -10753,6 +10753,142 @@
         "title": "ImprovementRequestReject",
         "type": "object"
       },
+      "InstagramOrganicSummary": {
+        "properties": {
+          "comments": {
+            "default": 0,
+            "title": "Comments",
+            "type": "integer"
+          },
+          "engagement_total": {
+            "default": 0,
+            "title": "Engagement Total",
+            "type": "integer"
+          },
+          "likes": {
+            "default": 0,
+            "title": "Likes",
+            "type": "integer"
+          },
+          "posts_count": {
+            "default": 0,
+            "title": "Posts Count",
+            "type": "integer"
+          },
+          "reach": {
+            "default": 0,
+            "title": "Reach",
+            "type": "integer"
+          },
+          "saved": {
+            "default": 0,
+            "title": "Saved",
+            "type": "integer"
+          },
+          "shares": {
+            "default": 0,
+            "title": "Shares",
+            "type": "integer"
+          },
+          "top_posts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InstagramPostItem"
+            },
+            "title": "Top Posts",
+            "type": "array"
+          },
+          "views": {
+            "default": 0,
+            "title": "Views",
+            "type": "integer"
+          }
+        },
+        "title": "InstagramOrganicSummary",
+        "type": "object"
+      },
+      "InstagramPostItem": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "comments": {
+            "default": 0,
+            "title": "Comments",
+            "type": "integer"
+          },
+          "ig_media_id": {
+            "title": "Ig Media Id",
+            "type": "string"
+          },
+          "likes": {
+            "default": 0,
+            "title": "Likes",
+            "type": "integer"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "permalink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink"
+          },
+          "posted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted At"
+          },
+          "reach": {
+            "default": 0,
+            "title": "Reach",
+            "type": "integer"
+          },
+          "saved": {
+            "default": 0,
+            "title": "Saved",
+            "type": "integer"
+          },
+          "shares": {
+            "default": 0,
+            "title": "Shares",
+            "type": "integer"
+          },
+          "views": {
+            "default": 0,
+            "title": "Views",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ig_media_id",
+          "media_type"
+        ],
+        "title": "InstagramPostItem",
+        "type": "object"
+      },
       "InstagramPostSummary": {
         "properties": {
           "avg_watch_time_seconds": {
@@ -12179,6 +12315,16 @@
             },
             "title": "Loss Reasons",
             "type": "array"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaAnalyticsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "nomus": {
             "anyOf": [
@@ -14567,6 +14713,246 @@
           "updated_at"
         ],
         "title": "MarketResearchSummary",
+        "type": "object"
+      },
+      "MediaAnalyticsSummary": {
+        "properties": {
+          "campaigns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MediaCampaignItem"
+            },
+            "title": "Campaigns",
+            "type": "array"
+          },
+          "google_ads": {
+            "$ref": "#/components/schemas/MediaChannelTotals"
+          },
+          "instagram": {
+            "$ref": "#/components/schemas/InstagramOrganicSummary"
+          },
+          "meta_ads": {
+            "$ref": "#/components/schemas/MediaChannelTotals"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MediaSourceStatus"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "total_clicks": {
+            "default": 0,
+            "title": "Total Clicks",
+            "type": "integer"
+          },
+          "total_impressions": {
+            "default": 0,
+            "title": "Total Impressions",
+            "type": "integer"
+          },
+          "total_leads": {
+            "default": 0,
+            "title": "Total Leads",
+            "type": "integer"
+          },
+          "total_spend": {
+            "default": 0.0,
+            "title": "Total Spend",
+            "type": "number"
+          }
+        },
+        "title": "MediaAnalyticsSummary",
+        "type": "object"
+      },
+      "MediaCampaignItem": {
+        "properties": {
+          "campaign_id": {
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "campaign_name": {
+            "title": "Campaign Name",
+            "type": "string"
+          },
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "conversions": {
+            "default": 0,
+            "title": "Conversions",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "platform",
+          "campaign_id",
+          "campaign_name"
+        ],
+        "title": "MediaCampaignItem",
+        "type": "object"
+      },
+      "MediaChannelTotals": {
+        "properties": {
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "conversions": {
+            "default": 0,
+            "title": "Conversions",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          }
+        },
+        "title": "MediaChannelTotals",
+        "type": "object"
+      },
+      "MediaSourceStatus": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "connected": {
+            "default": false,
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "default": "disconnected",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "MediaSourceStatus",
         "type": "object"
       },
       "MilestoneCompletionRequest": {
@@ -18256,6 +18642,17 @@
               }
             ],
             "title": "Google Ads Id"
+          },
+          "instagram_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instagram Id"
           },
           "meta_ads_id": {
             "anyOf": [
@@ -48010,7 +48407,7 @@
     },
     "/portal-api/{slug}/eg/ads-config": {
       "get": {
-        "description": "Obtém as contas cadastradas de Google Ads e Meta Ads.",
+        "description": "Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram.",
         "operationId": "portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get",
         "parameters": [
           {
@@ -48069,7 +48466,7 @@
         ]
       },
       "post": {
-        "description": "Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID.",
+        "description": "Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID.",
         "operationId": "portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post",
         "parameters": [
           {
@@ -48133,6 +48530,67 @@
           }
         },
         "summary": "Portal Eg Save Ads Config",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/ads-sync": {
+      "post": {
+        "description": "Enfileira a sincronização imediata das contas de mídia conectadas ao portal.",
+        "operationId": "portal_eg_sync_ads_portal_api__slug__eg_ads_sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Sync Ads Portal Api  Slug  Eg Ads Sync Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Sync Ads",
         "tags": [
           "portal"
         ]
@@ -49038,7 +49496,7 @@
     },
     "/portal-api/{slug}/eg/classification/vega/status": {
       "get": {
-        "description": "Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.",
+        "description": "Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.\n\nPor padrão (`ping=False`), não acorda a GPU do Modal — apenas lê configuração local\ne feedbacks no Postgres. Passe `ping=true` para testar/acordar a GPU sob demanda.",
         "operationId": "portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get",
         "parameters": [
           {
@@ -49048,6 +49506,16 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ping",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Ping",
+              "type": "boolean"
             }
           },
           {
