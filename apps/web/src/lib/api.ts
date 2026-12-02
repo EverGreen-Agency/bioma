@@ -765,6 +765,79 @@ export type NomusAnalyticsSummary = {
   orders_by_vendor?: Record<string, { orders: number; revenue: number }>;
 };
 
+export type MediaSourceStatus = {
+  provider: string;
+  connected: boolean;
+  status: string;
+  account_id: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+};
+
+export type MediaChannelTotals = {
+  spend: number;
+  impressions: number;
+  clicks: number;
+  leads: number;
+  conversions: number;
+  revenue: number;
+  ctr: number;
+  cpl: number | null;
+};
+
+export type MediaCampaignItem = {
+  platform: string;
+  campaign_id: string;
+  campaign_name: string;
+  status: string | null;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  leads: number;
+  conversions: number;
+  revenue: number;
+  ctr: number;
+  cpl: number | null;
+};
+
+export type InstagramPostItem = {
+  ig_media_id: string;
+  permalink: string | null;
+  media_type: string;
+  caption: string | null;
+  posted_at: string | null;
+  reach: number;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saved: number;
+};
+
+export type InstagramOrganicSummary = {
+  posts_count: number;
+  reach: number;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saved: number;
+  engagement_total: number;
+  top_posts: InstagramPostItem[];
+};
+
+export type MediaAnalyticsSummary = {
+  sources: MediaSourceStatus[];
+  google_ads: MediaChannelTotals;
+  meta_ads: MediaChannelTotals;
+  total_spend: number;
+  total_impressions: number;
+  total_clicks: number;
+  total_leads: number;
+  campaigns: MediaCampaignItem[];
+  instagram: InstagramOrganicSummary;
+};
+
 export type KommoDashboard = {
   period_days: number;
   totals: {
@@ -785,6 +858,7 @@ export type KommoDashboard = {
   stale_after_days: number;
   reps: KommoRepSummary[];
   nomus?: NomusAnalyticsSummary | null;
+  media?: MediaAnalyticsSummary | null;
   pipelines: {
     id: number;
     name: string;

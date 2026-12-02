@@ -130,6 +130,79 @@ class NomusAnalyticsSummary(BaseModel):
     audited_orders: list[NomusAuditedOrder] = []
 
 
+class MediaSourceStatus(BaseModel):
+    provider: str
+    connected: bool = False
+    status: str = "disconnected"
+    account_id: str | None = None
+    last_synced_at: datetime | None = None
+    last_error: str | None = None
+
+
+class MediaChannelTotals(BaseModel):
+    spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    leads: int = 0
+    conversions: int = 0
+    revenue: float = 0.0
+    ctr: float = 0.0
+    cpl: float | None = None
+
+
+class MediaCampaignItem(BaseModel):
+    platform: str
+    campaign_id: str
+    campaign_name: str
+    status: str | None = None
+    spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    leads: int = 0
+    conversions: int = 0
+    revenue: float = 0.0
+    ctr: float = 0.0
+    cpl: float | None = None
+
+
+class InstagramPostItem(BaseModel):
+    ig_media_id: str
+    permalink: str | None = None
+    media_type: str
+    caption: str | None = None
+    posted_at: datetime | None = None
+    reach: int = 0
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    saved: int = 0
+
+
+class InstagramOrganicSummary(BaseModel):
+    posts_count: int = 0
+    reach: int = 0
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    saved: int = 0
+    engagement_total: int = 0
+    top_posts: list[InstagramPostItem] = []
+
+
+class MediaAnalyticsSummary(BaseModel):
+    sources: list[MediaSourceStatus] = []
+    google_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
+    meta_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
+    total_spend: float = 0.0
+    total_impressions: int = 0
+    total_clicks: int = 0
+    total_leads: int = 0
+    campaigns: list[MediaCampaignItem] = []
+    instagram: InstagramOrganicSummary = Field(default_factory=InstagramOrganicSummary)
+
+
 class KommoDashboard(BaseModel):
     period_days: int
     totals: KommoDashboardTotals
@@ -142,6 +215,7 @@ class KommoDashboard(BaseModel):
     stale_after_days: int = 7
     reps: list[KommoRepSummary] = []
     nomus: NomusAnalyticsSummary | None = None
+    media: MediaAnalyticsSummary | None = None
 
 
 class KommoDashboardResponse(BaseModel):

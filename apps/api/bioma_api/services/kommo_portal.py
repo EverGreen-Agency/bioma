@@ -17,6 +17,7 @@ Regras de escrita, para o CRM do cliente nunca piorar:
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 import asyncio
 import hmac
 import json
@@ -29,6 +30,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, status
+from psycopg.types.json import Jsonb
 
 from bioma_api import kommo_insights, lead_classifier, univet_internal_contacts
 from bioma_api.config import get_settings
@@ -174,6 +176,7 @@ def public_dashboard(slug: str, days: int) -> dict:
         config = kommo_repo.get_config_public(conn, org["id"])
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        media_data = _build_portal_media_analytics(conn, org["id"], days)
     response = kommo_crm._dashboard_response(
         snapshot,
         bool(config),
@@ -181,18 +184,21 @@ def public_dashboard(slug: str, days: int) -> dict:
         days,
         extra_contacts=extra_contacts,
     )
-    if slug == "univet" and response.get("dashboard"):
-        try:
-            from bioma_api.services import nomus_service
+    if response.get("dashboard"):
+        if media_data is not None:
+            response["dashboard"]["media"] = media_data
+        if slug == "univet":
+            try:
+                from bioma_api.services import nomus_service
 
-            raw_leads = snapshot.get("leads", []) if snapshot else []
-            external_leads = [
-                lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
-            ]
-            nomus_data = nomus_service.compute_nomus_analytics(days, external_leads, extra_contacts=extra_contacts)
-            response["dashboard"]["nomus"] = nomus_data
-        except Exception as exc:
-            logger.warning("Falha ao injetar métricas do Nomus no dashboard da Univet: %s", exc)
+                raw_leads = snapshot.get("leads", []) if snapshot else []
+                external_leads = [
+                    lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+                ]
+                nomus_data = nomus_service.compute_nomus_analytics(days, external_leads, extra_contacts=extra_contacts)
+                response["dashboard"]["nomus"] = nomus_data
+            except Exception as exc:
+                logger.warning("Falha ao injetar métricas do Nomus no dashboard da Univet: %s", exc)
     return response
 
 
@@ -2015,104 +2021,471 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
         api.close()
 
 
-# --- Configuração de Mídia Paga (Google Ads & Meta Ads) -----------------------
+# --- Configuração de Mídia Paga (Google Ads, Meta Ads & Instagram) --------------
 
 _ADS_FALLBACK_CACHE: dict[str, dict[str, Any]] = {}
+_PORTAL_MEDIA_PROVIDERS = ("google_ads", "meta_ads", "instagram_organic")
+
+
+def _resolve_workspace_and_client(conn, org: dict, create_client_if_missing: bool = False) -> tuple[UUID, UUID | None]:
+    ws_row = conn.execute(
+        "select id from workspaces where subject_organization_id = %s and status = 'active' limit 1",
+        (org["id"],),
+    ).fetchone()
+    workspace_id = ws_row["id"] if ws_row else org["id"]
+    client_row = conn.execute(
+        "select id from clients where organization_id = %s order by created_at asc limit 1",
+        (org["id"],),
+    ).fetchone()
+    if client_row:
+        return workspace_id, client_row["id"]
+    if not create_client_if_missing:
+        return workspace_id, None
+    created = conn.execute(
+        """
+        insert into clients (organization_id, name, status)
+        values (%s, %s, 'active')
+        on conflict (organization_id) do update set updated_at = now()
+        returning id
+        """,
+        (org["id"], org["name"]),
+    ).fetchone()
+    return workspace_id, created["id"]
+
+
+def _enqueue_portal_media_sync(
+    conn,
+    organization_id: UUID,
+    client_id: UUID | None,
+    workspace_id: UUID,
+    provider: str = "all",
+    days: int = 30,
+) -> UUID | None:
+    if not client_id:
+        return None
+    existing = conn.execute(
+        """
+        select id from sync_runs
+        where workspace_id = %s
+          and source = 'performance'
+          and status in ('queued', 'running')
+        limit 1
+        """,
+        (workspace_id,),
+    ).fetchone()
+    if existing:
+        return existing["id"]
+    date_to = date.today()
+    date_from = date_to - timedelta(days=days)
+    summary = {
+        "mode": "portal_eg",
+        "external_sync": "queued",
+        "provider": provider,
+    }
+    row = conn.execute(
+        """
+        insert into sync_runs (
+          source, organization_id, client_id, workspace_id, provider, status,
+          summary, date_from, date_to, records_processed
+        )
+        values ('performance', %s, %s, %s, %s, 'queued', %s, %s, %s, 0)
+        returning id
+        """,
+        (organization_id, client_id, workspace_id, provider, Jsonb(summary), date_from, date_to),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def _channel_totals(spend: float, impressions: int, clicks: int, leads: int, conversions: int, revenue: float) -> dict[str, Any]:
+    return {
+        "spend": round(spend, 2),
+        "impressions": impressions,
+        "clicks": clicks,
+        "leads": leads,
+        "conversions": conversions,
+        "revenue": round(revenue, 2),
+        "ctr": round(clicks / impressions, 4) if impressions > 0 else 0.0,
+        "cpl": round(spend / leads, 2) if leads > 0 else None,
+    }
+
+
+def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dict[str, Any] | None:
+    try:
+        conn_rows = conn.execute(
+            """
+            select provider, external_account_id, status, last_synced_at, last_error_message, workspace_id, client_id
+            from performance_connections
+            where organization_id = %s and provider = any(%s)
+            order by provider asc, created_at asc
+            """,
+            (organization_id, list(_PORTAL_MEDIA_PROVIDERS)),
+        ).fetchall()
+    except Exception as exc:
+        logger.warning("Falha ao ler performance_connections para mídia do portal: %s", exc)
+        return None
+
+    if not conn_rows:
+        return None
+
+    by_provider = {row["provider"]: row for row in conn_rows}
+    sources = []
+    for provider in _PORTAL_MEDIA_PROVIDERS:
+        row = by_provider.get(provider)
+        sources.append(
+            {
+                "provider": provider,
+                "connected": bool(row and row["status"] != "inactive"),
+                "status": row["status"] if row else "disconnected",
+                "account_id": row["external_account_id"] if row else None,
+                "last_synced_at": row["last_synced_at"] if row else None,
+                "last_error": row["last_error_message"] if row else None,
+            }
+        )
+
+    workspace_ids = list({row["workspace_id"] for row in conn_rows if row.get("workspace_id")})
+    client_ids = list({row["client_id"] for row in conn_rows if row.get("client_id")})
+    if not client_ids:
+        c_row = conn.execute("select id from clients where organization_id = %s limit 1", (organization_id,)).fetchone()
+        if c_row:
+            client_ids = [c_row["id"]]
+
+    date_to = date.today()
+    date_from = date_to - timedelta(days=days) if days > 0 else None
+
+    campaigns: list[dict[str, Any]] = []
+    g_spend = g_imp = g_clicks = g_conv = 0
+    g_rev = 0.0
+    if client_ids:
+        g_params: list[Any] = [client_ids]
+        g_date_clause = ""
+        if date_from is not None:
+            g_date_clause = " and date >= %s"
+            g_params.append(date_from)
+        g_rows = conn.execute(
+            f"""
+            select campaign_id, max(campaign_name) as campaign_name, max(campaign_status) as status,
+                   coalesce(sum(cost_micros), 0)::bigint as cost_micros,
+                   coalesce(sum(impressions), 0)::bigint as impressions,
+                   coalesce(sum(clicks), 0)::bigint as clicks,
+                   coalesce(sum(conversions), 0)::numeric as conversions,
+                   coalesce(sum(conversion_value), 0)::numeric as conversion_value
+            from ads_campaign_daily
+            where client_id = any(%s){g_date_clause}
+            group by campaign_id
+            order by cost_micros desc
+            limit 30
+            """,
+            g_params,
+        ).fetchall()
+        for row in g_rows:
+            spend = float(row["cost_micros"] or 0) / 1_000_000.0
+            imp = int(row["impressions"] or 0)
+            clicks = int(row["clicks"] or 0)
+            conv = int(round(float(row["conversions"] or 0)))
+            rev = float(row["conversion_value"] or 0)
+            g_spend += spend
+            g_imp += imp
+            g_clicks += clicks
+            g_conv += conv
+            g_rev += rev
+            campaigns.append(
+                {
+                    "platform": "google_ads",
+                    "campaign_id": row["campaign_id"],
+                    "campaign_name": row["campaign_name"],
+                    "status": row["status"],
+                    "spend": round(spend, 2),
+                    "impressions": imp,
+                    "clicks": clicks,
+                    "leads": conv,
+                    "conversions": conv,
+                    "revenue": round(rev, 2),
+                    "ctr": round(clicks / imp, 4) if imp > 0 else 0.0,
+                    "cpl": round(spend / conv, 2) if conv > 0 else None,
+                }
+            )
+
+    m_spend = m_imp = m_clicks = m_leads = m_conv = 0
+    m_rev = 0.0
+    if workspace_ids:
+        m_params: list[Any] = [workspace_ids]
+        m_date_clause = ""
+        if date_from is not None:
+            m_date_clause = " and date >= %s"
+            m_params.append(date_from)
+        m_rows = conn.execute(
+            f"""
+            select campaign_id, max(campaign_name) as campaign_name,
+                   coalesce(sum(spend_cents), 0)::bigint as spend_cents,
+                   coalesce(sum(impressions), 0)::bigint as impressions,
+                   coalesce(sum(clicks), 0)::bigint as clicks,
+                   coalesce(sum(leads), 0)::bigint as leads,
+                   coalesce(sum(conversions), 0)::bigint as conversions,
+                   coalesce(sum(revenue_cents), 0)::bigint as revenue_cents
+            from workspace_meta_ads_daily_metrics
+            where workspace_id = any(%s){m_date_clause}
+            group by campaign_id
+            order by spend_cents desc
+            limit 30
+            """,
+            m_params,
+        ).fetchall()
+        for row in m_rows:
+            spend = float(row["spend_cents"] or 0) / 100.0
+            imp = int(row["impressions"] or 0)
+            clicks = int(row["clicks"] or 0)
+            leads = int(row["leads"] or 0)
+            conv = int(row["conversions"] or 0)
+            rev = float(row["revenue_cents"] or 0) / 100.0
+            m_spend += spend
+            m_imp += imp
+            m_clicks += clicks
+            m_leads += leads
+            m_conv += conv
+            m_rev += rev
+            campaigns.append(
+                {
+                    "platform": "meta_ads",
+                    "campaign_id": row["campaign_id"] or row["campaign_name"] or "meta",
+                    "campaign_name": row["campaign_name"] or "Meta Ads",
+                    "status": "ACTIVE",
+                    "spend": round(spend, 2),
+                    "impressions": imp,
+                    "clicks": clicks,
+                    "leads": leads,
+                    "conversions": conv,
+                    "revenue": round(rev, 2),
+                    "ctr": round(clicks / imp, 4) if imp > 0 else 0.0,
+                    "cpl": round(spend / leads, 2) if leads > 0 else None,
+                }
+            )
+
+    campaigns.sort(key=lambda item: item["spend"], reverse=True)
+
+    ig_summary: dict[str, Any] = {
+        "posts_count": 0,
+        "reach": 0,
+        "views": 0,
+        "likes": 0,
+        "comments": 0,
+        "shares": 0,
+        "saved": 0,
+        "engagement_total": 0,
+        "top_posts": [],
+    }
+    if workspace_ids:
+        ig_params: list[Any] = [workspace_ids]
+        ig_date_clause = ""
+        if date_from is not None:
+            ig_date_clause = " and posted_at >= %s"
+            ig_params.append(date_from)
+        ig_tot = conn.execute(
+            f"""
+            select count(*)::int as posts_count,
+                   coalesce(sum(reach), 0)::bigint as reach,
+                   coalesce(sum(greatest(impressions, plays)), 0)::bigint as views,
+                   coalesce(sum(likes), 0)::bigint as likes,
+                   coalesce(sum(comments), 0)::bigint as comments,
+                   coalesce(sum(shares), 0)::bigint as shares,
+                   coalesce(sum(saved), 0)::bigint as saved
+            from workspace_instagram_posts
+            where workspace_id = any(%s){ig_date_clause}
+            """,
+            ig_params,
+        ).fetchone()
+        ig_posts = conn.execute(
+            f"""
+            select ig_media_id, permalink, media_type, caption, posted_at,
+                   reach, greatest(impressions, plays) as views,
+                   likes, comments, shares, saved
+            from workspace_instagram_posts
+            where workspace_id = any(%s){ig_date_clause}
+            order by reach desc, likes desc
+            limit 6
+            """,
+            ig_params,
+        ).fetchall()
+        if ig_tot:
+            likes = int(ig_tot["likes"] or 0)
+            comments = int(ig_tot["comments"] or 0)
+            shares = int(ig_tot["shares"] or 0)
+            saved = int(ig_tot["saved"] or 0)
+            ig_summary = {
+                "posts_count": int(ig_tot["posts_count"] or 0),
+                "reach": int(ig_tot["reach"] or 0),
+                "views": int(ig_tot["views"] or 0),
+                "likes": likes,
+                "comments": comments,
+                "shares": shares,
+                "saved": saved,
+                "engagement_total": likes + comments + shares + saved,
+                "top_posts": [
+                    {
+                        "ig_media_id": post["ig_media_id"],
+                        "permalink": post["permalink"],
+                        "media_type": post["media_type"],
+                        "caption": (post["caption"] or "")[:140] if post.get("caption") else None,
+                        "posted_at": post["posted_at"],
+                        "reach": int(post["reach"] or 0),
+                        "views": int(post["views"] or 0),
+                        "likes": int(post["likes"] or 0),
+                        "comments": int(post["comments"] or 0),
+                        "shares": int(post["shares"] or 0),
+                        "saved": int(post["saved"] or 0),
+                    }
+                    for post in ig_posts
+                ],
+            }
+
+    return {
+        "sources": sources,
+        "google_ads": _channel_totals(float(g_spend), g_imp, g_clicks, g_conv, g_conv, g_rev),
+        "meta_ads": _channel_totals(float(m_spend), m_imp, m_clicks, m_leads, m_conv, m_rev),
+        "total_spend": round(float(g_spend) + float(m_spend), 2),
+        "total_impressions": g_imp + m_imp,
+        "total_clicks": g_clicks + m_clicks,
+        "total_leads": g_conv + m_leads,
+        "campaigns": campaigns[:20],
+        "instagram": ig_summary,
+    }
+
+
+def _empty_ads_config() -> dict[str, Any]:
+    return {
+        "google_ads_id": None,
+        "meta_ads_id": None,
+        "instagram_id": None,
+        "google_ads_status": "disconnected",
+        "meta_ads_status": "disconnected",
+        "instagram_status": "disconnected",
+        "google_ads_last_synced_at": None,
+        "meta_ads_last_synced_at": None,
+        "instagram_last_synced_at": None,
+        "google_ads_last_error": None,
+        "meta_ads_last_error": None,
+        "instagram_last_error": None,
+    }
 
 
 def get_ads_config(slug: str) -> dict[str, Any]:
-    """Recupera contas de anúncios associadas à organização do slug."""
+    """Recupera contas de anúncios e Instagram associadas à organização do slug."""
     try:
         with connect() as conn:
             org = _organization(conn, slug)
             rows = conn.execute(
                 """
-                select provider, external_account_id, status, display_name
+                select provider, external_account_id, status, display_name, last_synced_at, last_error_message
                 from performance_connections
-                where organization_id = %s and provider in ('google_ads', 'meta_ads')
+                where organization_id = %s and provider = any(%s)
                 """,
-                (org["id"],),
+                (org["id"], list(_PORTAL_MEDIA_PROVIDERS)),
             ).fetchall()
-            config = {
-                "google_ads_id": None,
-                "meta_ads_id": None,
-                "google_ads_status": "disconnected",
-                "meta_ads_status": "disconnected",
+            config = _empty_ads_config()
+            prefix_map = {
+                "google_ads": "google_ads",
+                "meta_ads": "meta_ads",
+                "instagram_organic": "instagram",
             }
             for row in rows:
-                if row["provider"] == "google_ads":
-                    config["google_ads_id"] = row["external_account_id"]
-                    config["google_ads_status"] = row["status"]
-                elif row["provider"] == "meta_ads":
-                    config["meta_ads_id"] = row["external_account_id"]
-                    config["meta_ads_status"] = row["status"]
+                prefix = prefix_map.get(row["provider"])
+                if not prefix:
+                    continue
+                config[f"{prefix}_id"] = row["external_account_id"]
+                config[f"{prefix}_status"] = row["status"]
+                config[f"{prefix}_last_synced_at"] = row["last_synced_at"]
+                config[f"{prefix}_last_error"] = row["last_error_message"]
             _ADS_FALLBACK_CACHE[slug] = config
             return config
     except Exception as exc:
         logger.warning("Falha ao consultar performance_connections para %s: %s", slug, exc)
-        return _ADS_FALLBACK_CACHE.get(
-            slug,
-            {
-                "google_ads_id": None,
-                "meta_ads_id": None,
-                "google_ads_status": "disconnected",
-                "meta_ads_status": "disconnected",
-            },
-        )
+        return _ADS_FALLBACK_CACHE.get(slug, _empty_ads_config())
 
 
-def save_ads_config(slug: str, google_ads_id: str | None, meta_ads_id: str | None) -> dict[str, Any]:
-    """Salva contas de anúncio diretamente a partir da Operação EG."""
+def save_ads_config(
+    slug: str,
+    google_ads_id: str | None,
+    meta_ads_id: str | None,
+    instagram_id: str | None = None,
+) -> dict[str, Any]:
+    """Salva contas de mídia (Google Ads, Meta Ads, Instagram), vincula client_id e enfileira sync."""
     current = get_ads_config(slug)
     new_google = google_ads_id.strip() if google_ads_id is not None else current["google_ads_id"]
     new_meta = meta_ads_id.strip() if meta_ads_id is not None else current["meta_ads_id"]
+    new_ig = instagram_id.strip() if instagram_id is not None else current.get("instagram_id")
+    sync_run_id: UUID | None = None
 
-    try:
-        with connect() as conn:
-            org = _organization(conn, slug)
-            ws_row = conn.execute(
-                "select id from workspaces where subject_organization_id = %s and status = 'active' limit 1",
-                (org["id"],),
-            ).fetchone()
-            workspace_id = ws_row["id"] if ws_row else org["id"]
+    with connect() as conn:
+        org = _organization(conn, slug)
+        workspace_id, client_id = _resolve_workspace_and_client(conn, org, create_client_if_missing=True)
 
-            if new_google:
-                conn.execute(
-                    """
-                    insert into performance_connections (
-                        workspace_id, organization_id, provider, external_account_id, display_name, status
-                    )
-                    values (%s, %s, 'google_ads', %s, 'Google Ads Univet', 'active')
-                    on conflict (workspace_id, provider, external_account_id)
-                    do update set status = 'active', updated_at = now()
-                    """,
-                    (workspace_id, org["id"], new_google),
+        # Backfill em conexões antigas do portal que ficaram sem client_id.
+        conn.execute(
+            """
+            update performance_connections
+            set client_id = %s, updated_at = now()
+            where organization_id = %s and client_id is null
+            """,
+            (client_id, org["id"]),
+        )
+
+        entries = (
+            ("google_ads", new_google, f"Google Ads {org['name']}"),
+            ("meta_ads", new_meta, f"Meta Ads {org['name']}"),
+            ("instagram_organic", new_ig, f"Instagram {org['name']}"),
+        )
+        for provider, ext_id, display_name in entries:
+            if not ext_id:
+                continue
+            conn.execute(
+                """
+                insert into performance_connections (
+                    workspace_id, client_id, organization_id, provider, external_account_id, display_name, status
                 )
+                values (%s, %s, %s, %s, %s, %s, 'active')
+                on conflict (workspace_id, provider, external_account_id)
+                do update set
+                    client_id = coalesce(performance_connections.client_id, excluded.client_id),
+                    status = 'active',
+                    updated_at = now()
+                """,
+                (workspace_id, client_id, org["id"], provider, ext_id, display_name),
+            )
 
-            if new_meta:
-                conn.execute(
-                    """
-                    insert into performance_connections (
-                        workspace_id, organization_id, provider, external_account_id, display_name, status
-                    )
-                    values (%s, %s, 'meta_ads', %s, 'Meta Ads Univet', 'active')
-                    on conflict (workspace_id, provider, external_account_id)
-                    do update set status = 'active', updated_at = now()
-                    """,
-                    (workspace_id, org["id"], new_meta),
-                )
-    except Exception as exc:
-        logger.warning("Falha ao salvar no banco performance_connections: %s", exc)
+        if any((new_google, new_meta, new_ig)):
+            sync_run_id = _enqueue_portal_media_sync(conn, org["id"], client_id, workspace_id)
 
-    # Atualiza cache local
-    updated_config = {
-        "google_ads_id": new_google or None,
-        "meta_ads_id": new_meta or None,
-        "google_ads_status": "active" if new_google else "disconnected",
-        "meta_ads_status": "active" if new_meta else "disconnected",
-    }
-    _ADS_FALLBACK_CACHE[slug] = updated_config
-    return {"status": "ok", "config": updated_config}
+    updated_config = get_ads_config(slug)
+    return {"status": "ok", "config": updated_config, "sync_run_id": str(sync_run_id) if sync_run_id else None}
+
+
+def sync_ads(slug: str) -> dict[str, Any]:
+    """Enfileira uma sincronização imediata das contas de mídia conectadas ao portal."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        workspace_id, client_id = _resolve_workspace_and_client(conn, org, create_client_if_missing=True)
+        conn.execute(
+            """
+            update performance_connections
+            set client_id = %s, updated_at = now()
+            where organization_id = %s and client_id is null
+            """,
+            (client_id, org["id"]),
+        )
+        active = conn.execute(
+            """
+            select count(*)::int as total
+            from performance_connections
+            where workspace_id = %s and provider = any(%s) and status in ('active', 'error')
+            """,
+            (workspace_id, list(_PORTAL_MEDIA_PROVIDERS)),
+        ).fetchone()
+        if not active or active["total"] == 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Nenhuma conta de Google Ads, Meta Ads ou Instagram configurada ainda.",
+            )
+        sync_run_id = _enqueue_portal_media_sync(conn, org["id"], client_id, workspace_id)
+    return {"status": "queued", "sync_run_id": str(sync_run_id) if sync_run_id else None}
 
 
 # --- Feedback Loop de Treino da Laya AI ---------------------------------------

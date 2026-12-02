@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2, CircleDashed, RefreshCw } from "lucide-react";
-import type { KommoDashboard, KommoRankedItem } from "../lib/api";
+import type { KommoDashboard, KommoRankedItem, MediaAnalyticsSummary } from "../lib/api";
 import { useKommoDashboard, useSyncKommoDashboard } from "../hooks/api";
 import { fmtBRL, fmtInt, fmtPct } from "../data/univet/univetPortalData";
 import { BRAZIL_STATES } from "../data/univet/brazilStatesGeo";
@@ -77,7 +77,27 @@ function RankedList({ items, emptyText, color }: { items: KommoRankedItem[]; emp
   );
 }
 
-function Sources({ subdomain, nomusConfigured }: { subdomain: string | null; nomusConfigured?: boolean }) {
+function Sources({
+  subdomain,
+  nomusConfigured,
+  media,
+}: {
+  subdomain: string | null;
+  nomusConfigured?: boolean;
+  media?: MediaAnalyticsSummary | null;
+}) {
+  const sourceOf = (provider: string) => media?.sources.find((s) => s.provider === provider);
+  const google = sourceOf("google_ads");
+  const meta = sourceOf("meta_ads");
+  const ig = sourceOf("instagram_organic");
+
+  const mediaDetail = (src: ReturnType<typeof sourceOf>) => {
+    if (!src || !src.connected) return "Não conectado";
+    if (src.last_error) return `Erro no sync (${src.account_id ?? ""})`;
+    if (src.last_synced_at) return `Ativo · ${src.account_id ?? ""}`;
+    return `Vinculado (${src.account_id ?? ""}) · aguardando sync`;
+  };
+
   const sources = [
     { name: "Kommo CRM", on: true, detail: subdomain ? `${subdomain}.kommo.com` : "Conectado", feeds: "Leads, funil, origem, segmento e perdas" },
     {
@@ -86,7 +106,24 @@ function Sources({ subdomain, nomusConfigured }: { subdomain: string | null; nom
       detail: nomusConfigured ? "Conectado via REST" : "Não conectado",
       feeds: "Faturamento, pedidos, ticket e produtos vendidos",
     },
-    { name: "Google Ads e Meta Ads", on: false, detail: "Não ligados a este painel", feeds: "Investimento, CPL, CAC e ROAS" },
+    {
+      name: "Google Ads",
+      on: Boolean(google?.connected && !google?.last_error),
+      detail: mediaDetail(google),
+      feeds: "Investimento, cliques, campanhas e CPL",
+    },
+    {
+      name: "Meta Ads",
+      on: Boolean(meta?.connected && !meta?.last_error),
+      detail: mediaDetail(meta),
+      feeds: "Investimento, criativos, leads e CPM",
+    },
+    {
+      name: "Instagram Orgânico",
+      on: Boolean(ig?.connected && !ig?.last_error),
+      detail: mediaDetail(ig),
+      feeds: "Alcance, views, salvamentos e posts",
+    },
   ];
   return (
     <div className="uvSources" aria-label="Fontes de dados">
@@ -322,6 +359,7 @@ export function KommoDashboardBody({ data, subdomain }: { data: KommoDashboard; 
   const [hoverBucket, setHoverBucket] = useState<number | null>(null);
   const { totals } = data;
   const nomus = data.nomus;
+  const media = data.media;
   const delta = totals.leads_previous ? (totals.leads - totals.leads_previous) / totals.leads_previous : null;
   const dimension = (key: string) => data.dimensions.find((d) => d.key === key);
   const lossField = dimension("motivo_perda");
@@ -334,7 +372,7 @@ export function KommoDashboardBody({ data, subdomain }: { data: KommoDashboard; 
 
   return (
     <>
-      <Sources subdomain={subdomain} nomusConfigured={Boolean(nomus?.configured)} />
+      <Sources subdomain={subdomain} nomusConfigured={Boolean(nomus?.configured)} media={media} />
 
       <div className="uvKpiRow">
         <Tile label="Leads criados" value={fmtInt(totals.leads)} delta={delta} caption={data.period_days === 0 ? `${fmtInt(totals.leads_all_time)} na conta` : "vs. período anterior"} />
@@ -516,6 +554,145 @@ export function KommoDashboardBody({ data, subdomain }: { data: KommoDashboard; 
               );
             })}
           </ul>
+        </section>
+      )}
+
+      {media && (
+        <section className="uvCard" style={{ marginTop: 16 }}>
+          <CardTitle
+            title="Mídia Paga & Instagram Orgânico"
+            subtitle={`Google Ads, Meta Ads e Instagram sincronizados pelo Bioma Worker (${periodCaption})`}
+          />
+
+          {media.sources.some((s) => s.connected && s.last_error) && (
+            <div className="uvNotice uvNoticeError" role="alert" style={{ marginBottom: 14 }}>
+              <h4><AlertTriangle size={15} /> Falha recente na sincronização de mídia</h4>
+              <p>
+                {media.sources
+                  .filter((s) => s.connected && s.last_error)
+                  .map((s) => `${s.provider}: ${s.last_error}`)
+                  .join(" | ")}
+              </p>
+            </div>
+          )}
+
+          <div className="uvKpiRow">
+            <Tile
+              label="Investimento em Mídia"
+              value={fmtBRL(media.total_spend)}
+              caption={`Google ${fmtBRL(media.google_ads.spend)} · Meta ${fmtBRL(media.meta_ads.spend)}`}
+            />
+            <Tile
+              label="Cliques & CTR"
+              value={fmtInt(media.total_clicks)}
+              caption={media.total_impressions > 0 ? `${fmtPct(media.total_clicks / media.total_impressions, 2)} · ${fmtInt(media.total_impressions)} imp.` : "aguardando dados"}
+            />
+            <Tile
+              label="CPL (Mídia ÷ Leads CRM)"
+              value={media.total_spend > 0 && totals.leads > 0 ? fmtBRL(media.total_spend / totals.leads) : "n/d"}
+              caption={`${fmtInt(media.total_leads)} conversões reportadas nas plataformas`}
+            />
+            <Tile
+              label="ROAS Real (Nomus ÷ Mídia)"
+              value={media.total_spend > 0 && nomus && nomus.faturamento_total > 0 ? `${(nomus.faturamento_total / media.total_spend).toFixed(2)}x` : "n/d"}
+              caption={media.total_spend > 0 && nomus && nomus.pedidos_count > 0 ? `CAC: ${fmtBRL(media.total_spend / nomus.pedidos_count)}` : "cruza mídia com faturamento ERP"}
+            />
+          </div>
+
+          {media.campaigns.length > 0 && (
+            <div className="uvTableWrap" style={{ marginTop: 16 }}>
+              <table className="uvTable">
+                <thead>
+                  <tr>
+                    <th>Campanha</th>
+                    <th>Plataforma</th>
+                    <th className="uvNum">Investimento</th>
+                    <th className="uvNum">Impressões</th>
+                    <th className="uvNum">Cliques</th>
+                    <th className="uvNum">CTR</th>
+                    <th className="uvNum">Leads / Conv.</th>
+                    <th className="uvNum">CPL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {media.campaigns.map((camp) => (
+                    <tr key={`${camp.platform}-${camp.campaign_id}`}>
+                      <td><strong>{camp.campaign_name}</strong></td>
+                      <td>
+                        <span className="uvChip" style={{ fontSize: 11 }}>
+                          {camp.platform === "google_ads" ? "Google Ads" : "Meta Ads"}
+                        </span>
+                      </td>
+                      <td className="uvNum"><strong>{fmtBRL(camp.spend)}</strong></td>
+                      <td className="uvNum">{fmtInt(camp.impressions)}</td>
+                      <td className="uvNum">{fmtInt(camp.clicks)}</td>
+                      <td className="uvNum">{fmtPct(camp.ctr, 2)}</td>
+                      <td className="uvNum">{fmtInt(camp.leads)}</td>
+                      <td className="uvNum">{camp.cpl !== null ? fmtBRL(camp.cpl) : "n/d"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {(media.instagram.posts_count > 0 || media.sources.some((s) => s.provider === "instagram_organic" && s.connected)) && (
+            <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--uv-line)" }}>
+              <div className="uvSideTitle">Instagram Orgânico · {fmtInt(media.instagram.posts_count)} publicações no período</div>
+              <div className="uvKpiRow" style={{ marginTop: 10 }}>
+                <Tile label="Alcance Orgânico" value={fmtInt(media.instagram.reach)} caption="Contas alcançadas" />
+                <Tile label="Views / Impressões" value={fmtInt(media.instagram.views)} caption="Visualizações totais" />
+                <Tile
+                  label="Engajamento Total"
+                  value={fmtInt(media.instagram.engagement_total)}
+                  caption={`${fmtInt(media.instagram.likes)} curtidas · ${fmtInt(media.instagram.comments)} coment.`}
+                />
+                <Tile
+                  label="Salvamentos & Shares"
+                  value={fmtInt(media.instagram.saved + media.instagram.shares)}
+                  caption={`${fmtInt(media.instagram.saved)} salvos · ${fmtInt(media.instagram.shares)} compart.`}
+                />
+              </div>
+              {media.instagram.top_posts.length > 0 && (
+                <div className="uvTableWrap" style={{ marginTop: 12 }}>
+                  <table className="uvTable">
+                    <thead>
+                      <tr>
+                        <th>Publicação</th>
+                        <th>Formato</th>
+                        <th className="uvNum">Alcance</th>
+                        <th className="uvNum">Views</th>
+                        <th className="uvNum">Curtidas</th>
+                        <th className="uvNum">Salvos</th>
+                        <th className="uvNum">Shares</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {media.instagram.top_posts.map((post) => (
+                        <tr key={post.ig_media_id}>
+                          <td>
+                            {post.permalink ? (
+                              <a href={post.permalink} target="_blank" rel="noreferrer" style={{ color: "var(--uv-accent-ink)", textDecoration: "none" }}>
+                                {post.caption || post.ig_media_id}
+                              </a>
+                            ) : (
+                              post.caption || post.ig_media_id
+                            )}
+                          </td>
+                          <td><span className="uvChip" style={{ fontSize: 11 }}>{post.media_type}</span></td>
+                          <td className="uvNum">{fmtInt(post.reach)}</td>
+                          <td className="uvNum">{fmtInt(post.views)}</td>
+                          <td className="uvNum">{fmtInt(post.likes)}</td>
+                          <td className="uvNum">{fmtInt(post.saved)}</td>
+                          <td className="uvNum">{fmtInt(post.shares)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 

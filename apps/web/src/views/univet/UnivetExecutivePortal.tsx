@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2, Download, In
 import {
   computeSnapshot,
   computeSocial,
+  mergeSocialWithRealData,
   mergeSnapshotWithRealData,
   fmtBRL,
   fmtCompactBRL,
@@ -257,10 +258,13 @@ export function UnivetExecutivePortal() {
 
   const baseData = useMemo(() => computeSnapshot({ period, segment, uf }), [period, segment, uf]);
   const data = useMemo(
-    () => mergeSnapshotWithRealData(baseData, portalResponse?.dashboard, portalResponse?.dashboard?.nomus),
+    () => mergeSnapshotWithRealData(baseData, portalResponse?.dashboard, portalResponse?.dashboard?.nomus, portalResponse?.dashboard?.media),
     [baseData, portalResponse],
   );
-  const social = useMemo(() => computeSocial(period), [period]);
+  const social = useMemo(
+    () => mergeSocialWithRealData(computeSocial(period), portalResponse?.dashboard?.media),
+    [period, portalResponse],
+  );
   const { kpis } = data;
   const periodLabel = PERIODS.find((p) => p.id === period)?.label ?? '';
   const metric = MAP_METRICS.find((m) => m.id === mapMetric) ?? MAP_METRICS[0];
