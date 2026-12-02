@@ -640,7 +640,7 @@ _ALLOWED_STAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "03_duvida": ("04_repescagem", "05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
     "04_repescagem": ("05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
     "06_representante": ("07_visita_regiao", "08_visita_sp", "lost"),
-    "07_visita_regiao": ("lost",),
+    "07_visita_regiao": ("06_representante", "lost"),
     "08_visita_sp": ("lost",),
 }
 
@@ -664,16 +664,16 @@ _STAGE_CRITERIA: dict[str, str] = {
         "ou compra de peças/acessórios."
     ),
     "06_representante": (
-        "O cliente demonstrou interesse em compra ou demonstração e a equipe está encaminhando ou definindo qual "
-        "representante comercial vai atendê-lo, ainda SEM data ou visita presencial agendada."
+        "A equipe da Univet já passou/encaminhou o contato deste cliente para um representante comercial externo "
+        "da região (ex.: passou o contato do representante ou avisou que o representante regional vai chamá-lo)."
     ),
     "07_visita_regiao": (
-        "Uma visita ou demonstração presencial JÁ FOI EFETIVAMENTE AGENDADA E CONFIRMADA na conversa em outra "
-        "cidade/estado FORA de São Paulo. Baseie-se APENAS no contexto explícito da conversa, nunca presuma região."
+        "O cliente está em uma cidade/estado fora de SP onde não há representante disponível imediatamente e "
+        "ficou aguardando visita/rota ou viagem de um representante chegar na região dele. Baseie-se APENAS no contexto da conversa."
     ),
     "08_visita_sp": (
-        "Uma visita, demonstração presencial ou ida ao showroom JÁ FOI EFETIVAMENTE AGENDADA E CONFIRMADA na "
-        "conversa em São Paulo. Baseie-se APENAS no contexto explícito da conversa, nunca presuma SP."
+        "O cliente está em São Paulo e foi encaminhado aos representantes internos de SP ou está aguardando "
+        "visita presencial / showroom em SP. Baseie-se APENAS no contexto explícito da conversa, nunca presuma SP pelo DDD."
     ),
     "lost": (
         "O cliente recusou explicitamente comprar, desistiu de forma definitiva (ex.: fechou com concorrente, "
