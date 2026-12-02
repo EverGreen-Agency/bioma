@@ -102,6 +102,8 @@ class FakeKommo:
             return {"name": "Conta Smoke"}
         if method == "GET" and path == "/api/v4/leads/custom_fields":
             return {"_embedded": {"custom_fields": CUSTOM_FIELDS}}
+        if method == "GET" and path == "/api/v4/leads/pipelines":
+            return {"_embedded": {"pipelines": PIPELINES}}
         if method == "GET" and path == "/api/v4/contacts":
             ids = [int(value) for key, value in params if key == "filter[id][]"]
             return {"_embedded": {"contacts": [self.contacts[i] for i in ids if i in self.contacts]}}
