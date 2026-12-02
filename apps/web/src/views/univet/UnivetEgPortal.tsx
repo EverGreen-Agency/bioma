@@ -126,7 +126,7 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -657,6 +657,16 @@ export function UnivetEgPortal() {
       return `Benchmark A/B concluído em ${fmtInt(res.tested_leads)} leads: concordância ${fmtPct(res.agreement_rate, 1)}.`;
     });
   };
+
+  const handleWakeVega = () =>
+    run("vega_ping", async () => {
+      const res = await portalApi.vegaStatus(SLUG, key, true);
+      queryClient.setQueryData(["eg-vega-status", SLUG, key], res);
+      if (res.vega_online) {
+        return `Laya-Vega acordou no Modal (${res.service_health?.backbone ?? "4b"}, política ${res.policy?.active ? "ativa" : "pendente"}).`;
+      }
+      return res.service_error ? `Vega ainda inicializando: ${res.service_error}` : "Vega em standby ou não conectado.";
+    });
 
 
 
@@ -1774,7 +1784,7 @@ export function UnivetEgPortal() {
                       Contatos Internos Univet (UNIVET_INTERNO)
                     </h3>
                     <p className="uvCardSubtitle">
-                      36 números canônicos da Univet + {customContacts.length} números adicionais monitorados. Exclusão automática das tags <code>UNIVET_INTERNO</code>, <code>TESTE_EG</code> e <code>TESTE_MAIA</code> na IA, BI e painel real.
+                      36 números canônicos da Univet + {customContacts.length} números adicionais monitorados. Exclusão automática das tags <code>UNIVET_INTERNO</code>, <code>TESTE_EG</code>, <code>TESTE_MAIA</code> e <code>TESTE*</code> (em contatos ou leads) na IA, BI e painel real.
                     </p>
                   </div>
                   <div className="uvControlGroup">
@@ -2101,13 +2111,29 @@ export function UnivetEgPortal() {
                               style={
                                 vegaStatusQuery.data.vega_online
                                   ? { background: "rgba(39, 174, 130, 0.14)", color: "#4ade80", borderColor: "rgba(39, 174, 130, 0.35)" }
-                                  : { background: "rgba(148, 163, 184, 0.12)", color: "var(--uv-text-3)", borderColor: "var(--uv-line)" }
+                                  : vegaStatusQuery.data.standby
+                                    ? { background: "rgba(56, 189, 248, 0.1)", color: "#7dd3fc", borderColor: "rgba(56, 189, 248, 0.28)" }
+                                    : { background: "rgba(148, 163, 184, 0.12)", color: "var(--uv-text-3)", borderColor: "var(--uv-line)" }
                               }
                             >
                               {vegaStatusQuery.data.vega_online
                                 ? `Vega Online (${vegaStatusQuery.data.mode === "candidate" ? "Shadow A/B" : "Produção"})`
-                                : "Vega Offline / Não conectado"}
+                                : vegaStatusQuery.data.standby
+                                  ? "Vega em Standby (GPU desligada · R$ 0)"
+                                  : "Vega Não configurado"}
                             </span>
+                            {(vegaStatusQuery.data.standby || (!vegaStatusQuery.data.vega_online && vegaStatusQuery.data.candidate_configured)) && (
+                              <button
+                                type="button"
+                                className="uvBtnSecondary"
+                                style={{ fontSize: 11, padding: "3px 9px" }}
+                                disabled={busy !== null}
+                                onClick={handleWakeVega}
+                                title="Verifica a saúde do laya-vega no Modal e acorda a GPU sob demanda (~35s no 1º cold start)"
+                              >
+                                {busy === "vega_ping" ? "Acordando GPU..." : "Acordar / Testar GPU"}
+                              </button>
+                            )}
                             {vegaStatusQuery.data.policy?.active && (
                               <span style={{ color: "#d8b4fe" }}>
                                 Política S3 ativa · {fmtInt(vegaStatusQuery.data.policy.meta?.n_rows ?? 0)} leads ·{" "}
@@ -2122,9 +2148,9 @@ export function UnivetEgPortal() {
                                 type="button"
                                 className="uvBtnSecondary"
                                 style={{ fontSize: 11, padding: "3px 9px" }}
-                                disabled={busy !== null || !vegaStatusQuery.data.vega_online}
+                                disabled={busy !== null}
                                 onClick={handleBenchmarkVega}
-                                title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM"
+                                title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM (acorda a GPU sob demanda)"
                               >
                                 <Activity size={12} /> {busy === "benchmark" ? "Rodando A/B..." : "Benchmark A/B"}
                               </button>
@@ -2169,12 +2195,16 @@ export function UnivetEgPortal() {
                               <button
                                 type="button"
                                 className="uvBtnPrimary"
-                                disabled={busy !== null || !vegaStatusQuery.data.vega_online || !vegaStatusQuery.data.ready_for_fit}
+                                disabled={
+                                  busy !== null ||
+                                  !(vegaStatusQuery.data.candidate_configured || vegaStatusQuery.data.mode !== "unconfigured") ||
+                                  !vegaStatusQuery.data.ready_for_fit
+                                }
                                 onClick={handleCalibrateVega}
                                 title={
                                   !vegaStatusQuery.data.ready_for_fit
                                     ? "Acumule feedbacks (aprovações ou correções) até atingir o mínimo de pelo menos 1 campo."
-                                    : "Treinar heads por campo sobre os feedbacks validados e salvar calibração no S3"
+                                    : "Treinar heads por campo sobre os feedbacks validados e salvar calibração no S3 (acorda a GPU sob demanda)"
                                 }
                               >
                                 <Sparkles size={13} />{" "}
@@ -2185,9 +2215,9 @@ export function UnivetEgPortal() {
                                 <button
                                   type="button"
                                   className="uvBtnSecondary"
-                                  disabled={busy !== null || !vegaStatusQuery.data.vega_online}
+                                  disabled={busy !== null}
                                   onClick={handleBenchmarkVega}
-                                  title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM"
+                                  title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM (acorda a GPU sob demanda)"
                                 >
                                   <Activity size={13} />{" "}
                                   {busy === "benchmark" ? "Rodando Benchmark A/B..." : "Benchmark A/B (Laya Atual vs Vega)"}
@@ -2263,7 +2293,11 @@ export function UnivetEgPortal() {
                       <Tile
                         label="Leads lidos"
                         value={fmtInt(classification?.total ?? 0)}
-                        caption={`de ${fmtInt(leadsTotal)} leads na conta`}
+                        caption={
+                          (classification?.total ?? 0) > leadsTotal && leadsTotal > 0
+                            ? `de ${fmtInt(leadsTotal)} sincronizados (+${fmtInt((classification?.total ?? 0) - leadsTotal)} webhooks/histórico)`
+                            : `de ${fmtInt(leadsTotal)} leads sincronizados`
+                        }
                       />
                       <Tile
                         label="Sugeridos (Pendentes)"

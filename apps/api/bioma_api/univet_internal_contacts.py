@@ -11,7 +11,8 @@ import re
 from typing import Any
 
 INTERNAL_TAG_NAME = "UNIVET_INTERNO"
-EXCLUDED_TAG_NAMES = {"univet_interno", "teste_eg", "teste_maia"}
+EXCLUDED_TAG_NAMES = {"univet_interno", "teste_eg", "teste_maia", "teste"}
+_EXCLUDED_TAG_PREFIXES = ("teste_", "teste-", "teste ")
 
 UNIVET_INTERNAL_CONTACTS: list[dict[str, str]] = [
     {"name": "ELAINE", "phone": "11 92050-8321"},
@@ -108,12 +109,17 @@ def match_internal_contact(
     return None
 
 
+def is_excluded_tag_name(tag: str | None) -> bool:
+    """Verifica se uma tag individual indica contato interno ou lead de teste."""
+    normalized = str(tag or "").strip().lower()
+    if not normalized:
+        return False
+    return normalized in EXCLUDED_TAG_NAMES or normalized.startswith(_EXCLUDED_TAG_PREFIXES)
+
+
 def has_excluded_tag(tags: list[str] | None) -> bool:
-    """Verifica se há tag `UNIVET_INTERNO`, `TESTE_EG` ou `TESTE_MAIA` (case-insensitive)."""
-    for tag in tags or []:
-        if str(tag).strip().lower() in EXCLUDED_TAG_NAMES:
-            return True
-    return False
+    """Verifica se há tag `UNIVET_INTERNO`, `TESTE_EG`, `TESTE_MAIA` ou `TESTE*` (case-insensitive)."""
+    return any(is_excluded_tag_name(tag) for tag in (tags or []))
 
 
 def is_internal_lead(lead: dict[str, Any], extra_contacts: list[dict[str, str]] | None = None) -> bool:

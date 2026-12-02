@@ -144,3 +144,104 @@ def test_apply_decisions_to_kommo_grava_lead_contato_legal_entity_e_cria_empresa
     assert post_company[0]["name"] == "Clinica Ana Ltda"
     assert ("POST", "/api/v4/leads/500/link", [{"to_entity_id": 999, "to_entity_type": "companies"}]) in calls
 
+
+def test_collect_internal_contacts_inclui_tags_teste_no_contato_e_no_lead():
+    class FakeScanApi:
+        def request(self, method: str, path: str, **kwargs):
+            assert method == "GET"
+            if path == "/api/v4/contacts":
+                return {
+                    "_embedded": {
+                        "contacts": [
+                            {
+                                "id": 10,
+                                "name": "Contato Teste Maia",
+                                "custom_fields_values": [],
+                                "_embedded": {"tags": [{"name": "TESTE_MAIA"}], "leads": [{"id": 100}]},
+                            },
+                            {
+                                "id": 20,
+                                "name": "Contato Lead Teste",
+                                "custom_fields_values": [],
+                                "_embedded": {"tags": [], "leads": [{"id": 200}]},
+                            },
+                        ]
+                    },
+                    "_links": {},
+                }
+            if path == "/api/v4/leads":
+                return {
+                    "_embedded": {
+                        "leads": [
+                            {"id": 100, "name": "Lead Teste 1", "_embedded": {"tags": [], "contacts": [{"id": 10}]}},
+                            {"id": 200, "name": "Lead Teste 2", "_embedded": {"tags": [{"name": "TESTE_EG"}], "contacts": [{"id": 20}]}},
+                            {"id": 300, "name": "Lead Solto Teste", "_embedded": {"tags": [{"name": "TESTE"}], "contacts": []}},
+                        ]
+                    },
+                    "_links": {},
+                }
+            return {}
+
+    scan = kommo_portal._collect_internal_contacts(FakeScanApi(), custom_contacts=[])
+    assert scan["matched_contacts"] == 3
+    by_id = {m["contact_id"]: m for m in scan["matches"]}
+    assert 10 in by_id
+    assert "TESTE_MAIA" in by_id[10]["sheet_name"]
+    assert 20 in by_id
+    assert "TESTE_EG" in by_id[20]["sheet_name"]
+    assert -300 in by_id
+    assert scan["contacts_missing_tag"] == 0
+
+
+def test_get_vega_calibration_status_nao_acorda_gpu_sem_ping():
+    org_id = uuid4()
+    http_calls: list[str] = []
+
+    class FakeApi:
+        def close(self):
+            return None
+
+    class FakeResponse:
+        def __init__(self, payload: dict):
+            self._payload = payload
+            self.status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    def fake_httpx_get(url: str, **_kwargs):
+        http_calls.append(url)
+        if url.endswith("/health"):
+            return FakeResponse({"status": "ok", "engine": "vega-U", "backbone": "4b"})
+        return FakeResponse({"active": True, "policy_id": str(org_id)})
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    with (
+        patch.object(kommo_portal, "connect", side_effect=fake_connect),
+        patch.object(kommo_portal, "_organization", return_value={"id": org_id}),
+        patch.object(kommo_portal.kommo_repo, "get_crm_snapshot", return_value=None),
+        patch.object(kommo_portal, "_custom_internal_contacts_for_org", return_value=[]),
+        patch.object(kommo_portal.kommo_repo, "list_classification_feedback", return_value=[]),
+        patch.object(kommo_portal, "_api", return_value=FakeApi()),
+        patch.object(kommo_portal, "_cached_field_specs", return_value=[]),
+        patch.object(kommo_portal, "_cached_pipeline_stages", return_value={}),
+        patch.object(kommo_portal, "_vega_endpoint", return_value=("https://vega.modal.run", "secret", "candidate")),
+        patch.object(kommo_portal.httpx, "get", side_effect=fake_httpx_get),
+    ):
+        standby_status = kommo_portal.get_vega_calibration_status("univet")
+        assert standby_status["standby"] is True
+        assert standby_status["vega_online"] is False
+        assert http_calls == []
+
+        online_status = kommo_portal.get_vega_calibration_status("univet", ping=True)
+        assert online_status["standby"] is False
+        assert online_status["vega_online"] is True
+        assert any(u.endswith("/health") for u in http_calls)
+
+

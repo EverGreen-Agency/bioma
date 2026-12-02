@@ -234,9 +234,13 @@ class PortalBenchmarkInput(BaseModel):
 
 
 @router.get("/eg/classification/vega/status", dependencies=[Depends(admin_key)])
-def portal_eg_vega_status(slug: str) -> dict:
-    """Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa."""
-    return kommo_portal.get_vega_calibration_status(slug)
+def portal_eg_vega_status(slug: str, ping: bool = Query(default=False)) -> dict:
+    """Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.
+
+    Por padrão (`ping=False`), não acorda a GPU do Modal — apenas lê configuração local
+    e feedbacks no Postgres. Passe `ping=true` para testar/acordar a GPU sob demanda.
+    """
+    return kommo_portal.get_vega_calibration_status(slug, ping=ping)
 
 
 @router.post("/eg/classification/vega/calibrate", dependencies=[Depends(admin_key)])
