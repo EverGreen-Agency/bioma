@@ -140,6 +140,7 @@ export function UnivetEgPortal() {
     key: string;
     label: string;
     multiple: boolean;
+    fieldType: "select" | "multiselect" | "text";
     options: string[];
     selected: string[];
     isFalsePositive: boolean;
@@ -596,6 +597,7 @@ export function UnivetEgPortal() {
       key: spec.key,
       label: spec.label,
       multiple: spec.multiple,
+      fieldType: spec.field_type ?? (spec.multiple ? "multiselect" : "select"),
       options: spec.options,
       selected: existing?.values ? [...existing.values] : [],
       isFalsePositive: Boolean(existing?.is_false_positive),
@@ -612,9 +614,14 @@ export function UnivetEgPortal() {
         is_false_positive: draft.isFalsePositive,
       });
       setEditingField(null);
-      return draft.isFalsePositive
-        ? `Falso positivo registrado para "${draft.label}" no Lead #${draft.leadId}. Dataset agora soma ${fmtInt(res.feedback_count)} correções.`
-        : `Correção salva para treino (${draft.label}: ${draft.selected.join(", ")}). Dataset agora soma ${fmtInt(res.feedback_count)} correções.`;
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      if (draft.isFalsePositive) {
+        return `Falso positivo registrado para "${draft.label}" no Lead #${draft.leadId}.`;
+      }
+      if (draft.fieldType === "text") {
+        return `Campo "${draft.label}" atualizado (${draft.selected.join(", ")}). Clique em "Aprovar e Gravar no Kommo" para salvar no CRM.`;
+      }
+      return `Correção salva para treino (${draft.label}: ${draft.selected.join(", ")}). Dataset agora soma ${fmtInt(res.feedback_count)} correções.`;
     });
   };
 
@@ -663,7 +670,19 @@ export function UnivetEgPortal() {
     <div className="uvFeedbackEditor" style={!allowFalsePositive ? { maxWidth: 420 } : undefined}>
       {!allowFalsePositive && <strong style={{ fontSize: 12 }}>Ensinar campo: {draft.label}</strong>}
       {!draft.isFalsePositive && (
-        draft.multiple ? (
+        draft.fieldType === "text" ? (
+          <input
+            type="text"
+            className="uvFeedbackSelect"
+            placeholder={`Digite o valor para ${draft.label}...`}
+            value={draft.selected[0] ?? ""}
+            onChange={(e) =>
+              setEditingField((prev) =>
+                prev ? { ...prev, selected: e.target.value ? [e.target.value] : [] } : null
+              )
+            }
+          />
+        ) : draft.multiple ? (
           <div className="uvFeedbackChips">
             {draft.options.map((opt) => {
               const active = draft.selected.includes(opt);
@@ -724,10 +743,11 @@ export function UnivetEgPortal() {
         <button
           type="button"
           className="uvBtnActionQuick"
-          disabled={busy !== null || (!draft.isFalsePositive && draft.selected.length === 0)}
+          disabled={busy !== null || (!draft.isFalsePositive && (!draft.selected[0] || !draft.selected[0].trim()))}
           onClick={handleSaveFeedback}
         >
-          <Check size={11} /> {busy === "feedback" ? "Salvando..." : "Salvar para treino"}
+          <Check size={11} />{" "}
+          {busy === "feedback" ? "Salvando..." : draft.fieldType === "text" ? "Aplicar sugestão" : "Salvar para treino"}
         </button>
         <button
           type="button"

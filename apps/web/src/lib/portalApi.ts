@@ -269,6 +269,8 @@ export type EgFieldOptionSpec = {
   label: string;
   multiple: boolean;
   options: string[];
+  field_type?: "select" | "multiselect" | "text";
+  entity?: "lead" | "contato" | "empresa";
 };
 
 export type CustomInternalContact = {
