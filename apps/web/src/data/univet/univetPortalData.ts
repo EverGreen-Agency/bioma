@@ -7,7 +7,7 @@
 // basta substituir `LEADS` e `SPEND_BY_CAMPAIGN` mantendo os formatos.
 
 import { BRAZIL_STATES } from './brazilStatesGeo';
-import type { KommoDashboard, NomusAnalyticsSummary } from '../../lib/api';
+import type { KommoDashboard, MediaAnalyticsSummary, NomusAnalyticsSummary } from '../../lib/api';
 
 export type SegmentFilter = 'todos' | 'odonto' | 'medicina';
 export type PeriodId = '30d' | '90d' | '180d';
@@ -1066,15 +1066,16 @@ export function fmtPct(value: number, digits = 1) {
 }
 
 /**
- * Mescla o snapshot base com os dados reais do Nomus ERP (faturamento, pedidos, UFs)
- * e do Kommo CRM (leads, etapas, visitas, propostas).
+ * Mescla o snapshot base com os dados reais do Nomus ERP (faturamento, pedidos, UFs),
+ * Kommo CRM (leads, etapas, visitas, propostas) e Mídia Paga (Google Ads & Meta Ads).
  */
 export function mergeSnapshotWithRealData(
   base: PortalSnapshot,
   kommo?: KommoDashboard | null,
   nomus?: NomusAnalyticsSummary | null,
+  media?: MediaAnalyticsSummary | null,
 ): PortalSnapshot {
-  if (!kommo && !nomus) return base;
+  if (!kommo && !nomus && !media) return base;
 
   const result: PortalSnapshot = {
     ...base,
@@ -1083,6 +1084,35 @@ export function mergeSnapshotWithRealData(
 
   const hasNomus = Boolean(nomus && (nomus.active || nomus.configured) && nomus.faturamento_total > 0);
   const hasKommo = Boolean(kommo && kommo.totals);
+  const hasRealMedia = Boolean(media && (media.total_spend > 0 || media.campaigns.length > 0));
+
+  // 0. Sobrepõe investimento e campanhas reais de Google Ads e Meta Ads quando disponíveis
+  if (hasRealMedia && media) {
+    result.kpis.spend = {
+      value: media.total_spend,
+      previous: base.kpis.spend.previous,
+    };
+    if (media.campaigns.length > 0) {
+      result.campaigns = media.campaigns.map((c) => ({
+        id: c.campaign_id,
+        name: c.campaign_name,
+        platform: c.platform === 'google_ads' ? 'google' : 'meta',
+        cluster: c.platform === 'google_ads' ? 'Google Ads' : 'Meta Ads',
+        spend: c.spend,
+        impressions: c.impressions,
+        clicks: c.clicks,
+        leads: c.leads,
+        demos: 0,
+        orders: 0,
+        revenue: c.revenue,
+        cpl: c.cpl,
+        cac: null,
+        roas: c.spend > 0 && c.revenue > 0 ? c.revenue / c.spend : null,
+        leadToOrder: null,
+        verdict: c.cpl !== null && c.cpl < 120 ? 'escalar' : c.spend > 0 && c.leads === 0 ? 'revisar' : 'manter',
+      }));
+    }
+  }
 
   // 1. Sobrepõe Receita e Pedidos Reais do Nomus ERP
   if (hasNomus && nomus) {
@@ -1206,4 +1236,26 @@ export function mergeSnapshotWithRealData(
   }
 
   return result;
+}
+
+export function mergeSocialWithRealData(
+  base: ReturnType<typeof computeSocial>,
+  media?: MediaAnalyticsSummary | null,
+) {
+  const ig = media?.instagram;
+  if (!ig || ig.posts_count === 0) return base;
+  const engagementRate = ig.reach > 0 ? ig.engagement_total / ig.reach : base.engagementRate;
+  return {
+    ...base,
+    reach: ig.reach,
+    engagementRate,
+    topPosts: ig.top_posts.length > 0
+      ? ig.top_posts.slice(0, 3).map((post) => ({
+          title: post.caption || post.ig_media_id,
+          format: post.media_type === 'REELS' || post.media_type === 'VIDEO' ? 'Reels' : 'Carrossel',
+          reach: post.reach,
+          saves: post.saved,
+        }))
+      : base.topPosts,
+  };
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Edit3, Lock, Unlock } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Edit3, Lock, RefreshCw, Unlock } from "lucide-react";
 import { fmtInt, fmtPct } from "../../data/univet/univetPortalData";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import { portalApi, type EgStatus } from "../../lib/portalApi";
@@ -140,15 +140,19 @@ export function ConnectionsChecklist({
 
   const initialGoogle = status.ads?.google_ads_id || savedLocal?.googleId || "";
   const initialMeta = status.ads?.meta_ads_id || savedLocal?.metaId || "";
+  const initialInstagram = status.ads?.instagram_id || savedLocal?.instagramId || "";
 
   const [googleId, setGoogleId] = useState(initialGoogle);
   const [metaId, setMetaId] = useState(initialMeta);
-  const [isLocked, setIsLocked] = useState(Boolean(initialGoogle || initialMeta));
+  const [instagramId, setInstagramId] = useState(initialInstagram);
+  const [isLocked, setIsLocked] = useState(Boolean(initialGoogle || initialMeta || initialInstagram));
   const [saving, setSaving] = useState(false);
+  const [syncingAds, setSyncingAds] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
   const googleConnected = Boolean(status.ads?.google_ads_id || googleId.trim());
   const metaConnected = Boolean(status.ads?.meta_ads_id || metaId.trim());
+  const instagramConnected = Boolean(status.ads?.instagram_id || instagramId.trim());
 
   async function handleSaveAds(e: React.FormEvent) {
     e.preventDefault();
@@ -158,17 +162,35 @@ export function ConnectionsChecklist({
       await portalApi.saveAdsConfig(slug, portalKey, {
         google_ads_id: googleId.trim(),
         meta_ads_id: metaId.trim(),
+        instagram_id: instagramId.trim(),
       });
       try {
-        localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify({ googleId: googleId.trim(), metaId: metaId.trim() }));
+        localStorage.setItem(
+          ADS_STORAGE_KEY,
+          JSON.stringify({ googleId: googleId.trim(), metaId: metaId.trim(), instagramId: instagramId.trim() }),
+        );
       } catch {}
       setIsLocked(true);
-      setSaveMsg("Contas de anúncio vinculadas e salvas com sucesso!");
+      setSaveMsg("Contas vinculadas e sincronização enfileirada com sucesso!");
       onUpdate?.();
     } catch (err) {
-      setSaveMsg(err instanceof Error ? err.message : "Erro ao salvar contas de anúncio.");
+      setSaveMsg(err instanceof Error ? err.message : "Erro ao salvar contas de mídia.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSyncAds() {
+    setSyncingAds(true);
+    setSaveMsg(null);
+    try {
+      await portalApi.syncAds(slug, portalKey);
+      setSaveMsg("Sincronização de mídia enfileirada com sucesso para o worker.");
+      onUpdate?.();
+    } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : "Erro ao enfileirar sincronização de mídia.");
+    } finally {
+      setSyncingAds(false);
     }
   }
 
@@ -224,21 +246,34 @@ export function ConnectionsChecklist({
     {
       name: "Google Ads",
       on: googleConnected,
-      state: googleConnected ? `Conectado (Conta: ${status.ads?.google_ads_id || googleId})` : "Não configurado",
+      state: status.ads?.google_ads_last_error
+        ? `Erro no sync (${status.ads.google_ads_id || googleId})`
+        : googleConnected
+          ? `Conectado (Conta: ${status.ads?.google_ads_id || googleId})`
+          : "Não configurado",
       unlocks: "Investimento, CPL, CAC, ROAS e campanhas",
-      next: googleConnected
-        ? "Conta vinculada. EverGreen pode auditar via MCC."
-        : "Informe o Customer ID (ex: 123-456-7890) no formulário abaixo.",
+      next: status.ads?.google_ads_last_error
+        ? status.ads.google_ads_last_error
+        : googleConnected
+          ? (status.ads?.google_ads_last_synced_at
+              ? `Último sync: ${formatDateTime(status.ads.google_ads_last_synced_at)}`
+              : "Conta vinculada. Aguardando execução do worker.")
+          : "Informe o Customer ID (ex: 123-456-7890) no formulário abaixo.",
       owner: "Univet + EverGreen",
     },
     {
       name: "Meta Ads e Instagram",
-      on: metaConnected,
-      state: metaConnected ? `Conectado (Conta: ${status.ads?.meta_ads_id || metaId})` : "Não configurado",
+      on: metaConnected && instagramConnected,
+      state: [
+        metaConnected ? `Meta: ${status.ads?.meta_ads_id || metaId}` : "Meta pendente",
+        instagramConnected ? `IG: ${status.ads?.instagram_id || instagramId}` : "IG pendente",
+      ].join(" · "),
       unlocks: "Investimento e criativos do Meta, alcance orgânico do Instagram",
-      next: metaConnected
-        ? "Conta vinculada. EverGreen pode auditar via Business Manager."
-        : "Informe o Account ID (ex: act_1234567890) no formulário abaixo.",
+      next: status.ads?.meta_ads_last_error || status.ads?.instagram_last_error
+        ? (status.ads?.meta_ads_last_error || status.ads?.instagram_last_error || "")
+        : (metaConnected && instagramConnected)
+          ? "Contas vinculadas e sincronizando no worker."
+          : "Informe o Ad Account ID (act_...) e o Instagram Business Account ID (178414...) abaixo.",
       owner: "Univet + EverGreen",
     },
     {
@@ -327,21 +362,33 @@ export function ConnectionsChecklist({
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
           <h4 style={{ fontSize: 13, fontWeight: 700, margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
             {isLocked ? <Lock size={14} style={{ color: "var(--uv-good)" }} /> : <Unlock size={14} style={{ color: "var(--uv-accent-ink)" }} />}
-            Configurar IDs de Google Ads e Meta Ads da Univet
+            Configurar IDs de Google Ads, Meta Ads e Instagram da Univet
           </h4>
           {isLocked ? (
-            <button
-              type="button"
-              className="uvBtnGhost"
-              style={{ fontSize: 12, padding: "3px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
-              onClick={() => {
-                setIsLocked(false);
-                setSaveMsg(null);
-              }}
-            >
-              <Edit3 size={12} /> Alterar IDs
-            </button>
-          ) : (initialGoogle || initialMeta) ? (
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                className="uvBtnGhost"
+                style={{ fontSize: 12, padding: "3px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                onClick={handleSyncAds}
+                disabled={syncingAds}
+              >
+                <RefreshCw size={12} className={syncingAds ? "uvSpin" : undefined} />
+                {syncingAds ? "Enfileirando..." : "Sincronizar Mídia"}
+              </button>
+              <button
+                type="button"
+                className="uvBtnGhost"
+                style={{ fontSize: 12, padding: "3px 10px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                onClick={() => {
+                  setIsLocked(false);
+                  setSaveMsg(null);
+                }}
+              >
+                <Edit3 size={12} /> Alterar IDs
+              </button>
+            </div>
+          ) : (initialGoogle || initialMeta || initialInstagram) ? (
             <button
               type="button"
               className="uvBtnGhost"
@@ -349,6 +396,7 @@ export function ConnectionsChecklist({
               onClick={() => {
                 setGoogleId(initialGoogle);
                 setMetaId(initialMeta);
+                setInstagramId(initialInstagram);
                 setIsLocked(true);
                 setSaveMsg(null);
               }}
@@ -415,12 +463,37 @@ export function ConnectionsChecklist({
               onChange={(e) => setMetaId(e.target.value)}
             />
           </div>
+          <div style={{ flex: "1 1 200px" }}>
+            <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--uv-text-3)", marginBottom: 4 }}>
+              <span>Instagram Business Account ID</span>
+              {instagramConnected && <span style={{ color: "var(--uv-good)", fontSize: 10 }}>● Conectado</span>}
+            </label>
+            <input
+              type="text"
+              disabled={isLocked || saving}
+              className="uvInput"
+              style={{
+                width: "100%",
+                padding: "7px 10px",
+                fontSize: 13,
+                background: isLocked ? "rgba(255,255,255,0.03)" : "var(--uv-surface-2)",
+                border: isLocked ? "1px solid rgba(39, 174, 130, 0.3)" : "1px solid var(--uv-line-strong)",
+                borderRadius: 6,
+                color: isLocked ? "var(--uv-good)" : "var(--uv-text)",
+                cursor: isLocked ? "not-allowed" : "text",
+                fontFamily: "monospace",
+              }}
+              placeholder="Ex: 17841400000000000"
+              value={instagramId}
+              onChange={(e) => setInstagramId(e.target.value)}
+            />
+          </div>
           <div>
             {!isLocked ? (
               <button
                 type="submit"
                 className="uvBtnPrimary"
-                disabled={saving || (!googleId.trim() && !metaId.trim())}
+                disabled={saving || (!googleId.trim() && !metaId.trim() && !instagramId.trim())}
                 style={{ padding: "8px 16px", fontSize: 13 }}
               >
                 {saving ? "Salvando..." : "Salvar e Bloquear IDs"}

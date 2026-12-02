@@ -75,6 +75,21 @@ async function portalRequest<T>(path: string, init: { method?: string; body?: un
   return (await response.json()) as T;
 }
 
+export type EgAdsConfig = {
+  google_ads_id: string | null;
+  meta_ads_id: string | null;
+  instagram_id: string | null;
+  google_ads_status: string;
+  meta_ads_status: string;
+  instagram_status: string;
+  google_ads_last_synced_at?: string | null;
+  meta_ads_last_synced_at?: string | null;
+  instagram_last_synced_at?: string | null;
+  google_ads_last_error?: string | null;
+  meta_ads_last_error?: string | null;
+  instagram_last_error?: string | null;
+};
+
 export type EgStatus = {
   organization: string;
   kommo: { configured: boolean; subdomain: string | null; leads_count: number | null; fetched_at: string | null };
@@ -87,12 +102,7 @@ export type EgStatus = {
     fetched_at?: number | null;
     error?: string;
   } | null;
-  ads?: {
-    google_ads_id: string | null;
-    meta_ads_id: string | null;
-    google_ads_status: string;
-    meta_ads_status: string;
-  } | null;
+  ads?: EgAdsConfig | null;
   dedup: {
     id: string;
     contacts_scanned: number;
@@ -413,15 +423,21 @@ export const portalApi = {
     portalRequest<{ active: boolean; events: string[] }>(`/portal-api/${slug}/eg/webhook`, { method: "POST", key }),
 
   getAdsConfig: (slug: string, key: string) =>
-    portalRequest<{ google_ads_id: string | null; meta_ads_id: string | null; google_ads_status: string; meta_ads_status: string }>(
+    portalRequest<EgAdsConfig>(
       `/portal-api/${slug}/eg/ads-config`,
       { key }
     ),
 
-  saveAdsConfig: (slug: string, key: string, payload: { google_ads_id?: string; meta_ads_id?: string }) =>
-    portalRequest<{ status: string; config: { google_ads_id: string | null; meta_ads_id: string | null; google_ads_status: string; meta_ads_status: string } }>(
+  saveAdsConfig: (slug: string, key: string, payload: { google_ads_id?: string; meta_ads_id?: string; instagram_id?: string }) =>
+    portalRequest<{ status: string; config: EgAdsConfig; sync_run_id?: string | null }>(
       `/portal-api/${slug}/eg/ads-config`,
       { method: "POST", key, body: payload }
+    ),
+
+  syncAds: (slug: string, key: string) =>
+    portalRequest<{ status: string; sync_run_id?: string | null }>(
+      `/portal-api/${slug}/eg/ads-sync`,
+      { method: "POST", key }
     ),
 
   classificationFieldOptions: (slug: string, key: string) =>
