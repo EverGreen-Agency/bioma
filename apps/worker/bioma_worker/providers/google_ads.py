@@ -47,7 +47,7 @@ def sync(
         SELECT segments.date, customer.id, campaign.id, campaign.name, campaign.status,
                campaign.advertising_channel_type, campaign_budget.amount_micros,
                metrics.impressions, metrics.clicks, metrics.cost_micros,
-               metrics.conversions, metrics.all_conversions, metrics.conversion_value,
+               metrics.conversions, metrics.all_conversions, metrics.conversions_value,
                metrics.search_impression_share
         FROM campaign
         WHERE segments.date BETWEEN '{start}' AND '{end}'
@@ -76,7 +76,7 @@ def sync(
                ad_group_criterion.criterion_id, ad_group_criterion.keyword.text,
                ad_group_criterion.keyword.match_type, ad_group_criterion.status,
                metrics.impressions, metrics.clicks, metrics.cost_micros,
-               metrics.conversions, metrics.conversion_value
+               metrics.conversions, metrics.conversions_value
         FROM keyword_view
         WHERE segments.date BETWEEN '{start}' AND '{end}'
           AND ad_group_criterion.status IN ('ENABLED', 'PAUSED')
@@ -102,7 +102,7 @@ def sync(
         SELECT segments.date, campaign.id, campaign.name, ad_group.id, ad_group.name,
                search_term_view.search_term, search_term_view.status,
                metrics.impressions, metrics.clicks, metrics.cost_micros,
-               metrics.conversions, metrics.conversion_value
+               metrics.conversions, metrics.conversions_value
         FROM search_term_view
         WHERE segments.date BETWEEN '{start}' AND '{end}'
         """,
@@ -126,7 +126,7 @@ def sync(
         f"""
         SELECT segments.date, campaign.id, segments.device, metrics.impressions,
                metrics.clicks, metrics.cost_micros, metrics.conversions,
-               metrics.conversion_value
+               metrics.conversions_value
         FROM campaign
         WHERE segments.date BETWEEN '{start}' AND '{end}'
         """,
@@ -149,7 +149,7 @@ def sync(
         f"""
         SELECT segments.date, segments.conversion_action, segments.conversion_action_name,
                segments.conversion_action_category, metrics.conversions,
-               metrics.all_conversions, metrics.conversion_value
+               metrics.all_conversions, metrics.conversions_value
         FROM campaign
         WHERE segments.date BETWEEN '{start}' AND '{end}'
         """,
@@ -266,9 +266,16 @@ def _conversion_row(client_id: UUID, row: dict[str, Any]) -> dict[str, Any]:
         "conversion_category": segments.get("conversionActionCategory", "DEFAULT"),
         "conversions": _number(metrics.get("conversions"), float, 0),
         "all_conversions": _number(metrics.get("allConversions"), float, 0),
-        "conversion_value": _number(metrics.get("conversionValue"), float, 0),
+        "conversion_value": _conversion_value(metrics),
         "cost_micros": None,
     }
+
+
+def _conversion_value(metrics: dict[str, Any]) -> float:
+    raw = metrics.get("conversionsValue")
+    if raw is None:
+        raw = metrics.get("conversionValue")
+    return _number(raw, float, 0)
 
 
 def _metrics(metrics: dict[str, Any], include_all: bool = False) -> dict[str, Any]:
@@ -277,7 +284,7 @@ def _metrics(metrics: dict[str, Any], include_all: bool = False) -> dict[str, An
         "clicks": _number(metrics.get("clicks"), int, 0),
         "cost_micros": _number(metrics.get("costMicros"), int, 0),
         "conversions": _number(metrics.get("conversions"), float, 0),
-        "conversion_value": _number(metrics.get("conversionValue"), float, 0),
+        "conversion_value": _conversion_value(metrics),
     }
     if include_all:
         values["all_conversions"] = _number(metrics.get("allConversions"), float, 0)
