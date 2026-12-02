@@ -7872,6 +7872,28 @@
         "title": "CurrentUserResponse",
         "type": "object"
       },
+      "CustomInternalContactIn": {
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "maxLength": 40,
+            "minLength": 6,
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "phone"
+        ],
+        "title": "CustomInternalContactIn",
+        "type": "object"
+      },
       "DailyBrief": {
         "properties": {
           "clear": {
@@ -10913,6 +10935,60 @@
         "title": "IntegrationsStatusResponse",
         "type": "object"
       },
+      "InternalContactsScanIn": {
+        "properties": {
+          "extra_contacts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CustomInternalContactIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Contacts"
+          }
+        },
+        "title": "InternalContactsScanIn",
+        "type": "object"
+      },
+      "InternalTagsApplyIn": {
+        "properties": {
+          "contact_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Ids"
+          },
+          "extra_contacts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CustomInternalContactIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Contacts"
+          }
+        },
+        "title": "InternalTagsApplyIn",
+        "type": "object"
+      },
       "InviteAcceptRequest": {
         "properties": {
           "display_name": {
@@ -12104,6 +12180,16 @@
             "title": "Loss Reasons",
             "type": "array"
           },
+          "nomus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NomusAnalyticsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "period_days": {
             "title": "Period Days",
             "type": "integer"
@@ -12121,6 +12207,19 @@
             },
             "title": "Quality",
             "type": "array"
+          },
+          "reps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KommoRepSummary"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "stale_after_days": {
+            "default": 7,
+            "title": "Stale After Days",
+            "type": "integer"
           },
           "timeline": {
             "items": {
@@ -12198,6 +12297,11 @@
       },
       "KommoDashboardTotals": {
         "properties": {
+          "excluded_internal": {
+            "default": 0,
+            "title": "Excluded Internal",
+            "type": "integer"
+          },
           "last_activity_at": {
             "anyOf": [
               {
@@ -12251,8 +12355,18 @@
             "title": "Open Value",
             "type": "number"
           },
+          "stale_open": {
+            "default": 0,
+            "title": "Stale Open",
+            "type": "integer"
+          },
           "with_visit": {
             "title": "With Visit",
+            "type": "integer"
+          },
+          "without_rep": {
+            "default": 0,
+            "title": "Without Rep",
             "type": "integer"
           },
           "won": {
@@ -12629,6 +12743,57 @@
         "title": "KommoRankedItem",
         "type": "object"
       },
+      "KommoRepSummary": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "leads": {
+            "title": "Leads",
+            "type": "integer"
+          },
+          "lost": {
+            "title": "Lost",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "stale_open": {
+            "title": "Stale Open",
+            "type": "integer"
+          },
+          "ufs": {
+            "items": {
+              "$ref": "#/components/schemas/KommoUfCount"
+            },
+            "title": "Ufs",
+            "type": "array"
+          },
+          "won": {
+            "title": "Won",
+            "type": "integer"
+          },
+          "won_value": {
+            "title": "Won Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "leads",
+          "open",
+          "won",
+          "lost",
+          "stale_open",
+          "won_value",
+          "ufs"
+        ],
+        "title": "KommoRepSummary",
+        "type": "object"
+      },
       "KommoTimelineBucket": {
         "properties": {
           "label": {
@@ -12650,6 +12815,24 @@
           "leads"
         ],
         "title": "KommoTimelineBucket",
+        "type": "object"
+      },
+      "KommoUfCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "count"
+        ],
+        "title": "KommoUfCount",
         "type": "object"
       },
       "LeadCreateRequest": {
@@ -14960,6 +15143,252 @@
           "workspace_kind"
         ],
         "title": "MyTaskSummary",
+        "type": "object"
+      },
+      "NomusAnalyticsSummary": {
+        "properties": {
+          "audited_orders": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NomusAuditedOrder"
+            },
+            "title": "Audited Orders",
+            "type": "array"
+          },
+          "configured": {
+            "default": true,
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "faturamento_total": {
+            "default": 0.0,
+            "title": "Faturamento Total",
+            "type": "number"
+          },
+          "pedidos_count": {
+            "default": 0,
+            "title": "Pedidos Count",
+            "type": "integer"
+          },
+          "representantes_count": {
+            "default": 0,
+            "title": "Representantes Count",
+            "type": "integer"
+          },
+          "reps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NomusRepSales"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "ticket_medio": {
+            "default": 0.0,
+            "title": "Ticket Medio",
+            "type": "number"
+          },
+          "top_products": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NomusTopProduct"
+            },
+            "title": "Top Products",
+            "type": "array"
+          },
+          "triangulation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NomusTriangulationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "NomusAnalyticsSummary",
+        "type": "object"
+      },
+      "NomusAuditedOrder": {
+        "properties": {
+          "cliente_nome": {
+            "title": "Cliente Nome",
+            "type": "string"
+          },
+          "cliente_uf": {
+            "title": "Cliente Uf",
+            "type": "string"
+          },
+          "codigo_pedido": {
+            "title": "Codigo Pedido",
+            "type": "string"
+          },
+          "data_emissao": {
+            "title": "Data Emissao",
+            "type": "string"
+          },
+          "lead_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Id"
+          },
+          "match_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Method"
+          },
+          "origem_canal": {
+            "default": "Venda Direta / Representante",
+            "title": "Origem Canal",
+            "type": "string"
+          },
+          "produtos": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Produtos",
+            "type": "array"
+          },
+          "status_triangulacao": {
+            "default": "conciliado",
+            "title": "Status Triangulacao",
+            "type": "string"
+          },
+          "territorio": {
+            "title": "Territorio",
+            "type": "string"
+          },
+          "valor": {
+            "title": "Valor",
+            "type": "number"
+          },
+          "vendedor_nome": {
+            "title": "Vendedor Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo_pedido",
+          "data_emissao",
+          "valor",
+          "cliente_nome",
+          "cliente_uf",
+          "vendedor_nome",
+          "territorio"
+        ],
+        "title": "NomusAuditedOrder",
+        "type": "object"
+      },
+      "NomusRepSales": {
+        "properties": {
+          "faturamento": {
+            "title": "Faturamento",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pedidos": {
+            "title": "Pedidos",
+            "type": "integer"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "territorio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Territorio"
+          }
+        },
+        "required": [
+          "label",
+          "faturamento",
+          "pedidos",
+          "share"
+        ],
+        "title": "NomusRepSales",
+        "type": "object"
+      },
+      "NomusTopProduct": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "quantidade": {
+            "title": "Quantidade",
+            "type": "integer"
+          },
+          "valor_estimado": {
+            "title": "Valor Estimado",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "quantidade",
+          "valor_estimado"
+        ],
+        "title": "NomusTopProduct",
+        "type": "object"
+      },
+      "NomusTriangulationStats": {
+        "properties": {
+          "conciliated_orders_count": {
+            "default": 0,
+            "title": "Conciliated Orders Count",
+            "type": "integer"
+          },
+          "conciliated_pct": {
+            "default": 0.0,
+            "title": "Conciliated Pct",
+            "type": "number"
+          },
+          "conciliated_revenue": {
+            "default": 0.0,
+            "title": "Conciliated Revenue",
+            "type": "number"
+          },
+          "direct_orders_count": {
+            "default": 0,
+            "title": "Direct Orders Count",
+            "type": "integer"
+          },
+          "direct_revenue": {
+            "default": 0.0,
+            "title": "Direct Revenue",
+            "type": "number"
+          },
+          "marketing_attributed_revenue": {
+            "default": 0.0,
+            "title": "Marketing Attributed Revenue",
+            "type": "number"
+          }
+        },
+        "title": "NomusTriangulationStats",
         "type": "object"
       },
       "OnboardingMilestoneEntry": {
@@ -17815,6 +18244,34 @@
         "title": "PlatformStudyVerdict",
         "type": "object"
       },
+      "PortalAdsConfigInput": {
+        "properties": {
+          "google_ads_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Ads Id"
+          },
+          "meta_ads_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Ads Id"
+          }
+        },
+        "title": "PortalAdsConfigInput",
+        "type": "object"
+      },
       "PortalBatchInput": {
         "properties": {
           "limit": {
@@ -17826,6 +18283,55 @@
           }
         },
         "title": "PortalBatchInput",
+        "type": "object"
+      },
+      "PortalBenchmarkInput": {
+        "properties": {
+          "limit": {
+            "default": 15,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "PortalBenchmarkInput",
+        "type": "object"
+      },
+      "PortalClassificationFeedbackInput": {
+        "properties": {
+          "corrected_values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Corrected Values",
+            "type": "array"
+          },
+          "field_key": {
+            "title": "Field Key",
+            "type": "string"
+          },
+          "is_false_positive": {
+            "default": false,
+            "title": "Is False Positive",
+            "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "field_key"
+        ],
+        "title": "PortalClassificationFeedbackInput",
         "type": "object"
       },
       "PortalClassifyInput": {
@@ -17844,6 +18350,32 @@
           }
         },
         "title": "PortalClassifyInput",
+        "type": "object"
+      },
+      "PortalClassifyTestInput": {
+        "properties": {
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PortalClassifyTestInput",
         "type": "object"
       },
       "PortalKommoConnectInput": {
@@ -47476,6 +48008,207 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/ads-config": {
+      "get": {
+        "description": "Obtém as contas cadastradas de Google Ads e Meta Ads.",
+        "operationId": "portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Get Ads Config Portal Api  Slug  Eg Ads Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Get Ads Config",
+        "tags": [
+          "portal"
+        ]
+      },
+      "post": {
+        "description": "Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID.",
+        "operationId": "portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalAdsConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Save Ads Config Portal Api  Slug  Eg Ads Config Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Save Ads Config",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/apply-batch": {
+      "post": {
+        "description": "Aprova e envia as decisões de leads sugeridos em lote para o Kommo.",
+        "operationId": "portal_eg_classification_apply_batch_portal_api__slug__eg_classification_apply_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalBatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Apply Batch Portal Api  Slug  Eg Classification Apply Batch Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Apply Batch",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/classification/batch": {
       "post": {
         "description": "Classifica o próximo lote de leads pela conversa e grava os campos vazios no Kommo.",
@@ -47542,6 +48275,476 @@
           }
         },
         "summary": "Portal Eg Classify Batch",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/clear-batch": {
+      "post": {
+        "description": "Limpa em lote os campos do Kommo de todos os leads que tiveram campos gravados.",
+        "operationId": "portal_eg_classification_clear_batch_portal_api__slug__eg_classification_clear_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalBatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Clear Batch Portal Api  Slug  Eg Classification Clear Batch Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Clear Batch",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/feedback/export": {
+      "get": {
+        "description": "Exporta o dataset de correções humanas em JSONL pronto para treino da Laya AI.",
+        "operationId": "portal_eg_export_feedback_portal_api__slug__eg_classification_feedback_export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Export Feedback",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/field-options": {
+      "get": {
+        "description": "Lista os campos e opções reais do Kommo para correção e treino da Laya AI.",
+        "operationId": "portal_eg_classification_field_options_portal_api__slug__eg_classification_field_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Field Options Portal Api  Slug  Eg Classification Field Options Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Field Options",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/apply": {
+      "post": {
+        "description": "Aprova e envia as decisões de um lead sugerido diretamente ao Kommo.",
+        "operationId": "portal_eg_classification_apply_lead_portal_api__slug__eg_classification_leads__lead_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Apply Lead Portal Api  Slug  Eg Classification Leads  Lead Id  Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Apply Lead",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/clear": {
+      "post": {
+        "description": "Limpa os campos personalizados gerenciados em um lead no Kommo CRM e reseta seu registro local.",
+        "operationId": "portal_eg_classification_clear_lead_portal_api__slug__eg_classification_leads__lead_id__clear_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Clear Lead Portal Api  Slug  Eg Classification Leads  Lead Id  Clear Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Clear Lead",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/feedback": {
+      "post": {
+        "description": "Salva correção humana sobre classificação da Laya AI para dataset de fine-tuning RLCD.",
+        "operationId": "portal_eg_classification_feedback_portal_api__slug__eg_classification_leads__lead_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "title": "Lead Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalClassificationFeedbackInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Feedback Portal Api  Slug  Eg Classification Leads  Lead Id  Feedback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Feedback",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/reset": {
+      "post": {
+        "description": "Limpa o histórico de classificações de teste para permitir início limpo.",
+        "operationId": "portal_eg_classification_reset_portal_api__slug__eg_classification_reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Reset Portal Api  Slug  Eg Classification Reset Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Reset",
         "tags": [
           "portal"
         ]
@@ -47625,6 +48828,270 @@
           }
         },
         "summary": "Portal Eg Classification Results",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/test": {
+      "post": {
+        "description": "Testa a classificação de uma mensagem sob demanda com Laya AI e regras sem alterar o CRM.",
+        "operationId": "portal_eg_classify_test_portal_api__slug__eg_classification_test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalClassifyTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classify Test Portal Api  Slug  Eg Classification Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classify Test",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/vega/benchmark": {
+      "post": {
+        "description": "Executa benchmark shadow A/B (Laya Atual vs laya-vega Candidato) sem alterar o CRM.",
+        "operationId": "portal_eg_vega_benchmark_portal_api__slug__eg_classification_vega_benchmark_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalBenchmarkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Vega Benchmark Portal Api  Slug  Eg Classification Vega Benchmark Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Vega Benchmark",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/vega/calibrate": {
+      "post": {
+        "description": "Dispara treino das heads e calibração conformal (POST /v1/fit) no laya-vega.",
+        "operationId": "portal_eg_vega_calibrate_portal_api__slug__eg_classification_vega_calibrate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Vega Calibrate Portal Api  Slug  Eg Classification Vega Calibrate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Vega Calibrate",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/vega/status": {
+      "get": {
+        "description": "Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.",
+        "operationId": "portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Vega Status Portal Api  Slug  Eg Classification Vega Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Vega Status",
         "tags": [
           "portal"
         ]
@@ -47935,6 +49402,365 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/internal-contacts": {
+      "get": {
+        "description": "Lista contatos internos cadastrados manualmente para a organização.",
+        "operationId": "portal_eg_list_custom_internal_contacts_portal_api__slug__eg_internal_contacts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Portal Eg List Custom Internal Contacts Portal Api  Slug  Eg Internal Contacts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg List Custom Internal Contacts",
+        "tags": [
+          "portal"
+        ]
+      },
+      "post": {
+        "description": "Cadastra um novo contato interno para exclusão e tagueamento.",
+        "operationId": "portal_eg_add_custom_internal_contact_portal_api__slug__eg_internal_contacts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomInternalContactIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Add Custom Internal Contact Portal Api  Slug  Eg Internal Contacts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Add Custom Internal Contact",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/internal-contacts/apply-tags": {
+      "post": {
+        "description": "Aplica a tag UNIVET_INTERNO nos contatos e leads internos encontrados no Kommo.",
+        "operationId": "portal_eg_apply_internal_tags_portal_api__slug__eg_internal_contacts_apply_tags_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/InternalTagsApplyIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Apply Internal Tags Portal Api  Slug  Eg Internal Contacts Apply Tags Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Apply Internal Tags",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/internal-contacts/scan": {
+      "post": {
+        "description": "Varre contatos e leads no Kommo cruzando com os números internos da Univet e extras.",
+        "operationId": "portal_eg_scan_internal_contacts_portal_api__slug__eg_internal_contacts_scan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/InternalContactsScanIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Scan Internal Contacts Portal Api  Slug  Eg Internal Contacts Scan Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Scan Internal Contacts",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/internal-contacts/{contact_id}": {
+      "delete": {
+        "description": "Remove um contato interno customizado.",
+        "operationId": "portal_eg_delete_custom_internal_contact_portal_api__slug__eg_internal_contacts__contact_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "contact_id",
+            "required": true,
+            "schema": {
+              "title": "Contact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Delete Custom Internal Contact Portal Api  Slug  Eg Internal Contacts  Contact Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Delete Custom Internal Contact",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/kommo/connect": {
       "post": {
         "operationId": "portal_eg_connect_portal_api__slug__eg_kommo_connect_post",
@@ -48000,6 +49826,66 @@
           }
         },
         "summary": "Portal Eg Connect",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/kommo/debug": {
+      "get": {
+        "operationId": "portal_eg_kommo_debug_portal_api__slug__eg_kommo_debug_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Kommo Debug Portal Api  Slug  Eg Kommo Debug Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Kommo Debug",
         "tags": [
           "portal"
         ]
