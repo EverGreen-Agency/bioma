@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.11.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.10.0...bioma-web-v1.11.0) (2026-12-02)
+
+
+### Features
+
+* **univet:** adicionar modo linha de producao no portal e atalho benchmark ([b67b146](https://github.com/EverGreen-Agency/bioma/commit/b67b14659ff74f8e8b6685c4ad212904f49b7c04))
+* **univet:** extrator cadastral multi-entidade (Lead/Contato/Empresa) para Nomus ([438ebc6](https://github.com/EverGreen-Agency/bioma/commit/438ebc62808c78addf3f68e498752a613cdfbd00))
+* **univet:** permitir edicao e ensino de campos cadastrais livres no portal ([1ad2a33](https://github.com/EverGreen-Agency/bioma/commit/1ad2a3331f39b66c589367364221c5913c1234a3))
+
+
+### Bug Fixes
+
+* **univet:** blindagem anti-vies, modo linha de producao e schema multi-entidade ([03b8248](https://github.com/EverGreen-Agency/bioma/commit/03b82487fad2c00be716caff9b69a8d5b7b4a646))
+
 ## [1.10.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.9.0...bioma-web-v1.10.0) (2026-12-02)
 
 
