@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from policy_store import PolicyManager, PolicyStore, sanitize_policy_id
 
 MODEL_SPEC_ENV = os.environ.get("LAYA_VEGA_MODEL", "").strip()
+DEVICE_ENV = os.environ.get("LAYA_VEGA_DEVICE", "").strip() or "cpu"
 LAYA_ENABLE_LOCAL_AUDIO = os.environ.get("LAYA_ENABLE_LOCAL_AUDIO", "false").strip().lower() in ("1", "true", "yes")
 Text = str | dict[str, Any] | list[Any]
 
@@ -84,10 +85,11 @@ def _load_default_agent():
     import torch
     import laya
 
-    torch.set_num_threads(configured_threads())
+    if DEVICE_ENV == "cpu":
+        torch.set_num_threads(configured_threads())
     warnings.showwarning = lambda message, category, *_: print(f"{category.__name__}: {message}")
     vegaml_arg: bool | str = MODEL_SPEC_ENV if MODEL_SPEC_ENV else True
-    return laya.Agent(vegaml=vegaml_arg, device="cpu")
+    return laya.Agent(vegaml=vegaml_arg, device=DEVICE_ENV)
 
 
 def create_app(

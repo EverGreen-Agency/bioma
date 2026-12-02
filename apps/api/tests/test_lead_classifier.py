@@ -595,6 +595,24 @@ def test_vega_abstain_e_metadados_conformal_preservados():
     )
     assert st_dec is not None and st_dec["route"] == "review"
 
+    # Vega `route="auto"` com `confidence` (entropia) baixa mas `answer_confidence` real alta é aceito
+    auto_low_entropy = decisions_from_answers(
+        {
+            "produto": {
+                "choice": "Galileana",
+                "confidence": 0.592,
+                "answer_confidence": 0.765,
+                "abstain": False,
+                "route": "auto",
+                "prediction_set": ["Galileana"],
+            }
+        },
+        SPECS,
+    )
+    assert auto_low_entropy["produto"]["values"] == ["Galileana"]
+    assert auto_low_entropy["produto"]["confidence"] == 0.765
+    assert auto_low_entropy["produto"]["route"] == "auto"
+
 
 def test_build_state_contexto_expandido_e_dataset_fit_vega():
     from bioma_api.lead_classifier import (

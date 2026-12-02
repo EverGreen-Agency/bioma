@@ -586,6 +586,16 @@ def build_questions(specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     return questions
 
 
+def _effective_confidence(answer: dict[str, Any] | None) -> float:
+    """Retorna a probabilidade calibrada do Vega (`answer_confidence`) quando presente, ou `confidence` clássico."""
+    if not isinstance(answer, dict):
+        return 0.0
+    raw = answer.get("answer_confidence")
+    if raw is None:
+        raw = answer.get("confidence")
+    return float(raw or 0.0)
+
+
 def _vega_meta(answer: dict[str, Any] | None) -> dict[str, Any]:
     """Extrai metadados de roteamento conformal do Vega quando presentes na resposta."""
     if not isinstance(answer, dict):
@@ -613,8 +623,12 @@ def decisions_from_answers(answers: dict[str, Any], specs: list[FieldSpec]) -> d
         if ans.get("abstain") is True:
             continue
         choice = ans.get("choice")
-        confidence = float(ans.get("confidence") or 0)
-        if not spec or choice in (None, UNDECIDED) or choice not in spec.options or confidence < MIN_CONFIDENCE:
+        confidence = _effective_confidence(ans)
+        if not spec or choice in (None, UNDECIDED) or choice not in spec.options:
+            continue
+        # No Vega, `route == "auto"` com `abstain == False` já passou pela garantia conformal/banda.
+        is_vega_auto = ans.get("route") == "auto" and ans.get("abstain") is False
+        if not is_vega_auto and confidence < MIN_CONFIDENCE:
             continue
         decisions[key] = {"values": [choice], "confidence": round(confidence, 3), "source": "modelo", **_vega_meta(ans)}
     return decisions
@@ -897,14 +911,15 @@ def stage_decision_from_answer(
     if answer.get("abstain") is True:
         return None
     choice = answer.get("choice")
-    confidence = float(answer.get("confidence") or 0.0)
+    confidence = _effective_confidence(answer)
     if not choice or choice in (STAGE_KEEP_CURRENT, UNDECIDED):
         return None
     target = next((st for st in targets if st.name == choice), None)
     if not target:
         return None
     min_conf = STAGE_LOST_MIN_CONFIDENCE if target.code == "lost" else STAGE_MIN_CONFIDENCE
-    if confidence < min_conf:
+    is_vega_auto = answer.get("route") == "auto" and answer.get("abstain") is False
+    if not is_vega_auto and confidence < min_conf:
         return None
     return {
         "values": [target.name],
