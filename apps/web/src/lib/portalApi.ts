@@ -168,7 +168,100 @@ export type EgClassificationField = {
   from_status_id?: number;
   status_id?: number;
   pipeline_id?: number;
+  route?: "auto" | "review" | null;
+  route_reason?: string | null;
+  abstain?: boolean | null;
+  calibrated?: boolean | null;
   status?: "sugerido" | "gravado" | "mantido" | "corrigido_falso_positivo";
+};
+
+export type EgVegaFieldProgress = {
+  key: string;
+  label: string;
+  count: number;
+  min_rows: number;
+  options_count: number;
+  ready: boolean;
+};
+
+export type EgVegaStatus = {
+  mode: "candidate" | "primary" | "unconfigured";
+  candidate_configured: boolean;
+  vega_online: boolean;
+  service_health: {
+    status?: string;
+    engine?: string;
+    backbone?: string;
+    context_tokens?: number;
+    storage?: string;
+  } | null;
+  service_error: string | null;
+  policy: {
+    active: boolean;
+    policy_id: string;
+    meta?: {
+      n_rows?: number;
+      n_fit?: number;
+      n_calibrate?: number;
+      serving?: string[];
+      kept?: string[];
+      updated_at?: string;
+      storage?: string;
+    } | null;
+  } | null;
+  total_grouped_leads: number;
+  ready_for_fit: boolean;
+  ready_fields: string[];
+  fields: EgVegaFieldProgress[];
+};
+
+export type EgVegaCalibrationResult = {
+  status: string;
+  policy_id: string;
+  report: {
+    n_rows: number;
+    n_fit: number;
+    n_calibrate: number;
+    serving: string[];
+    kept: string[];
+    heads: Record<string, { fitted?: boolean; used_by_auto?: boolean; cv_accuracy?: number; engine_accuracy?: number }>;
+  };
+  meta: {
+    updated_at?: string;
+    storage?: string;
+  };
+};
+
+export type EgVegaBenchmarkResult = {
+  tested_leads: number;
+  agreement_rate: number;
+  vega_auto_rate: number;
+  vega_review_rate: number;
+  vega_abstain_rate: number;
+  latency_current_p50_ms: number | null;
+  latency_current_p95_ms: number | null;
+  latency_vega_p50_ms: number | null;
+  latency_vega_p95_ms: number | null;
+  items: {
+    lead_id: number;
+    lead_name: string;
+    current_ms: number;
+    vega_ms: number;
+    state_chars_current: number;
+    state_chars_vega: number;
+    diverged: boolean;
+    fields: {
+      field_key: string;
+      label: string;
+      current_choice: string;
+      current_confidence: number;
+      vega_choice: string;
+      vega_confidence: number;
+      vega_route?: "auto" | "review" | null;
+      vega_abstain?: boolean;
+      agreed: boolean;
+    }[];
+  }[];
 };
 
 export type EgFieldOptionSpec = {
@@ -383,4 +476,20 @@ export const portalApi = {
         body: options,
       },
     ),
+
+  vegaStatus: (slug: string, key: string) =>
+    portalRequest<EgVegaStatus>(`/portal-api/${slug}/eg/classification/vega/status`, { key }),
+
+  vegaCalibrate: (slug: string, key: string) =>
+    portalRequest<EgVegaCalibrationResult>(`/portal-api/${slug}/eg/classification/vega/calibrate`, {
+      method: "POST",
+      key,
+    }),
+
+  vegaBenchmark: (slug: string, key: string, limit = 15) =>
+    portalRequest<EgVegaBenchmarkResult>(`/portal-api/${slug}/eg/classification/vega/benchmark`, {
+      method: "POST",
+      key,
+      body: { limit },
+    }),
 };

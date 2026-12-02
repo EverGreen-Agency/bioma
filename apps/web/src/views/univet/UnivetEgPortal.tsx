@@ -45,6 +45,8 @@ import {
   type EgClassifyProgress,
   type EgFieldOptionSpec,
   type EgInternalContactsScan,
+  type EgVegaBenchmarkResult,
+  type EgVegaCalibrationResult,
 } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
@@ -121,12 +123,15 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
 
   const [internalScan, setInternalScan] = useState<EgInternalContactsScan | null>(null);
+  const [showVegaPanel, setShowVegaPanel] = useState(false);
+  const [calibrationResult, setCalibrationResult] = useState<EgVegaCalibrationResult | null>(null);
+  const [benchmarkResult, setBenchmarkResult] = useState<EgVegaBenchmarkResult | null>(null);
   const [editingField, setEditingField] = useState<{
     leadId: number;
     key: string;
@@ -241,6 +246,12 @@ export function UnivetEgPortal() {
     queryFn: () => portalApi.classificationFieldOptions(SLUG, key),
     enabled: Boolean(data?.kommo.configured),
     staleTime: 300_000,
+  });
+  const vegaStatusQuery = useQuery({
+    queryKey: ["eg-vega-status", SLUG, key],
+    queryFn: () => portalApi.vegaStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    staleTime: 30_000,
   });
 
   const activeLead =
@@ -588,6 +599,22 @@ export function UnivetEgPortal() {
       setActionError(errorMessage(err));
     }
   };
+
+  const handleCalibrateVega = () =>
+    run("calibrate", async () => {
+      const res = await portalApi.vegaCalibrate(SLUG, key);
+      setCalibrationResult(res);
+      void queryClient.invalidateQueries({ queryKey: ["eg-vega-status", SLUG] });
+      const servingList = res.report.serving?.length ? res.report.serving.join(", ") : "nenhuma head superou o modelo base ainda";
+      return `Calibração Laya-Vega concluída (${fmtInt(res.report.n_rows)} leads) · Heads ativas: ${servingList}.`;
+    });
+
+  const handleBenchmarkVega = () =>
+    run("benchmark", async () => {
+      const res = await portalApi.vegaBenchmark(SLUG, key, 15);
+      setBenchmarkResult(res);
+      return `Benchmark A/B concluído em ${fmtInt(res.tested_leads)} leads: concordância ${fmtPct(res.agreement_rate, 1)}.`;
+    });
 
 
 
@@ -1639,6 +1666,165 @@ export function UnivetEgPortal() {
                         )}
                       </div>
                     </div>
+
+                    {/* Card recolhível de Calibração Laya-Vega (RLCD) e Benchmark A/B */}
+                    {vegaStatusQuery.data && (
+                      <div style={{ border: "1px solid var(--uv-line)", borderRadius: 10, background: "var(--uv-surface-2)", padding: "10px 14px" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className="uvBtnGhost"
+                            style={{ padding: "2px 4px", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6, color: "var(--uv-text)" }}
+                            onClick={() => setShowVegaPanel((prev) => !prev)}
+                          >
+                            <Cpu size={14} style={{ color: "#38bdf8" }} />
+                            Calibração Laya-Vega (RLCD)
+                            {showVegaPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11 }}>
+                            <span
+                              className="uvLatencyBadge"
+                              style={
+                                vegaStatusQuery.data.vega_online
+                                  ? { background: "rgba(39, 174, 130, 0.14)", color: "#4ade80", borderColor: "rgba(39, 174, 130, 0.35)" }
+                                  : { background: "rgba(148, 163, 184, 0.12)", color: "var(--uv-text-3)", borderColor: "var(--uv-line)" }
+                              }
+                            >
+                              {vegaStatusQuery.data.vega_online
+                                ? `Vega Online (${vegaStatusQuery.data.mode === "candidate" ? "Shadow A/B" : "Produção"})`
+                                : "Vega Offline / Não conectado"}
+                            </span>
+                            {vegaStatusQuery.data.policy?.active && (
+                              <span style={{ color: "#d8b4fe" }}>
+                                Política S3 ativa · {fmtInt(vegaStatusQuery.data.policy.meta?.n_rows ?? 0)} leads ·{" "}
+                                {vegaStatusQuery.data.policy.meta?.serving?.length ?? 0} head(s)
+                              </span>
+                            )}
+                            <span style={{ color: "var(--uv-text-3)" }}>
+                              Prontos p/ fit: {vegaStatusQuery.data.ready_fields.length}/{vegaStatusQuery.data.fields.length} campos
+                            </span>
+                          </div>
+                        </div>
+
+                        {showVegaPanel && (
+                          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+                            {vegaStatusQuery.data.service_error && (
+                              <div style={{ fontSize: 11, color: "var(--uv-warning)" }}>
+                                Aviso de conexão Vega: {vegaStatusQuery.data.service_error}
+                              </div>
+                            )}
+
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+                              {vegaStatusQuery.data.fields.map((fp) => {
+                                const pct = fp.min_rows > 0 ? Math.min(100, Math.round((fp.count / fp.min_rows) * 100)) : 0;
+                                return (
+                                  <div key={fp.key} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--uv-line)", background: "var(--uv-surface)" }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
+                                      <strong style={{ color: "var(--uv-text)" }}>{fp.label}</strong>
+                                      <span style={{ color: fp.ready ? "#4ade80" : "var(--uv-text-3)", fontFamily: "monospace" }}>
+                                        {fmtInt(fp.count)}/{fmtInt(fp.min_rows)}
+                                      </span>
+                                    </div>
+                                    <div style={{ height: 5, borderRadius: 99, background: "rgba(148, 163, 184, 0.16)", overflow: "hidden" }}>
+                                      <div
+                                        style={{
+                                          width: `${pct}%`,
+                                          height: "100%",
+                                          background: fp.ready ? "#27ae82" : "#38bdf8",
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="uvBtnPrimary"
+                                disabled={busy !== null || !vegaStatusQuery.data.vega_online || !vegaStatusQuery.data.ready_for_fit}
+                                onClick={handleCalibrateVega}
+                                title={
+                                  !vegaStatusQuery.data.ready_for_fit
+                                    ? "Acumule feedbacks (aprovações ou correções) até atingir o mínimo de pelo menos 1 campo."
+                                    : "Treinar heads por campo sobre os feedbacks validados e salvar calibração no S3"
+                                }
+                              >
+                                <Sparkles size={13} />{" "}
+                                {busy === "calibrate" ? "Calibrando no laya-vega..." : "Calibrar / Retreinar Laya"}
+                              </button>
+
+                              {vegaStatusQuery.data.candidate_configured && (
+                                <button
+                                  type="button"
+                                  className="uvBtnSecondary"
+                                  disabled={busy !== null || !vegaStatusQuery.data.vega_online}
+                                  onClick={handleBenchmarkVega}
+                                  title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM"
+                                >
+                                  <Activity size={13} />{" "}
+                                  {busy === "benchmark" ? "Rodando Benchmark A/B..." : "Benchmark A/B (Laya Atual vs Vega)"}
+                                </button>
+                              )}
+
+                              <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
+                                Aprovações e correções no painel alimentam o dataset automaticamente sem sobrescrever edições manuais.
+                              </span>
+                            </div>
+
+                            {calibrationResult && (
+                              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(39, 174, 130, 0.3)", background: "rgba(39, 174, 130, 0.06)", fontSize: 12 }}>
+                                <strong>Relatório do último Fit:</strong> {fmtInt(calibrationResult.report.n_rows)} leads (
+                                {fmtInt(calibrationResult.report.n_fit)} treino / {fmtInt(calibrationResult.report.n_calibrate)} calibração)
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+                                  {Object.entries(calibrationResult.report.heads || {}).map(([qid, info]) => (
+                                    <span key={qid} className="uvLatencyBadge">
+                                      {qid}: CV {fmtPct(info.cv_accuracy ?? 0, 1)} vs Base {fmtPct(info.engine_accuracy ?? 0, 1)}{" "}
+                                      {info.used_by_auto ? "(ativa)" : "(mantido zero-shot)"}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {benchmarkResult && (
+                              <div style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid rgba(56, 189, 248, 0.3)", background: "rgba(56, 189, 248, 0.05)", fontSize: 12 }}>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
+                                  <strong>Benchmark A/B ({fmtInt(benchmarkResult.tested_leads)} leads):</strong>
+                                  <span>Concordância: <strong>{fmtPct(benchmarkResult.agreement_rate, 1)}</strong></span>
+                                  <span>Vega Auto: <strong>{fmtPct(benchmarkResult.vega_auto_rate, 1)}</strong></span>
+                                  <span>Revisar: <strong>{fmtPct(benchmarkResult.vega_review_rate, 1)}</strong></span>
+                                  <span>Abstain: <strong>{fmtPct(benchmarkResult.vega_abstain_rate, 1)}</strong></span>
+                                  <span>Latência p50: Atual {benchmarkResult.latency_current_p50_ms ?? "-"}ms · Vega {benchmarkResult.latency_vega_p50_ms ?? "-"}ms</span>
+                                </div>
+                                <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                                  {benchmarkResult.items.map((item) => (
+                                    <div key={item.lead_id} style={{ padding: "6px 8px", borderRadius: 6, background: "var(--uv-surface)", border: "1px solid var(--uv-line)", fontSize: 11 }}>
+                                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+                                        <strong>#{item.lead_id} · {item.lead_name}</strong>
+                                        <span style={{ color: item.diverged ? "var(--uv-warning)" : "#4ade80" }}>
+                                          {item.diverged ? "Com divergência" : "100% concorde"} · {item.current_ms}ms vs {item.vega_ms}ms ({fmtInt(item.state_chars_vega)} chars)
+                                        </span>
+                                      </div>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                        {item.fields.filter((fl) => !fl.agreed).map((fl) => (
+                                          <span key={fl.field_key} style={{ color: "var(--uv-text-2)" }}>
+                                            <strong>{fl.label}:</strong> {fl.current_choice} ({fmtPct(fl.current_confidence, 0)}) →{" "}
+                                            <span style={{ color: "#38bdf8" }}>{fl.vega_abstain ? "Abstain" : fl.vega_choice}</span>{" "}
+                                            ({fmtPct(fl.vega_confidence, 0)}{fl.vega_route ? ` · ${fl.vega_route}` : ""})
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                 </div>
@@ -1798,6 +1984,21 @@ export function UnivetEgPortal() {
                                       <span className={`uvSourceTag ${f.source}`}>
                                         {SOURCE_LABEL[f.source] ?? f.source}
                                       </span>
+                                      {f.route && (
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            padding: "1px 5px",
+                                            borderRadius: 4,
+                                            fontWeight: 700,
+                                            background: f.route === "auto" ? "rgba(39, 174, 130, 0.14)" : "rgba(245, 158, 11, 0.14)",
+                                            color: f.route === "auto" ? "#4ade80" : "#fbbf24",
+                                          }}
+                                          title={f.route_reason ?? "Roteamento conformal Vega"}
+                                        >
+                                          {f.route === "auto" ? "Auto" : "Revisar"}
+                                        </span>
+                                      )}
                                       {spec && !isEditing && (
                                         <button
                                           type="button"
@@ -2173,6 +2374,21 @@ export function UnivetEgPortal() {
                                       <span className={`uvSourceTag ${field.source}`}>
                                         {SOURCE_LABEL[field.source] ?? field.source}
                                       </span>
+                                      {field.route && (
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            padding: "1px 5px",
+                                            borderRadius: 4,
+                                            fontWeight: 700,
+                                            background: field.route === "auto" ? "rgba(39, 174, 130, 0.14)" : "rgba(245, 158, 11, 0.14)",
+                                            color: field.route === "auto" ? "#4ade80" : "#fbbf24",
+                                          }}
+                                          title={field.route_reason ?? "Roteamento conformal Vega"}
+                                        >
+                                          {field.route === "auto" ? "Auto" : "Revisar"}
+                                        </span>
+                                      )}
                                       <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
                                       <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
                                         {field.is_false_positive
