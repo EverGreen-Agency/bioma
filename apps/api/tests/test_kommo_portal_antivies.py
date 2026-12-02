@@ -74,3 +74,73 @@ def test_classify_and_store_aborta_lead_interno_e_limpa_registro_antigo():
     assert res["status"] == "interno_ignorado"
     assert deleted == [777]
     assert upserted == []
+
+
+def test_apply_decisions_to_kommo_grava_lead_contato_legal_entity_e_cria_empresa():
+    calls: list[tuple[str, str, object]] = []
+
+    class FakeMultiApi:
+        def request(self, method: str, path: str, **kwargs):
+            calls.append((method, path, kwargs.get("json") or kwargs.get("params")))
+            if method == "GET" and path == "/api/v4/leads/500":
+                return {
+                    "id": 500,
+                    "name": "Lead Teste PJ",
+                    "pipeline_id": 1,
+                    "status_id": 10,
+                    "custom_fields_values": [],
+                    "_embedded": {"contacts": [{"id": 80, "is_main": True}], "companies": []},
+                }
+            if method == "GET" and path == "/api/v4/contacts/80":
+                return {"id": 80, "name": "Dra. Ana", "custom_fields_values": []}
+            if method == "GET" and path == "/api/v4/leads/custom_fields":
+                return {"_embedded": {"custom_fields": [{"id": 1162207, "name": "CPF/CNPJ do comprador", "type": "text"}]}}
+            if method == "GET" and path == "/api/v4/contacts/custom_fields":
+                return {
+                    "_embedded": {
+                        "custom_fields": [
+                            {"id": 1162201, "name": "CPF", "type": "legal_entity"},
+                            {"id": 477168, "name": "O email", "type": "multitext", "code": "EMAIL"},
+                        ]
+                    }
+                }
+            if method == "GET" and path == "/api/v4/companies/custom_fields":
+                return {
+                    "_embedded": {
+                        "custom_fields": [
+                            {"id": 1162199, "name": "CNPJ", "type": "text"},
+                        ]
+                    }
+                }
+            if method == "GET" and path == "/api/v4/companies":
+                return {"_embedded": {"companies": []}}
+            if method == "POST" and path == "/api/v4/companies":
+                return {"_embedded": {"companies": [{"id": 999}]}}
+            return {}
+
+    decisions = {
+        "cpf_cnpj_comprador": {"values": ["11.222.333/0001-81"], "confidence": 0.99, "source": "regra"},
+        "contato_cpf": {"values": ["529.982.247-25"], "confidence": 0.99, "source": "regra"},
+        "contato_email": {"values": ["ana@clinica.com.br"], "confidence": 0.95, "source": "regra"},
+        "empresa_cnpj": {"values": ["11.222.333/0001-81"], "confidence": 0.99, "source": "regra"},
+        "empresa_razao_social": {"values": ["Clinica Ana Ltda"], "confidence": 0.9, "source": "texto"},
+    }
+    updated, total_written, moved = kommo_portal._apply_decisions_to_kommo(
+        FakeMultiApi(), 500, decisions, [], {}, organization_id=None
+    )
+
+    assert moved is False
+    assert total_written == 5
+    assert updated["contato_cpf"]["written"] is True
+    assert updated["empresa_razao_social"]["written"] is True
+
+    patch_contact = next(p for m, pth, p in calls if m == "PATCH" and pth == "/api/v4/contacts/80")
+    cpf_cf = next(f for f in patch_contact["custom_fields_values"] if f["field_id"] == 1162201)
+    assert cpf_cf["values"][0]["value"] == {"name": "Dra. Ana", "vat_id": "529.982.247-25"}
+    email_cf = next(f for f in patch_contact["custom_fields_values"] if f["field_id"] == 477168)
+    assert email_cf["values"][0] == {"value": "ana@clinica.com.br", "enum_code": "WORK"}
+
+    post_company = next(p for m, pth, p in calls if m == "POST" and pth == "/api/v4/companies")
+    assert post_company[0]["name"] == "Clinica Ana Ltda"
+    assert ("POST", "/api/v4/leads/500/link", [{"to_entity_id": 999, "to_entity_type": "companies"}]) in calls
+

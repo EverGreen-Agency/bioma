@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import math
 import mimetypes
 import re
@@ -35,8 +36,20 @@ TARGET_FIELDS: dict[str, str] = {
     "produto": "Qual produto o cliente procura ou menciona?",
     "solicitacao": "O que o cliente pediu no primeiro contato?",
     "tipo_atendimento": "Que tipo de atendimento é este?",
+    "tipo_comprador": "O cliente comprará como Pessoa Física (PF) ou Pessoa Jurídica (PJ)?",
     "origem": "Por onde o cliente disse que conheceu ou chegou até a empresa?",
     "uf": "Em qual estado brasileiro o cliente está?",
+}
+
+# Campos cadastrais/livres distribuídos entre Lead, Contato e Empresa no Kommo CRM.
+ENTITY_TEXT_FIELDS: dict[str, tuple[str, str]] = {
+    "cpf_cnpj_comprador": ("lead", "CPF/CNPJ do comprador"),
+    "cidade": ("lead", "Cidade"),
+    "contato_cpf": ("contato", "CPF (Contato)"),
+    "contato_email": ("contato", "E-mail (Contato)"),
+    "empresa_razao_social": ("empresa", "Razão Social (Empresa)"),
+    "empresa_cnpj": ("empresa", "CNPJ (Empresa)"),
+    "empresa_endereco": ("empresa", "Endereço (Empresa)"),
 }
 
 STAGE_FIELD_KEY = "etapa"
@@ -143,6 +156,8 @@ _KEYWORD_RULES: list[tuple[str, str, str]] = [
     ("origem", "Evento/Congresso", r"\bcongresso|\bevento\b|\bfeira\b|\bciosp"),
     ("origem", "Instagram orgânico", r"\binstagram|\binsta\b"),
     ("origem", "Site", r"\bno site\b|\bpelo site\b"),
+    ("tipo_comprador", "PJ", r"\bcnpj\b|\brazao social\b|\bpessoa juridica\b|\bpj\b|\bem nome da empresa\b|\bfaturar para empresa\b"),
+    ("tipo_comprador", "PF", r"\bpessoa fisica\b|\bno meu cpf\b|\bcomo pf\b|\bcomprar no cpf\b"),
 ]
 
 
@@ -282,8 +297,14 @@ def is_customer_message(message: dict[str, Any]) -> bool:
 _AUDIO_EXTS = {".ogg", ".oga", ".opus", ".mp3", ".wav", ".m4a", ".aac", ".amr", ".flac"}
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif"}
 _VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".webm"}
-_MEDIA_LABEL = {"audio": "áudio", "image": "foto", "video": "vídeo"}
-_DEFAULT_MIME = {"audio": "audio/ogg", "image": "image/jpeg", "video": "video/mp4"}
+_DOC_EXTS = {".pdf"}
+_MEDIA_LABEL = {"audio": "áudio", "image": "foto", "video": "vídeo", "document": "documento"}
+_DEFAULT_MIME = {
+    "audio": "audio/ogg",
+    "image": "image/jpeg",
+    "video": "video/mp4",
+    "document": "application/pdf",
+}
 _GEMINI_MIME_ALIASES = {
     "audio/oga": "audio/ogg",
     "audio/opus": "audio/ogg",
@@ -309,7 +330,7 @@ def normalize_gemini_mime(mime_type: str | None, media_kind: str) -> str:
     cleaned = (mime_type or "").split(";", 1)[0].strip().lower()
     if cleaned in _GEMINI_MIME_ALIASES:
         return _GEMINI_MIME_ALIASES[cleaned]
-    if cleaned.startswith(("audio/", "image/", "video/")):
+    if cleaned == "application/pdf" or cleaned.startswith(("audio/", "image/", "video/")):
         return cleaned
     return _DEFAULT_MIME.get(media_kind, "image/jpeg")
 
@@ -319,13 +340,19 @@ _MEDIA_PROMPTS = {
         "Retorne apenas a transcrição, sem comentários extras. Se estiver inaudível ou sem fala, retorne vazio."
     ),
     "image": (
-        "Descreva objetivamente em até 2 frases curtas em português o que aparece nesta imagem enviada por um "
-        "cliente de lupas cirúrgicas/odontológicas (ex.: modelo de lupa, print de catálogo/anúncio, peça danificada, "
-        "especialidade ou texto visível). Não invente detalhes."
+        "Descreva objetivamente em até 3 frases curtas em português o que aparece nesta imagem enviada por um "
+        "cliente (ex.: modelo de lupa, peça danificada, especialidade ou comprovante). "
+        "Se houver dados cadastrais visíveis (Nome, Razão Social, CPF, CNPJ, E-mail, CEP, Endereço, CRM/CRO), "
+        "transcreva-os fielmente. Não invente detalhes."
     ),
     "video": (
         "Resuma objetivamente em até 3 frases curtas em português o que o cliente fala e mostra neste vídeo "
         "(transcrição de falas relevantes e elementos visuais como produto, modelo ou defeito). Não invente detalhes."
+    ),
+    "document": (
+        "Leia este PDF enviado pelo cliente e extraia objetivamente o assunto e todos os dados cadastrais "
+        "presentes (Nome completo, Razão Social, Nome Fantasia, CPF, CNPJ, E-mail, Telefone, CEP, Endereço, "
+        "Cidade/UF, CRO/CRM/CRMV). Não invente nada que não esteja escrito no arquivo."
     ),
 }
 
@@ -362,8 +389,12 @@ def _classify_media_kind(raw_type: str, mime_type: str | None, file_name: str | 
         return "image"
     if norm_type in ("video", "video_note"):
         return "video"
+    if norm_type in ("file", "document"):
+        pass  # verifica extensão/mime antes de aceitar como PDF
 
     norm_mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    if norm_mime == "application/pdf":
+        return "document"
     if norm_mime.startswith("audio/"):
         return "audio"
     if norm_mime.startswith("image/"):
@@ -379,6 +410,8 @@ def _classify_media_kind(raw_type: str, mime_type: str | None, file_name: str | 
             return "image"
         if ext in _VIDEO_EXTS:
             return "video"
+        if ext in _DOC_EXTS:
+            return "document"
     return None
 
 
@@ -567,6 +600,258 @@ def classify_with_rules(customer_text: str, phone: str | None, specs: list[Field
             if option:
                 decisions["uf"] = {"values": [option], "confidence": conf, "source": src}
     return decisions
+
+
+# --- Extração Híbrida de Dados Cadastrais (CPF, CNPJ, Razão Social, E-mail) -
+
+
+def is_valid_cpf(raw: str | None) -> bool:
+    """Valida CPF matematicamente via dígitos verificadores (Módulo 11)."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if len(digits) != 11 or digits == digits[0] * 11:
+        return False
+    for check_pos in (9, 10):
+        total = sum(int(digits[i]) * ((check_pos + 1) - i) for i in range(check_pos))
+        expected = ((total * 10) % 11) % 10
+        if int(digits[check_pos]) != expected:
+            return False
+    return True
+
+
+def format_cpf(raw: str) -> str:
+    d = re.sub(r"\D", "", raw)
+    return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}" if len(d) == 11 else raw
+
+
+def is_valid_cnpj(raw: str | None) -> bool:
+    """Valida CNPJ matematicamente via dígitos verificadores (Módulo 11)."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if len(digits) != 14 or digits == digits[0] * 14:
+        return False
+    weights_1 = (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    weights_2 = (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    for weights, pos in ((weights_1, 12), (weights_2, 13)):
+        total = sum(int(digits[i]) * weights[i] for i in range(pos))
+        rem = total % 11
+        expected = 0 if rem < 2 else 11 - rem
+        if int(digits[pos]) != expected:
+            return False
+    return True
+
+
+def format_cnpj(raw: str) -> str:
+    d = re.sub(r"\D", "", raw)
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}" if len(d) == 14 else raw
+
+
+def extract_cpfs(text: str) -> list[str]:
+    """Extrai CPFs válidos sem confundir celulares brasileiros de 11 dígitos."""
+    if not text:
+        return []
+    found: list[str] = []
+    # 1. Formato pontuado explícito XXX.XXX.XXX-XX
+    for m in re.finditer(r"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)", text):
+        if is_valid_cpf(m.group(0)):
+            formatted = format_cpf(m.group(0))
+            if formatted not in found:
+                found.append(formatted)
+    # 2. Formato numérico puro de 11 dígitos apenas quando há contexto documental próximo
+    for m in re.finditer(r"(?<!\d)(\d{11})(?!\d)", text):
+        ctx = normalize(text[max(0, m.start() - 45) : m.start()])
+        if re.search(r"(\+55|\bwhatsapp\b|\bcelular\b|\btelefone\b|\bfone\b|\btel\b|\(\d{2}\))", ctx[-20:]):
+            continue
+        if re.search(r"\b(cpf|documento|doc|cadastro|nf|nota|fatura|titular|dados)\b", ctx):
+            if is_valid_cpf(m.group(1)):
+                formatted = format_cpf(m.group(1))
+                if formatted not in found:
+                    found.append(formatted)
+    return found
+
+
+def extract_cnpjs(text: str) -> list[str]:
+    """Extrai CNPJs válidos matematicamente de texto livre ou transcrições."""
+    if not text:
+        return []
+    found: list[str] = []
+    for m in re.finditer(r"(?<!\d)\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d)", text):
+        if is_valid_cnpj(m.group(0)):
+            formatted = format_cnpj(m.group(0))
+            if formatted not in found:
+                found.append(formatted)
+    return found
+
+
+def extract_emails(text: str) -> list[str]:
+    """Extrai e-mails válidos informados pelo cliente."""
+    if not text:
+        return []
+    found: list[str] = []
+    for m in re.finditer(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b", text):
+        em = m.group(0).strip().lower().rstrip(".,;:")
+        domain = em.split("@")[-1]
+        if any(own in domain for own in ("evergreenmkt", "univet")):
+            continue
+        if em not in found:
+            found.append(em)
+    return found
+
+
+def extract_city(customer_text: str) -> str | None:
+    """Identifica cidade brasileira conhecida citada explicitamente pelo cliente."""
+    norm = normalize(customer_text)
+    if not norm:
+        return None
+    for city in sorted(_CITY_TO_UF.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(city)}\b", norm):
+            # Preserva preposições em minúsculo
+            words = [w if w in ("do", "da", "de", "dos", "das") else w.capitalize() for w in city.split()]
+            return " ".join(words)
+    return None
+
+
+def extract_profile_fields_rules(
+    customer_text: str,
+    specs: list[FieldSpec] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Extrai CPF, CNPJ, E-mail, Cidade e Tipo de Comprador com regras determinísticas e Módulo 11."""
+    decisions: dict[str, dict[str, Any]] = {}
+    if not customer_text:
+        return decisions
+
+    cnpjs = extract_cnpjs(customer_text)
+    cpfs = extract_cpfs(customer_text)
+    emails = extract_emails(customer_text)
+    city = extract_city(customer_text)
+
+    if cnpjs:
+        decisions["empresa_cnpj"] = {"values": [cnpjs[0]], "confidence": 0.99, "source": "regra"}
+        decisions["cpf_cnpj_comprador"] = {"values": [cnpjs[0]], "confidence": 0.99, "source": "regra"}
+    if cpfs:
+        decisions["contato_cpf"] = {"values": [cpfs[0]], "confidence": 0.99, "source": "regra"}
+        if "cpf_cnpj_comprador" not in decisions:
+            decisions["cpf_cnpj_comprador"] = {"values": [cpfs[0]], "confidence": 0.99, "source": "regra"}
+    if emails:
+        decisions["contato_email"] = {"values": [emails[0]], "confidence": 0.95, "source": "regra"}
+    if city:
+        decisions["cidade"] = {"values": [city], "confidence": 0.92, "source": "texto"}
+
+    if specs:
+        by_key = {s.key: s for s in specs}
+        tc_spec = by_key.get("tipo_comprador")
+        if tc_spec:
+            wanted = "PJ" if cnpjs else ("PF" if cpfs else None)
+            if wanted:
+                opt = _match_option(tc_spec, wanted)
+                if opt:
+                    decisions["tipo_comprador"] = {"values": [opt], "confidence": 0.99, "source": "regra"}
+    return decisions
+
+
+def should_run_profile_llm(customer_text: str, has_media: bool = False) -> bool:
+    """Roda extração estruturada via Gemini apenas quando há indícios de dados cadastrais."""
+    if has_media:
+        return True
+    norm = normalize(customer_text)
+    if not norm:
+        return False
+    if extract_cnpjs(customer_text) or extract_cpfs(customer_text) or extract_emails(customer_text):
+        return True
+    return bool(
+        re.search(
+            r"\b(cnpj|cpf|razao|social|ltda|eireli|me\b|epp\b|clinica|consultorio|hospital|"
+            r"faturamento|faturar|nota fiscal|nf|cadastro|cep|endereco|rua\b|av\b|avenida|moro em|sou de)\b",
+            norm,
+        )
+    )
+
+
+def extract_profile_fields_with_gemini(
+    transcript: str,
+    api_key: str,
+    model: str = "gemini-2.5-flash",
+) -> dict[str, dict[str, Any]]:
+    """Extrai Razão Social, CNPJ, CPF, E-mail, Endereço, Cidade e PF/PJ em JSON estrito."""
+    if not transcript or not api_key:
+        return {}
+    prompt = (
+        "Extraia APENAS dados cadastrais explicitamente informados pelo CLIENTE na conversa abaixo "
+        "(incluindo transcrições de imagens/documentos marcados como [foto] ou [documento]).\n"
+        "Regras estritas:\n"
+        "- Nunca invente ou complete dados não ditos.\n"
+        "- Se um dado não foi informado claramente pelo cliente, retorne null.\n"
+        "- Ignore telefones ao preencher CPF ou CNPJ.\n"
+        "Retorne um JSON com exatamente estas chaves:\n"
+        '{"cpf": string|null, "cnpj": string|null, "razao_social": string|null, '
+        '"email": string|null, "cidade": string|null, "endereco": string|null, '
+        '"tipo_comprador": "PF"|"PJ"|null}\n\n'
+        f"Conversa:\n{transcript[:16000]}"
+    )
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.0,
+            "maxOutputTokens": 450,
+            "responseMimeType": "application/json",
+        },
+    }
+    response = httpx.post(
+        endpoint,
+        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=30,
+    )
+    response.raise_for_status()
+    candidates = response.json().get("candidates") or []
+    if not candidates:
+        return {}
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    raw_text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+    if not raw_text:
+        return {}
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+
+    extracted: dict[str, dict[str, Any]] = {}
+    raw_cnpj = data.get("cnpj")
+    if isinstance(raw_cnpj, str) and is_valid_cnpj(raw_cnpj):
+        fmt = format_cnpj(raw_cnpj)
+        extracted["empresa_cnpj"] = {"values": [fmt], "confidence": 0.95, "source": "texto"}
+        extracted["cpf_cnpj_comprador"] = {"values": [fmt], "confidence": 0.95, "source": "texto"}
+
+    raw_cpf = data.get("cpf")
+    if isinstance(raw_cpf, str) and is_valid_cpf(raw_cpf):
+        fmt = format_cpf(raw_cpf)
+        extracted["contato_cpf"] = {"values": [fmt], "confidence": 0.95, "source": "texto"}
+        if "cpf_cnpj_comprador" not in extracted:
+            extracted["cpf_cnpj_comprador"] = {"values": [fmt], "confidence": 0.95, "source": "texto"}
+
+    raw_rs = data.get("razao_social")
+    if isinstance(raw_rs, str) and len(raw_rs.strip()) >= 3:
+        extracted["empresa_razao_social"] = {"values": [raw_rs.strip()[:160]], "confidence": 0.90, "source": "texto"}
+
+    raw_email = data.get("email")
+    if isinstance(raw_email, str):
+        emails = extract_emails(raw_email)
+        if emails:
+            extracted["contato_email"] = {"values": [emails[0]], "confidence": 0.93, "source": "texto"}
+
+    raw_city = data.get("cidade")
+    if isinstance(raw_city, str) and len(raw_city.strip()) >= 2:
+        extracted["cidade"] = {"values": [raw_city.strip()[:80]], "confidence": 0.88, "source": "texto"}
+
+    raw_addr = data.get("endereco")
+    if isinstance(raw_addr, str) and len(raw_addr.strip()) >= 6:
+        extracted["empresa_endereco"] = {"values": [raw_addr.strip()[:240]], "confidence": 0.88, "source": "texto"}
+
+    raw_tc = str(data.get("tipo_comprador") or "").strip().upper()
+    if raw_tc in ("PF", "PJ"):
+        extracted["tipo_comprador"] = {"values": [raw_tc], "confidence": 0.90, "source": "texto"}
+    return extracted
 
 
 def build_questions(specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:

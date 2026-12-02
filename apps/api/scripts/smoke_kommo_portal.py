@@ -102,6 +102,10 @@ class FakeKommo:
             return {"name": "Conta Smoke"}
         if method == "GET" and path == "/api/v4/leads/custom_fields":
             return {"_embedded": {"custom_fields": CUSTOM_FIELDS}}
+        if method == "GET" and path == "/api/v4/contacts/custom_fields":
+            return {"_embedded": {"custom_fields": []}}
+        if method == "GET" and path == "/api/v4/companies/custom_fields":
+            return {"_embedded": {"custom_fields": []}}
         if method == "GET" and path == "/api/v4/leads/pipelines":
             return {"_embedded": {"pipelines": PIPELINES}}
         if method == "GET" and path == "/api/v4/contacts":
