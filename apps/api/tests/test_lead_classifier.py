@@ -202,6 +202,11 @@ def test_extract_message_media_identifica_audio_foto_video_e_ignora_pdf():
         "type": "incoming",
         "attachment": {"type": "file", "link": "https://cdn.example.com/catalogo.pdf", "file_name": "catalogo.pdf"},
     }
+    zip_msg = {
+        "id": "m-zip-1",
+        "type": "incoming",
+        "attachment": {"type": "file", "link": "https://cdn.example.com/arquivo.zip", "file_name": "arquivo.zip"},
+    }
     text_only_msg = {"id": "m-txt-1", "type": "incoming", "text": "Olá"}
 
     audio = extract_message_media(voice_msg)
@@ -213,7 +218,9 @@ def test_extract_message_media_identifica_audio_foto_video_e_ignora_pdf():
     video = extract_message_media(video_file_msg)
     assert video is not None and video.kind == "video" and video.mime_type == "video/mp4"
 
-    assert extract_message_media(pdf_msg) is None
+    pdf_att = extract_message_media(pdf_msg)
+    assert pdf_att is not None and pdf_att.kind == "document" and pdf_att.mime_type == "application/pdf"
+    assert extract_message_media(zip_msg) is None
     assert extract_message_media(text_only_msg) is None
 
 
@@ -771,6 +778,53 @@ def test_apply_classification_grava_feedback_positivo_e_benchmark_shadow(monkeyp
     assert bench["tested_leads"] == 1
     assert bench["items"][0]["diverged"] is True
     assert bench["vega_auto_rate"] == 1.0
+
+
+def test_extract_profile_fields_rules_modulo11_e_anti_colisao_celular():
+    from bioma_api.lead_classifier import (
+        FieldSpec,
+        extract_cnpjs,
+        extract_cpfs,
+        extract_profile_fields_rules,
+        is_valid_cnpj,
+        is_valid_cpf,
+        extract_message_media,
+    )
+
+    assert is_valid_cpf("52998224725") is True
+    assert is_valid_cpf("11111111111") is False
+    assert is_valid_cpf("52998224720") is False
+    assert is_valid_cnpj("11222333000181") is True
+    assert is_valid_cnpj("11222333000180") is False
+
+    # Celular de 11 dígitos sem contexto de CPF NÃO pode ser confundido com CPF mesmo se passar no dígito verificador
+    assert extract_cpfs("Meu WhatsApp é (11) 52998224725, pode chamar") == []
+    # CPF pontuado ou com contexto explícito "CPF" deve ser capturado e formatado
+    assert extract_cpfs("Meu CPF é 52998224725 e email dr.joao@clinica.com.br") == ["529.982.247-25"]
+    assert extract_cnpjs("Faturar para CNPJ 11222333000181") == ["11.222.333/0001-81"]
+
+    specs = [
+        FieldSpec(key="tipo_comprador", field_id=9, name="Tipo de comprador", multiple=False, options={"PF": 91, "PJ": 92}),
+    ]
+    prof = extract_profile_fields_rules(
+        "Pode emitir NF no CNPJ 11.222.333/0001-81, email compras@clinicasaojoao.com.br em Belo Horizonte",
+        specs=specs,
+    )
+    assert prof["empresa_cnpj"]["values"] == ["11.222.333/0001-81"]
+    assert prof["cpf_cnpj_comprador"]["values"] == ["11.222.333/0001-81"]
+    assert prof["contato_email"]["values"] == ["compras@clinicasaojoao.com.br"]
+    assert prof["cidade"]["values"] == ["Belo Horizonte"]
+    assert prof["tipo_comprador"]["values"] == ["PJ"]
+
+    # Suporte a anexo PDF (ex: Cartão CNPJ)
+    pdf_msg = {
+        "id": "pdf-1",
+        "type": "incoming",
+        "attachment": {"type": "file", "file_name": "cartao_cnpj.pdf", "link": "https://cdn.example.com/cartao.pdf"},
+    }
+    att = extract_message_media(pdf_msg)
+    assert att is not None and att.kind == "document" and att.mime_type == "application/pdf"
+
 
 
 

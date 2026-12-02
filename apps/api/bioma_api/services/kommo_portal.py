@@ -581,11 +581,11 @@ def _lead_messages(api: KommoApi, lead_id: int, contact_id: int | None = None) -
     return messages
 
 
-def _contact_info(api: KommoApi, lead: dict) -> tuple[str | None, list[str]]:
+def _contact_info(api: KommoApi, lead: dict) -> tuple[str | None, list[str], dict | None]:
     contacts = (lead.get("_embedded") or {}).get("contacts") or []
     main = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
     if not main:
-        return None, []
+        return None, [], None
     contact = api.request("GET", f"/api/v4/contacts/{main['id']}")
     phone = None
     for field in contact.get("custom_fields_values") or []:
@@ -599,11 +599,11 @@ def _contact_info(api: KommoApi, lead: dict) -> tuple[str | None, list[str]]:
         for t in ((contact.get("_embedded") or {}).get("tags") or [])
         if isinstance(t, dict) and t.get("name")
     ]
-    return phone, contact_tags
+    return phone, contact_tags, contact
 
 
 def _contact_phone(api: KommoApi, lead: dict) -> str | None:
-    phone, _tags = _contact_info(api, lead)
+    phone, _tags, _contact = _contact_info(api, lead)
     return phone
 
 
@@ -642,7 +642,11 @@ def _download_customer_media(
                 (b"<!doctype html", b"<html")
             ):
                 return None, None, "skipped_invalid_content"
-            resolved_mime = raw_ct if raw_ct.startswith(("audio/", "image/", "video/")) else media.mime_type
+            resolved_mime = (
+                raw_ct
+                if (raw_ct == "application/pdf" or raw_ct.startswith(("audio/", "image/", "video/")))
+                else media.mime_type
+            )
             return data, resolved_mime, None
 
 
@@ -779,7 +783,118 @@ def _enrich_customer_media(
 def _field_labels() -> dict[str, str]:
     labels = {key: label for key, label, _names in kommo_insights.DIMENSIONS}
     labels[lead_classifier.STAGE_FIELD_KEY] = lead_classifier.STAGE_FIELD_LABEL
+    for key, (_entity, label) in lead_classifier.ENTITY_TEXT_FIELDS.items():
+        labels[key] = label
     return labels
+
+
+_ENTITY_SCHEMA_CACHE: dict[UUID, tuple[float, dict[str, dict[str, dict[str, Any]]]]] = {}
+
+
+def _index_entity_custom_fields(api: KommoApi, entity: str) -> dict[str, dict[str, Any]]:
+    """Indexa IDs e tipos reais de campos cadastrais de Lead, Contato ou Empresa no Kommo."""
+    raw = (
+        api.request("GET", f"/api/v4/{entity}/custom_fields", params={"limit": 250}).get("_embedded") or {}
+    ).get("custom_fields") or []
+    by_norm = {kommo_insights.normalize(f.get("name")): f for f in raw if f.get("name")}
+    by_code = {str(f.get("code") or "").upper(): f for f in raw if f.get("code")}
+    resolved: dict[str, dict[str, Any]] = {}
+
+    if entity == "leads":
+        cf = by_norm.get("cpf/cnpj do comprador") or by_norm.get("cpf/cnpj") or by_code.get("CNPJ") or by_code.get("CPF")
+        if cf:
+            resolved["cpf_cnpj_comprador"] = {"id": cf["id"], "type": cf.get("type"), "name": cf.get("name")}
+        cid = by_norm.get("cidade")
+        if cid:
+            resolved["cidade"] = {"id": cid["id"], "type": cid.get("type"), "name": cid.get("name")}
+    elif entity == "contacts":
+        cpf_cf = by_norm.get("cpf") or by_code.get("CPF")
+        if cpf_cf:
+            resolved["contato_cpf"] = {"id": cpf_cf["id"], "type": cpf_cf.get("type"), "name": cpf_cf.get("name")}
+        em_cf = by_code.get("EMAIL") or by_norm.get("o email") or by_norm.get("e-mail") or by_norm.get("email")
+        if em_cf:
+            resolved["contato_email"] = {"id": em_cf["id"], "type": em_cf.get("type"), "name": em_cf.get("name")}
+    elif entity == "companies":
+        cnpj_cf = by_norm.get("cnpj") or by_code.get("CNPJ")
+        if cnpj_cf:
+            resolved["empresa_cnpj"] = {"id": cnpj_cf["id"], "type": cnpj_cf.get("type"), "name": cnpj_cf.get("name")}
+        addr_cf = by_code.get("ADDRESS") or by_norm.get("endereco")
+        if addr_cf:
+            resolved["empresa_endereco"] = {"id": addr_cf["id"], "type": addr_cf.get("type"), "name": addr_cf.get("name")}
+        em_cf = by_code.get("EMAIL") or by_norm.get("o email") or by_norm.get("e-mail") or by_norm.get("email")
+        if em_cf:
+            resolved["empresa_email"] = {"id": em_cf["id"], "type": em_cf.get("type"), "name": em_cf.get("name")}
+    return resolved
+
+
+def _cached_entity_schema(
+    api: KommoApi,
+    org_id: UUID | None,
+    entity: str,
+) -> dict[str, dict[str, Any]]:
+    now = time.time()
+    if org_id is not None:
+        entry = _ENTITY_SCHEMA_CACHE.get(org_id)
+        if entry and (now - entry[0]) < _SPECS_CACHE_TTL and entity in entry[1]:
+            return entry[1][entity]
+    mapping = _index_entity_custom_fields(api, entity)
+    if org_id is not None:
+        entry = _ENTITY_SCHEMA_CACHE.get(org_id)
+        bag = dict(entry[1]) if (entry and (now - entry[0]) < _SPECS_CACHE_TTL) else {}
+        bag[entity] = mapping
+        _ENTITY_SCHEMA_CACHE[org_id] = (now, bag)
+    return mapping
+
+
+def _entity_filled_profile_keys(
+    lead: dict[str, Any],
+    contact: dict[str, Any] | None,
+    company: dict[str, Any] | None,
+) -> set[str]:
+    """Detecta quais chaves cadastrais multi-entidade já estão preenchidas no Kommo."""
+    filled: set[str] = set()
+    for cf in lead.get("custom_fields_values") or []:
+        n = kommo_insights.normalize(cf.get("field_name"))
+        vals = [v.get("value") for v in cf.get("values") or [] if v.get("value") not in (None, "")]
+        if not vals:
+            continue
+        if n in ("cpf/cnpj do comprador", "cpf/cnpj", "cpf", "cnpj"):
+            filled.add("cpf_cnpj_comprador")
+        elif n == "cidade":
+            filled.add("cidade")
+
+    if contact:
+        for cf in contact.get("custom_fields_values") or []:
+            n = kommo_insights.normalize(cf.get("field_name"))
+            code = str(cf.get("field_code") or "").upper()
+            vals = [v.get("value") for v in cf.get("values") or [] if v.get("value") not in (None, "")]
+            if not vals:
+                continue
+            if code == "EMAIL" or n in ("o email", "e-mail", "email"):
+                filled.add("contato_email")
+            elif n == "cpf" or code == "CPF":
+                raw_v = vals[0]
+                if isinstance(raw_v, dict):
+                    if str(raw_v.get("vat_id") or "").strip():
+                        filled.add("contato_cpf")
+                elif str(raw_v).strip():
+                    filled.add("contato_cpf")
+
+    if company:
+        cname = str(company.get("name") or "").strip()
+        if cname and not cname.lower().startswith(("empresa #", "company #")):
+            filled.add("empresa_razao_social")
+        for cf in company.get("custom_fields_values") or []:
+            n = kommo_insights.normalize(cf.get("field_name"))
+            code = str(cf.get("field_code") or "").upper()
+            vals = [v.get("value") for v in cf.get("values") or [] if v.get("value") not in (None, "")]
+            if not vals:
+                continue
+            if n == "cnpj" or code == "CNPJ":
+                filled.add("empresa_cnpj")
+            elif n == "endereco" or code == "ADDRESS":
+                filled.add("empresa_endereco")
+    return filled
 
 
 def _resolve_lead_stage(
@@ -805,8 +920,8 @@ def _classify_lead(
     auto_move_stage: bool = False,
     extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict:
-    lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
-    phone, contact_tags = _contact_info(api, lead)
+    lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts,companies"})
+    phone, contact_tags, contact_obj = _contact_info(api, lead)
     if _is_live_lead_internal(lead, extra_contacts=extra_contacts, contact_phone=phone, contact_tags=contact_tags):
         return {
             "status": "interno_ignorado",
@@ -817,12 +932,26 @@ def _classify_lead(
             "model_error": None,
         }
 
+    embedded = lead.get("_embedded") or {}
+    companies = embedded.get("companies") or []
+    company_obj = None
+    if companies and isinstance(companies[0], dict) and companies[0].get("id"):
+        if "custom_fields_values" in companies[0]:
+            company_obj = companies[0]
+        else:
+            try:
+                company_obj = api.request("GET", f"/api/v4/companies/{companies[0]['id']}")
+            except httpx.HTTPError:
+                company_obj = companies[0]
+
     filled = {
         _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
         for f in lead.get("custom_fields_values") or []
         if kommo_insights.normalize(f.get("field_name")) in _FIELD_TO_KEY and f.get("values")
     }
-    contacts = (lead.get("_embedded") or {}).get("contacts") or []
+    filled |= _entity_filled_profile_keys(lead, contact_obj, company_obj)
+
+    contacts = embedded.get("contacts") or []
     main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
     contact_id = main_contact.get("id") if main_contact else None
 
@@ -835,6 +964,26 @@ def _classify_lead(
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
     decisions = lead_classifier.classify_with_rules(customer_text, phone, specs)
+
+    # Extração cadastral híbrida (Módulo 11 + Regex + Gemini JSON para Razão Social / Endereço)
+    profile_decisions = lead_classifier.extract_profile_fields_rules(customer_text, specs)
+    if settings.gemini_api_key and transcript and lead_classifier.should_run_profile_llm(
+        customer_text, has_media=bool(media_texts)
+    ):
+        try:
+            llm_profile = lead_classifier.extract_profile_fields_with_gemini(
+                transcript, settings.gemini_api_key, settings.media_extraction_model
+            )
+            for pkey, pval in llm_profile.items():
+                if pkey not in profile_decisions:
+                    if pkey == "tipo_comprador":
+                        tc_spec = next((s for s in specs if s.key == "tipo_comprador"), None)
+                        if not tc_spec or pval["values"][0] not in tc_spec.options:
+                            continue
+                    profile_decisions[pkey] = pval
+        except Exception as exc:
+            logger.warning("Falha na extração cadastral Gemini no lead %s: %s", lead_id, exc)
+
     engine = "regras"
     model_error = None
 
@@ -875,45 +1024,49 @@ def _classify_lead(
         except httpx.HTTPError as exc:
             model_error = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]
 
-    payload = lead_classifier.payload_for_kommo(decisions, specs, filled)
-    stage_dec = decisions.get(lead_classifier.STAGE_FIELD_KEY)
-    should_move_stage = False
-    target_status_id: int | None = None
-    if stage_dec and (write or auto_move_stage) and current_stage:
-        target_stage = lead_classifier.find_stage(pipeline_stages, status_id=stage_dec.get("status_id"))
-        if lead_classifier.can_apply_stage_transition(current_stage, target_stage, is_human_override=False):
-            should_move_stage = True
-            target_status_id = target_stage.status_id
+    # Mescla decisões cadastrais (regra determinística Módulo 11 tem precedência para PF/PJ sobre LLM)
+    for pkey, pdec in profile_decisions.items():
+        if pkey == "tipo_comprador":
+            if pkey not in decisions or pdec.get("confidence", 0) >= 0.99:
+                decisions[pkey] = pdec
+        elif pkey not in decisions:
+            decisions[pkey] = pdec
 
-    patch_body: dict[str, Any] = {}
-    if write and payload:
-        patch_body["custom_fields_values"] = payload
-    if should_move_stage and target_status_id is not None:
-        patch_body["status_id"] = target_status_id
-    if patch_body:
-        api.request("PATCH", f"/api/v4/leads/{lead_id}", json=patch_body)
+    # Se havia documentos/dados cadastrais mesmo com poucas palavras, promove sinal suficiente para sugerir
+    if not has_signal and profile_decisions:
+        has_signal = True
 
-    written_ids = {item["field_id"] for item in payload} if write else set()
-    by_key = {spec.key: spec for spec in specs}
-    fields: dict[str, dict[str, Any]] = {}
-    for key, decision in decisions.items():
-        if key == lead_classifier.STAGE_FIELD_KEY:
-            fields[key] = {
-                **decision,
-                "already_filled": False,
-                "written": should_move_stage,
-                "status": "gravado" if should_move_stage else "sugerido",
-            }
-        else:
-            is_written = by_key[key].field_id in written_ids if key in by_key else False
-            fields[key] = {
-                **decision,
-                "already_filled": key in filled,
-                "written": is_written,
-                "status": "gravado" if is_written else ("mantido" if key in filled else "sugerido"),
-            }
+    if write:
+        updated_fields, total_written, _stage_moved = _apply_decisions_to_kommo(
+            api, lead_id, decisions, specs, stages_by_pipeline, organization_id=organization_id
+        )
+    else:
+        written_ids: set[int] = set()
+        by_key = {spec.key: spec for spec in specs}
+        updated_fields = {}
+        for key, decision in decisions.items():
+            if key == lead_classifier.STAGE_FIELD_KEY:
+                updated_fields[key] = {
+                    **decision,
+                    "already_filled": False,
+                    "written": False,
+                    "status": "sugerido",
+                }
+            else:
+                entity_tag = (
+                    lead_classifier.ENTITY_TEXT_FIELDS[key][0]
+                    if key in lead_classifier.ENTITY_TEXT_FIELDS
+                    else "lead"
+                )
+                updated_fields[key] = {
+                    **decision,
+                    "entity": entity_tag,
+                    "already_filled": key in filled,
+                    "written": False,
+                    "status": "mantido" if key in filled else "sugerido",
+                }
+        total_written = 0
 
-    total_written = len(written_ids) + (1 if should_move_stage else 0)
     if not transcript and not customer_text:
         lead_status = "sem_conversa"
     elif not has_signal:
@@ -927,7 +1080,7 @@ def _classify_lead(
         "status": lead_status,
         "engine": engine,
         "messages_count": len(messages),
-        "fields": fields,
+        "fields": updated_fields,
         "fields_written": total_written,
         "model_error": model_error,
     }
@@ -1074,29 +1227,286 @@ def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
     }
 
 
+def _find_company_by_cnpj(
+    api: KommoApi,
+    cnpj_formatted: str,
+    cnpj_field_id: int | None,
+) -> dict[str, Any] | None:
+    """Busca empresa existente no Kommo pelo CNPJ para evitar duplicação ao vincular."""
+    import re
+
+    target_digits = re.sub(r"\D", "", cnpj_formatted)
+    if len(target_digits) != 14:
+        return None
+    for q in (target_digits, cnpj_formatted):
+        try:
+            res = api.request("GET", "/api/v4/companies", params={"query": q, "limit": 20})
+        except httpx.HTTPError:
+            continue
+        companies = (res.get("_embedded") or {}).get("companies") or []
+        for comp in companies:
+            for cf in comp.get("custom_fields_values") or []:
+                is_match_field = (
+                    (cnpj_field_id and cf.get("field_id") == cnpj_field_id)
+                    or kommo_insights.normalize(cf.get("field_name")) == "cnpj"
+                    or str(cf.get("field_code") or "").upper() == "CNPJ"
+                )
+                if not is_match_field:
+                    continue
+                for v in cf.get("values") or []:
+                    if re.sub(r"\D", "", str(v.get("value") or "")) == target_digits:
+                        return comp
+    return None
+
+
+def _apply_contact_profile(
+    api: KommoApi,
+    organization_id: UUID | None,
+    contact_obj: dict[str, Any],
+    contact_id: int,
+    lead_name: str | None,
+    valid_field_decisions: dict[str, dict[str, Any]],
+    filled: set[str],
+) -> set[str]:
+    """Grava CPF (legal_entity ou text) e E-mail no contato principal sem sobrescrever preenchidos."""
+    want_cpf = valid_field_decisions.get("contato_cpf")
+    want_email = valid_field_decisions.get("contato_email")
+    can_cpf = bool(want_cpf and (want_cpf.get("values") or []) and ("contato_cpf" not in filled or want_cpf.get("corrected")))
+    can_email = bool(want_email and (want_email.get("values") or []) and ("contato_email" not in filled or want_email.get("corrected")))
+    if not can_cpf and not can_email:
+        return set()
+
+    schema = _cached_entity_schema(api, organization_id, "contacts")
+    patch_fields: list[dict[str, Any]] = []
+    written: set[str] = set()
+
+    if can_cpf and "contato_cpf" in schema:
+        meta = schema["contato_cpf"]
+        cpf_val = str(want_cpf["values"][0]).strip()
+        if meta.get("type") == "legal_entity":
+            existing_obj: dict[str, Any] = {}
+            for cf in contact_obj.get("custom_fields_values") or []:
+                if cf.get("field_id") == meta["id"]:
+                    vals = cf.get("values") or []
+                    if vals and isinstance(vals[0].get("value"), dict):
+                        existing_obj = dict(vals[0]["value"])
+                    break
+            holder_name = str(
+                existing_obj.get("name") or contact_obj.get("name") or lead_name or "Cliente"
+            ).strip()
+            patch_fields.append(
+                {
+                    "field_id": meta["id"],
+                    "values": [{"value": {**existing_obj, "name": holder_name, "vat_id": cpf_val}}],
+                }
+            )
+        else:
+            patch_fields.append({"field_id": meta["id"], "values": [{"value": cpf_val}]})
+        written.add("contato_cpf")
+
+    if can_email and "contato_email" in schema:
+        meta = schema["contato_email"]
+        email_val = str(want_email["values"][0]).strip()
+        if meta.get("type") == "multitext":
+            patch_fields.append(
+                {"field_id": meta["id"], "values": [{"value": email_val, "enum_code": "WORK"}]}
+            )
+        else:
+            patch_fields.append({"field_id": meta["id"], "values": [{"value": email_val}]})
+        written.add("contato_email")
+
+    if patch_fields:
+        api.request(
+            "PATCH",
+            f"/api/v4/contacts/{contact_id}",
+            json={"custom_fields_values": patch_fields},
+        )
+    return written
+
+
+def _apply_company_profile(
+    api: KommoApi,
+    organization_id: UUID | None,
+    lead: dict[str, Any],
+    lead_id: int,
+    contact_id: int | None,
+    valid_field_decisions: dict[str, dict[str, Any]],
+    filled: set[str],
+) -> set[str]:
+    """Atualiza empresa vinculada ou busca/cria empresa pelo CNPJ/Razão Social e vincula ao lead."""
+    dec_cnpj = valid_field_decisions.get("empresa_cnpj")
+    dec_rs = valid_field_decisions.get("empresa_razao_social")
+    dec_addr = valid_field_decisions.get("empresa_endereco")
+    can_cnpj = bool(dec_cnpj and (dec_cnpj.get("values") or []) and ("empresa_cnpj" not in filled or dec_cnpj.get("corrected")))
+    can_rs = bool(dec_rs and (dec_rs.get("values") or []) and ("empresa_razao_social" not in filled or dec_rs.get("corrected")))
+    can_addr = bool(dec_addr and (dec_addr.get("values") or []) and ("empresa_endereco" not in filled or dec_addr.get("corrected")))
+    if not (can_cnpj or can_rs or can_addr):
+        return set()
+
+    schema = _cached_entity_schema(api, organization_id, "companies")
+    companies_emb = (lead.get("_embedded") or {}).get("companies") or []
+    existing_cid = companies_emb[0].get("id") if companies_emb and isinstance(companies_emb[0], dict) else None
+
+    target_company: dict[str, Any] | None = None
+    if existing_cid:
+        try:
+            target_company = api.request("GET", f"/api/v4/companies/{existing_cid}")
+        except httpx.HTTPError:
+            target_company = {"id": existing_cid}
+    elif dec_cnpj and (dec_cnpj.get("values") or []):
+        cnpj_field_id = (schema.get("empresa_cnpj") or {}).get("id")
+        target_company = _find_company_by_cnpj(api, str(dec_cnpj["values"][0]), cnpj_field_id)
+
+    custom_fields: list[dict[str, Any]] = []
+    written: set[str] = set()
+
+    if can_cnpj and "empresa_cnpj" in schema:
+        custom_fields.append(
+            {"field_id": schema["empresa_cnpj"]["id"], "values": [{"value": str(dec_cnpj["values"][0]).strip()}]}
+        )
+        written.add("empresa_cnpj")
+    if can_addr and "empresa_endereco" in schema:
+        custom_fields.append(
+            {"field_id": schema["empresa_endereco"]["id"], "values": [{"value": str(dec_addr["values"][0]).strip()}]}
+        )
+        written.add("empresa_endereco")
+
+    if target_company and target_company.get("id"):
+        cid = int(target_company["id"])
+        patch_company: dict[str, Any] = {}
+        if custom_fields:
+            patch_company["custom_fields_values"] = custom_fields
+        cur_name = str(target_company.get("name") or "").strip()
+        if can_rs and (
+            not cur_name
+            or cur_name.lower().startswith(("empresa #", "company #"))
+            or (dec_rs and dec_rs.get("corrected"))
+        ):
+            patch_company["name"] = str(dec_rs["values"][0]).strip()
+            written.add("empresa_razao_social")
+        if patch_company:
+            api.request("PATCH", f"/api/v4/companies/{cid}", json=patch_company)
+        if not existing_cid:
+            api.request(
+                "POST",
+                f"/api/v4/leads/{lead_id}/link",
+                json=[{"to_entity_id": cid, "to_entity_type": "companies"}],
+            )
+            if contact_id:
+                try:
+                    api.request(
+                        "POST",
+                        f"/api/v4/contacts/{contact_id}/link",
+                        json=[{"to_entity_id": cid, "to_entity_type": "companies"}],
+                    )
+                except httpx.HTTPError:
+                    pass
+        return written
+
+    # Criar empresa nova no Kommo e vincular ao lead (e contato se houver)
+    rs_name = (
+        str(dec_rs["values"][0]).strip()
+        if (dec_rs and dec_rs.get("values"))
+        else (
+            f"Empresa {dec_cnpj['values'][0]}"
+            if (dec_cnpj and dec_cnpj.get("values"))
+            else str(lead.get("name") or f"Cliente #{lead_id}")
+        )
+    )
+    create_item: dict[str, Any] = {"name": rs_name}
+    if custom_fields:
+        create_item["custom_fields_values"] = custom_fields
+    created = api.request("POST", "/api/v4/companies", json=[create_item])
+    created_companies = (created.get("_embedded") or {}).get("companies") or []
+    if created_companies and created_companies[0].get("id"):
+        new_cid = int(created_companies[0]["id"])
+        if dec_rs and dec_rs.get("values"):
+            written.add("empresa_razao_social")
+        api.request(
+            "POST",
+            f"/api/v4/leads/{lead_id}/link",
+            json=[{"to_entity_id": new_cid, "to_entity_type": "companies"}],
+        )
+        if contact_id:
+            try:
+                api.request(
+                    "POST",
+                    f"/api/v4/contacts/{contact_id}/link",
+                    json=[{"to_entity_id": new_cid, "to_entity_type": "companies"}],
+                )
+            except httpx.HTTPError:
+                pass
+    return written
+
+
 def _apply_decisions_to_kommo(
     api: KommoApi,
     lead_id: int,
     decisions: dict[str, dict[str, Any]],
     specs: list[lead_classifier.FieldSpec],
     stages_by_pipeline: dict[int, list[lead_classifier.StageInfo]],
+    organization_id: UUID | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int, bool]:
-    """Aplica campos customizados e (se válida no mesmo funil) transição de etapa em um único PATCH."""
-    lead = api.request("GET", f"/api/v4/leads/{lead_id}")
-    filled = {
-        _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
-        for f in lead.get("custom_fields_values") or []
-        if kommo_insights.normalize(f.get("field_name")) in _FIELD_TO_KEY and f.get("values")
-    }
+    """Aplica campos multi-entidade (Lead, Contato, Empresa) e etapa válida em modo seguro."""
+    lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts,companies"})
+    embedded = lead.get("_embedded") or {}
+    contacts = embedded.get("contacts") or []
+    main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
+    contact_id = int(main_contact["id"]) if main_contact and main_contact.get("id") else None
+
     valid_field_decisions = {
         k: v
         for k, v in decisions.items()
         if k != lead_classifier.STAGE_FIELD_KEY and not v.get("is_false_positive")
     }
+    needs_profile_check = any(k in lead_classifier.ENTITY_TEXT_FIELDS for k in valid_field_decisions)
+    contact_obj: dict[str, Any] | None = None
+    company_obj: dict[str, Any] | None = None
+    if needs_profile_check:
+        if contact_id:
+            try:
+                contact_obj = api.request("GET", f"/api/v4/contacts/{contact_id}")
+            except httpx.HTTPError:
+                contact_obj = None
+        companies_emb = embedded.get("companies") or []
+        if companies_emb and isinstance(companies_emb[0], dict) and companies_emb[0].get("id"):
+            try:
+                company_obj = api.request("GET", f"/api/v4/companies/{companies_emb[0]['id']}")
+            except httpx.HTTPError:
+                company_obj = companies_emb[0]
+
+    filled = {
+        _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
+        for f in lead.get("custom_fields_values") or []
+        if kommo_insights.normalize(f.get("field_name")) in _FIELD_TO_KEY and f.get("values")
+    }
+    if needs_profile_check:
+        filled |= _entity_filled_profile_keys(lead, contact_obj, company_obj)
+
     already_filled_to_keep = {
         k for k in filled if not (valid_field_decisions.get(k) or {}).get("corrected")
     }
     payload = lead_classifier.payload_for_kommo(valid_field_decisions, specs, already_filled=already_filled_to_keep)
+    by_key = {spec.key: spec for spec in specs}
+    written_keys: set[str] = {
+        key
+        for key, spec in by_key.items()
+        if spec.field_id in {item["field_id"] for item in payload}
+    }
+
+    # Campos livres do Lead (`cpf_cnpj_comprador`, `cidade`)
+    lead_text_keys = [
+        k for k in ("cpf_cnpj_comprador", "cidade")
+        if k in valid_field_decisions and (valid_field_decisions[k].get("values") or []) and k not in already_filled_to_keep
+    ]
+    if lead_text_keys:
+        lead_schema = _cached_entity_schema(api, organization_id, "leads")
+        for k in lead_text_keys:
+            if k in lead_schema:
+                payload.append(
+                    {"field_id": lead_schema[k]["id"], "values": [{"value": str(valid_field_decisions[k]["values"][0]).strip()}]}
+                )
+                written_keys.add(k)
 
     stage_dec = decisions.get(lead_classifier.STAGE_FIELD_KEY)
     stage_moved = False
@@ -1112,7 +1522,6 @@ def _apply_decisions_to_kommo(
             live_stage_name = live_current.name
             live_status_id = live_current.status_id
             wanted_name = (stage_dec.get("values") or [None])[0]
-            # Se o status_id salvo for de outro pipeline (ou ausente), resolve pelo nome dentro do pipeline atual
             candidate_sid = stage_dec.get("status_id") if stage_dec.get("pipeline_id") == live_pipeline_id else None
             target_stage = lead_classifier.find_stage(pipeline_stages, status_id=candidate_sid, name=wanted_name)
             is_human = stage_dec.get("source") == "humano"
@@ -1129,8 +1538,15 @@ def _apply_decisions_to_kommo(
     if patch_body:
         api.request("PATCH", f"/api/v4/leads/{lead_id}", json=patch_body)
 
-    written_ids = {item["field_id"] for item in payload}
-    by_key = {spec.key: spec for spec in specs}
+    if contact_obj and contact_id:
+        written_keys |= _apply_contact_profile(
+            api, organization_id, contact_obj, contact_id, lead.get("name"), valid_field_decisions, filled
+        )
+    if any(k in valid_field_decisions for k in ("empresa_cnpj", "empresa_razao_social", "empresa_endereco")):
+        written_keys |= _apply_company_profile(
+            api, organization_id, lead, lead_id, contact_id, valid_field_decisions, filled
+        )
+
     updated_fields: dict[str, dict[str, Any]] = {}
     for key, dec in decisions.items():
         if key == lead_classifier.STAGE_FIELD_KEY:
@@ -1151,15 +1567,21 @@ def _apply_decisions_to_kommo(
         elif dec.get("is_false_positive"):
             updated_fields[key] = {**dec, "written": False}
         else:
-            is_written = by_key[key].field_id in written_ids if key in by_key else False
+            is_written = key in written_keys
+            entity_tag = (
+                lead_classifier.ENTITY_TEXT_FIELDS[key][0]
+                if key in lead_classifier.ENTITY_TEXT_FIELDS
+                else "lead"
+            )
             updated_fields[key] = {
                 **dec,
+                "entity": entity_tag,
                 "already_filled": key in filled,
                 "written": is_written,
                 "status": "gravado" if is_written else "mantido",
             }
 
-    total_written = len(payload) + (1 if stage_moved else 0)
+    total_written = len(written_keys) + (1 if stage_moved else 0)
     return updated_fields, total_written, stage_moved
 
 
@@ -1237,7 +1659,7 @@ def apply_classification(slug: str, lead_id: int) -> dict:
         stages_by_pipeline = _cached_pipeline_stages(api, org["id"])
         decisions = row["fields"] or {}
         updated_fields, total_written, stage_moved = _apply_decisions_to_kommo(
-            api, lead_id, decisions, specs, stages_by_pipeline
+            api, lead_id, decisions, specs, stages_by_pipeline, org["id"]
         )
         with connect() as conn:
             kommo_repo.update_lead_classification_applied(conn, org["id"], lead_id, updated_fields, total_written)
@@ -1290,7 +1712,7 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
             if not row or not row["fields"]:
                 continue
             updated_fields, written_count, moved = _apply_decisions_to_kommo(
-                api, lead_id, row["fields"], specs, stages_by_pipeline
+                api, lead_id, row["fields"], specs, stages_by_pipeline, org["id"]
             )
             with connect() as conn:
                 kommo_repo.update_lead_classification_applied(conn, org["id"], lead_id, updated_fields, written_count)
@@ -1737,6 +2159,8 @@ def classification_field_options(slug: str) -> dict:
             "label": labels.get(spec.key, spec.name),
             "multiple": spec.multiple,
             "options": list(spec.options.keys()),
+            "field_type": "multiselect" if spec.multiple else "select",
+            "entity": "lead",
         }
         for spec in specs
     ]
@@ -1748,6 +2172,19 @@ def classification_field_options(slug: str) -> dict:
                 "label": lead_classifier.STAGE_FIELD_LABEL,
                 "multiple": False,
                 "options": stage_options,
+                "field_type": "select",
+                "entity": "lead",
+            }
+        )
+    for tkey, (entity_name, label) in lead_classifier.ENTITY_TEXT_FIELDS.items():
+        field_list.append(
+            {
+                "key": tkey,
+                "label": label,
+                "multiple": False,
+                "options": [],
+                "field_type": "text",
+                "entity": entity_name,
             }
         )
     return {"fields": field_list}
@@ -1761,8 +2198,13 @@ def submit_classification_feedback(
     is_false_positive: bool = False,
     note: str | None = None,
 ) -> dict:
-    """Registra correção humana sobre um campo ou etapa classificada para dataset RLCD e atualiza a sugestão."""
-    valid_keys = set(lead_classifier.TARGET_FIELDS.keys()) | {lead_classifier.STAGE_FIELD_KEY}
+    """Registra correção/preenchimento humano (incluindo campos cadastrais Lead/Contato/Empresa) e atualiza a sugestão."""
+    is_text_entity_field = field_key in lead_classifier.ENTITY_TEXT_FIELDS
+    valid_keys = (
+        set(lead_classifier.TARGET_FIELDS.keys())
+        | {lead_classifier.STAGE_FIELD_KEY}
+        | set(lead_classifier.ENTITY_TEXT_FIELDS.keys())
+    )
     if field_key not in valid_keys:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Campo inválido: {field_key}")
 
@@ -1770,8 +2212,29 @@ def submit_classification_feedback(
     if not is_false_positive and not cleaned_values:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Selecione ao menos uma opção correta ou marque como falso positivo.",
+            detail="Informe um valor válido ou marque como falso positivo.",
         )
+    if not is_false_positive and is_text_entity_field:
+        raw_val = cleaned_values[0]
+        if field_key == "contato_cpf":
+            if not lead_classifier.is_valid_cpf(raw_val):
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="CPF inválido (dígitos verificadores não conferem).")
+            cleaned_values = [lead_classifier.format_cpf(raw_val)]
+        elif field_key == "empresa_cnpj":
+            if not lead_classifier.is_valid_cnpj(raw_val):
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="CNPJ inválido (dígitos verificadores não conferem).")
+            cleaned_values = [lead_classifier.format_cnpj(raw_val)]
+        elif field_key == "cpf_cnpj_comprador":
+            import re
+            digs = re.sub(r"\D", "", raw_val)
+            if len(digs) == 11 and lead_classifier.is_valid_cpf(digs):
+                cleaned_values = [lead_classifier.format_cpf(digs)]
+            elif len(digs) == 14 and lead_classifier.is_valid_cnpj(digs):
+                cleaned_values = [lead_classifier.format_cnpj(digs)]
+            else:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.")
+        else:
+            cleaned_values = [raw_val[:240]]
 
     with connect() as conn:
         org = _organization(conn, slug)
@@ -1857,19 +2320,20 @@ def submit_classification_feedback(
     new_lead_status = "sugerido" if (not is_false_positive and row["status"] in ("aguardando_cliente", "sem_sinal", "sem_conversa", "gravado")) else None
 
     with connect() as conn:
-        kommo_repo.upsert_classification_feedback(
-            conn,
-            org["id"],
-            lead_id,
-            field_key,
-            predicted_values,
-            float(predicted_confidence) if predicted_confidence is not None else None,
-            predicted_source,
-            [] if is_false_positive else cleaned_values,
-            is_false_positive,
-            transcript_excerpt,
-            (note or "").strip() or None,
-        )
+        if not is_text_entity_field:
+            kommo_repo.upsert_classification_feedback(
+                conn,
+                org["id"],
+                lead_id,
+                field_key,
+                predicted_values,
+                float(predicted_confidence) if predicted_confidence is not None else None,
+                predicted_source,
+                [] if is_false_positive else cleaned_values,
+                is_false_positive,
+                transcript_excerpt,
+                (note or "").strip() or None,
+            )
         kommo_repo.update_lead_classification_fields(conn, org["id"], lead_id, fields, new_lead_status)
         feedback_count = kommo_repo.count_classification_feedback(conn, org["id"])
         _audit(
@@ -2459,7 +2923,7 @@ def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
 
         for lead_id in candidate_ids:
             lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
-            phone, contact_tags = _contact_info(api, lead)
+            phone, contact_tags, _contact_obj = _contact_info(api, lead)
             if _is_live_lead_internal(lead, extra_contacts=extra_contacts, contact_phone=phone, contact_tags=contact_tags):
                 continue
             contacts = (lead.get("_embedded") or {}).get("contacts") or []

@@ -30,6 +30,7 @@ DIMENSIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("produto", "Produto de interesse", ("produto de interesse", "produto")),
     ("solicitacao", "Solicitação inicial", ("solicitacao inicial",)),
     ("tipo_atendimento", "Tipo de atendimento", ("tipo de atendimento",)),
+    ("tipo_comprador", "Tipo de comprador", ("tipo de comprador",)),
     ("uf", "Estado (UF)", ("uf", "estado")),
     ("representante", "Região ou representante", ("regiao/representante indicado", "representante")),
     ("status_representante", "Status do representante", ("status representante",)),
