@@ -271,3 +271,14 @@ def test_compact_lead_extrai_empresa_contato_tags_e_exclui_teste_maia():
     assert dashboard["totals"]["excluded_internal"] == 2
 
 
+def test_has_excluded_tag_aceita_variantes_de_teste():
+    from bioma_api.univet_internal_contacts import has_excluded_tag
+
+    assert has_excluded_tag(["TESTE"])
+    assert has_excluded_tag(["teste_suporte"])
+    assert has_excluded_tag(["TESTE-QA"])
+    assert has_excluded_tag(["Teste Maia"])
+    assert not has_excluded_tag(["VIP", "Recompra"])
+
+
+

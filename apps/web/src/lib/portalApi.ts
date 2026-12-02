@@ -198,6 +198,7 @@ export type EgVegaStatus = {
   mode: "candidate" | "primary" | "unconfigured";
   candidate_configured: boolean;
   vega_online: boolean;
+  standby?: boolean;
   service_health: {
     status?: string;
     engine?: string;
@@ -495,8 +496,11 @@ export const portalApi = {
       },
     ),
 
-  vegaStatus: (slug: string, key: string) =>
-    portalRequest<EgVegaStatus>(`/portal-api/${slug}/eg/classification/vega/status`, { key }),
+  vegaStatus: (slug: string, key: string, ping = false) =>
+    portalRequest<EgVegaStatus>(
+      `/portal-api/${slug}/eg/classification/vega/status${ping ? "?ping=true" : ""}`,
+      { key },
+    ),
 
   vegaCalibrate: (slug: string, key: string) =>
     portalRequest<EgVegaCalibrationResult>(`/portal-api/${slug}/eg/classification/vega/calibrate`, {
