@@ -105,18 +105,91 @@ def _api(conn, organization_id: UUID) -> KommoApi:
 # --- Painel público e estado --------------------------------------------------
 
 
+def _custom_internal_contacts_for_org(conn, organization_id: UUID) -> list[dict[str, str]]:
+    """Carrega telefones internos adicionais salvos no Postgres para a organização."""
+    try:
+        rows = conn.execute(
+            "select name, phone from kommo_internal_contacts where organization_id = %s",
+            (organization_id,),
+        ).fetchall()
+        return [{"name": str(r["name"]), "phone": str(r["phone"])} for r in rows]
+    except Exception:
+        return []
+
+
+def _internal_snapshot_lead_ids(
+    snapshot: dict[str, Any] | None,
+    extra_contacts: list[dict[str, str]] | None = None,
+) -> list[int]:
+    """IDs de leads do snapshot que pertencem a contatos internos ou possuem tag excluída."""
+    if not snapshot:
+        return []
+    return sorted(
+        {
+            int(lead["id"])
+            for lead in (snapshot.get("leads") or [])
+            if lead.get("id") and univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+        }
+    )
+
+
+def _is_live_lead_internal(
+    lead: dict[str, Any],
+    extra_contacts: list[dict[str, str]] | None = None,
+    *,
+    contact_phone: str | None = None,
+    contact_tags: list[str] | None = None,
+) -> bool:
+    """Verifica em payload ao vivo do Kommo se o lead/contato é interno ou de teste."""
+    embedded = lead.get("_embedded") or {}
+    tags: list[str] = [
+        str(t.get("name")).strip()
+        for t in (embedded.get("tags") or [])
+        if isinstance(t, dict) and t.get("name")
+    ]
+    if contact_tags:
+        tags.extend(contact_tags)
+    phones: list[str] = [contact_phone] if contact_phone else []
+    for entity in [lead, *(embedded.get("contacts") or [])]:
+        if not isinstance(entity, dict):
+            continue
+        ent_tags = (entity.get("_embedded") or {}).get("tags") or entity.get("tags") or []
+        for t in ent_tags:
+            if isinstance(t, dict) and t.get("name"):
+                tags.append(str(t["name"]).strip())
+        for cf in entity.get("custom_fields_values") or []:
+            if str(cf.get("field_code") or "").upper() == "PHONE":
+                for v in cf.get("values") or []:
+                    if v.get("value"):
+                        phones.append(str(v["value"]))
+    if univet_internal_contacts.has_excluded_tag(tags):
+        return True
+    return univet_internal_contacts.match_internal_contact(phones, extra_contacts=extra_contacts) is not None
+
+
 def public_dashboard(slug: str, days: int) -> dict:
     days = kommo_crm._validate_days(days)
     with connect() as conn:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
-    response = kommo_crm._dashboard_response(snapshot, bool(config), config["subdomain"] if config else None, days)
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+    response = kommo_crm._dashboard_response(
+        snapshot,
+        bool(config),
+        config["subdomain"] if config else None,
+        days,
+        extra_contacts=extra_contacts,
+    )
     if slug == "univet" and response.get("dashboard"):
         try:
             from bioma_api.services import nomus_service
-            leads = snapshot.get("leads", []) if snapshot else []
-            nomus_data = nomus_service.compute_nomus_analytics(days, leads)
+
+            raw_leads = snapshot.get("leads", []) if snapshot else []
+            external_leads = [
+                lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+            ]
+            nomus_data = nomus_service.compute_nomus_analytics(days, external_leads, extra_contacts=extra_contacts)
             response["dashboard"]["nomus"] = nomus_data
         except Exception as exc:
             logger.warning("Falha ao injetar métricas do Nomus no dashboard da Univet: %s", exc)
@@ -142,9 +215,16 @@ def eg_status(slug: str) -> dict:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
         dedup = kommo_repo.latest_dedup_run(conn, org["id"])
-        summary = kommo_repo.classification_summary(conn, org["id"])
+        summary = kommo_repo.classification_summary(conn, org["id"], excluded_lead_ids=internal_ids)
         webhook = kommo_repo.get_webhook(conn, org["id"])
+
+    external_leads_count = None
+    if snapshot:
+        raw_leads = snapshot.get("leads") or []
+        external_leads_count = max(0, len(raw_leads) - len(internal_ids)) if raw_leads else snapshot["leads_count"]
 
     nomus_status = None
     if slug == "univet":
@@ -160,7 +240,7 @@ def eg_status(slug: str) -> dict:
         "kommo": {
             "configured": bool(config),
             "subdomain": config["subdomain"] if config else None,
-            "leads_count": snapshot["leads_count"] if snapshot else None,
+            "leads_count": external_leads_count,
             "fetched_at": snapshot["fetched_at"] if snapshot else None,
         },
         "nomus": nomus_status,
@@ -210,6 +290,7 @@ def sync(slug: str, days: int) -> dict:
     with connect() as conn:
         org = _organization(conn, slug)
         subdomain, token = kommo_crm._credentials(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
     try:
         pipelines, leads = kommo_crm._fetch_crm(subdomain, token)
     except httpx.HTTPError as exc:
@@ -221,7 +302,7 @@ def sync(slug: str, days: int) -> dict:
         )
         _audit(conn, org["id"], "kommo.crm_synced", {"leads": len(compact_leads)})
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
-    return kommo_crm._dashboard_response(snapshot, True, subdomain, days)
+    return kommo_crm._dashboard_response(snapshot, True, subdomain, days, extra_contacts=extra_contacts)
 
 
 def debug_kommo(slug: str) -> dict:
@@ -267,6 +348,30 @@ def debug_kommo(slug: str) -> dict:
         ru = client.get("/api/v4/leads/unsorted?limit=50")
         unsorted = (ru.json().get("_embedded") or {}).get("unsorted") or [] if ru.status_code == 200 else []
 
+        def _fetch_schema(ep: str, key: str) -> list[dict]:
+            res = client.get(f"/api/v4/{ep}", params={"limit": 250})
+            if res.status_code != 200:
+                return []
+            items = (res.json().get("_embedded") or {}).get(key) or []
+            if key == "tags":
+                return [{"id": it.get("id"), "name": it.get("name")} for it in items]
+            return [
+                {
+                    "id": it.get("id"),
+                    "name": it.get("name"),
+                    "type": it.get("type"),
+                    "code": it.get("code"),
+                    "enums": [e.get("value") for e in (it.get("enums") or []) if e.get("value")],
+                }
+                for it in items
+            ]
+
+        leads_cf = _fetch_schema("leads/custom_fields", "custom_fields")
+        contacts_cf = _fetch_schema("contacts/custom_fields", "custom_fields")
+        companies_cf = _fetch_schema("companies/custom_fields", "custom_fields")
+        leads_tags = _fetch_schema("leads/tags", "tags")
+        contacts_tags = _fetch_schema("contacts/tags", "tags")
+
     return {
         "subdomain": subdomain,
         "account": account,
@@ -278,6 +383,11 @@ def debug_kommo(slug: str) -> dict:
         ],
         "by_pipeline": pipe_leads_count,
         "unsorted_count": len(unsorted),
+        "leads_custom_fields": leads_cf,
+        "contacts_custom_fields": contacts_cf,
+        "companies_custom_fields": companies_cf,
+        "leads_tags": leads_tags,
+        "contacts_tags": contacts_tags,
     }
 
 
@@ -471,18 +581,30 @@ def _lead_messages(api: KommoApi, lead_id: int, contact_id: int | None = None) -
     return messages
 
 
-def _contact_phone(api: KommoApi, lead: dict) -> str | None:
+def _contact_info(api: KommoApi, lead: dict) -> tuple[str | None, list[str]]:
     contacts = (lead.get("_embedded") or {}).get("contacts") or []
     main = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
     if not main:
-        return None
+        return None, []
     contact = api.request("GET", f"/api/v4/contacts/{main['id']}")
+    phone = None
     for field in contact.get("custom_fields_values") or []:
         if (field.get("field_code") or "").upper() == "PHONE":
             values = field.get("values") or []
             if values:
-                return str(values[0].get("value"))
-    return None
+                phone = str(values[0].get("value"))
+                break
+    contact_tags = [
+        str(t.get("name")).strip()
+        for t in ((contact.get("_embedded") or {}).get("tags") or [])
+        if isinstance(t, dict) and t.get("name")
+    ]
+    return phone, contact_tags
+
+
+def _contact_phone(api: KommoApi, lead: dict) -> str | None:
+    phone, _tags = _contact_info(api, lead)
+    return phone
 
 
 def _download_customer_media(
@@ -681,8 +803,20 @@ def _classify_lead(
     write: bool,
     organization_id: UUID | None = None,
     auto_move_stage: bool = False,
+    extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict:
     lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+    phone, contact_tags = _contact_info(api, lead)
+    if _is_live_lead_internal(lead, extra_contacts=extra_contacts, contact_phone=phone, contact_tags=contact_tags):
+        return {
+            "status": "interno_ignorado",
+            "engine": "filtro_interno",
+            "messages_count": 0,
+            "fields": {},
+            "fields_written": 0,
+            "model_error": None,
+        }
+
     filled = {
         _FIELD_TO_KEY[kommo_insights.normalize(f.get("field_name"))]
         for f in lead.get("custom_fields_values") or []
@@ -698,7 +832,6 @@ def _classify_lead(
     transcript, customer_text = lead_classifier.build_state(
         messages, media_texts, max_chars=settings.decision_model_max_state_chars
     )
-    phone = _contact_phone(api, lead)
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
     decisions = lead_classifier.classify_with_rules(customer_text, phone, specs)
@@ -845,6 +978,7 @@ def _classify_and_store(
     write: bool,
     trigger: str,
     auto_move_stage: bool = False,
+    extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict:
     try:
         result = _classify_lead(
@@ -854,12 +988,19 @@ def _classify_and_store(
             write,
             organization_id=org_id,
             auto_move_stage=auto_move_stage,
+            extra_contacts=extra_contacts,
         )
         error = result.get("model_error")
     except httpx.HTTPError as exc:
         detail = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]
         result = {"status": "erro", "engine": "regras", "messages_count": 0, "fields": {}, "fields_written": 0}
         error = detail
+
+    if result["status"] == "interno_ignorado":
+        with connect() as conn:
+            kommo_repo.delete_lead_classification(conn, org_id, lead_id)
+        return {**result, "error": None}
+
     with connect() as conn:
         kommo_repo.upsert_lead_classification(
             conn,
@@ -877,7 +1018,7 @@ def _classify_and_store(
 
 
 def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
-    """Classifica os próximos `limit` leads do histórico gerando sugestões para aprovação."""
+    """Classifica os próximos `limit` leads externos do histórico gerando sugestões para aprovação."""
     with connect() as conn:
         org = _organization(conn, slug)
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
@@ -885,18 +1026,36 @@ def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="Sincronize os leads do Kommo antes de classificar."
             )
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
         done = kommo_repo.classified_lead_ids(conn, org["id"], include_simulated=False)
         api = _api(conn, org["id"])
 
+    external_leads = [
+        lead
+        for lead in (snapshot.get("leads") or [])
+        if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+    ]
     # Mais recentes primeiro: é onde a classificação ainda muda o atendimento.
-    queue = [lead["id"] for lead in sorted(snapshot["leads"], key=lambda item: -item["created_at"]) if lead["id"] not in done]
+    queue = [
+        lead["id"]
+        for lead in sorted(external_leads, key=lambda item: -item["created_at"])
+        if lead["id"] not in done
+    ]
     batch = queue[:limit]
     written = 0
     classified = 0
     try:
         specs = _field_specs(api) if batch else []
         for lead_id in batch:
-            result = _classify_and_store(org["id"], api, specs, lead_id, write=write, trigger="lote")
+            result = _classify_and_store(
+                org["id"],
+                api,
+                specs,
+                lead_id,
+                write=write,
+                trigger="lote",
+                extra_contacts=extra_contacts,
+            )
             written += result["fields_written"]
             classified += 1 if result["status"] in ("classificado", "sugerido", "gravado") else 0
     except httpx.HTTPError as exc:
@@ -911,7 +1070,7 @@ def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
         "classified": classified,
         "fields_written": written,
         "remaining": len(queue) - len(batch),
-        "total": len(snapshot["leads"]),
+        "total": len(external_leads),
     }
 
 
@@ -1109,7 +1268,12 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
     """Aprova e envia as classificações sugeridas pendentes (campos + etapa) em lote para o Kommo."""
     with connect() as conn:
         org = _organization(conn, slug)
-        pending_ids = kommo_repo.list_pending_suggested_lead_ids(conn, org["id"], limit)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        pending_ids = kommo_repo.list_pending_suggested_lead_ids(
+            conn, org["id"], limit, excluded_lead_ids=internal_ids
+        )
         if not pending_ids:
             return {"processed": 0, "fields_written": 0, "stages_moved": 0, "remaining": 0}
         api = _api(conn, org["id"])
@@ -1144,7 +1308,9 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
         api.close()
 
     with connect() as conn:
-        remaining_rows = kommo_repo.list_pending_suggested_lead_ids(conn, org["id"], 500)
+        remaining_rows = kommo_repo.list_pending_suggested_lead_ids(
+            conn, org["id"], 500, excluded_lead_ids=internal_ids
+        )
         remaining = len(remaining_rows)
         if applied:
             _audit(
@@ -1218,10 +1384,17 @@ def classification_results(slug: str, page: int, page_size: int) -> dict:
     with connect() as conn:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
-        summary = kommo_repo.classification_summary(conn, org["id"])
-        rows = kommo_repo.list_lead_classifications(conn, org["id"], page_size, (page - 1) * page_size)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        summary = kommo_repo.classification_summary(conn, org["id"], excluded_lead_ids=internal_ids)
+        rows = kommo_repo.list_lead_classifications(
+            conn, org["id"], page_size, (page - 1) * page_size, excluded_lead_ids=internal_ids
+        )
         try:
-            feedback_count = kommo_repo.count_classification_feedback(conn, org["id"])
+            feedback_count = kommo_repo.count_classification_feedback(
+                conn, org["id"], excluded_lead_ids=internal_ids
+            )
         except Exception:
             feedback_count = 0
     labels = _field_labels()
@@ -1395,13 +1568,25 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
             # Se o lead estava aguardando o cliente detalhar, não bloqueia a reclassificação quando uma nova mensagem chegar
             if row and row.get("status") != "aguardando_cliente" and (time.time() - row["classified_at"].timestamp()) < _RECLASSIFY_AFTER_SECONDS:
                 recent.add(lead_id)
+        snapshot = kommo_repo.get_crm_snapshot(conn, organization_id)
+        extra_contacts = _custom_internal_contacts_for_org(conn, organization_id)
+        internal_ids = set(_internal_snapshot_lead_ids(snapshot, extra_contacts))
         api = _api(conn, organization_id)
     try:
         specs = _field_specs(api)
         auto_move = bool(get_settings().kommo_auto_move_stage)
-        for lead_id in lead_ids - recent:
+        for lead_id in lead_ids - recent - internal_ids:
             # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
-            _classify_and_store(organization_id, api, specs, lead_id, False, "webhook", auto_move_stage=auto_move)
+            _classify_and_store(
+                organization_id,
+                api,
+                specs,
+                lead_id,
+                False,
+                "webhook",
+                auto_move_stage=auto_move,
+                extra_contacts=extra_contacts,
+            )
     except httpx.HTTPError:
         pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
     finally:
@@ -1708,7 +1893,10 @@ def export_classification_feedback_jsonl(slug: str) -> str:
     """Exporta as correções humanas em formato JSONL pronto para fine-tuning RLCD da Laya."""
     with connect() as conn:
         org = _organization(conn, slug)
-        rows = kommo_repo.list_classification_feedback(conn, org["id"])
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        rows = kommo_repo.list_classification_feedback(conn, org["id"], excluded_lead_ids=internal_ids)
 
     lines: list[str] = []
     for row in rows:
@@ -2062,7 +2250,12 @@ def get_vega_calibration_status(slug: str) -> dict[str, Any]:
     """Retorna progresso de feedbacks por campo, mínimo para `fit()` e status da política no laya-vega."""
     with connect() as conn:
         org = _organization(conn, slug)
-        feedback_rows = kommo_repo.list_classification_feedback(conn, org["id"], limit=5000)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        feedback_rows = kommo_repo.list_classification_feedback(
+            conn, org["id"], limit=5000, excluded_lead_ids=internal_ids
+        )
         api = _api(conn, org["id"])
 
     try:
@@ -2140,7 +2333,12 @@ def trigger_vega_calibration(slug: str) -> dict[str, Any]:
 
     with connect() as conn:
         org = _organization(conn, slug)
-        feedback_rows = kommo_repo.list_classification_feedback(conn, org["id"], limit=5000)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        feedback_rows = kommo_repo.list_classification_feedback(
+            conn, org["id"], limit=5000, excluded_lead_ids=internal_ids
+        )
         api = _api(conn, org["id"])
 
     try:
@@ -2223,7 +2421,12 @@ def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
     capped_limit = max(1, min(30, int(limit)))
     with connect() as conn:
         org = _organization(conn, slug)
-        recent = kommo_repo.list_lead_classifications(conn, org["id"], limit=capped_limit * 3, offset=0)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+        recent = kommo_repo.list_lead_classifications(
+            conn, org["id"], limit=capped_limit * 3, offset=0, excluded_lead_ids=internal_ids
+        )
         api = _api(conn, org["id"])
 
     candidate_ids = [
@@ -2256,6 +2459,9 @@ def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
 
         for lead_id in candidate_ids:
             lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+            phone, contact_tags = _contact_info(api, lead)
+            if _is_live_lead_internal(lead, extra_contacts=extra_contacts, contact_phone=phone, contact_tags=contact_tags):
+                continue
             contacts = (lead.get("_embedded") or {}).get("contacts") or []
             main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
             contact_id = main_contact.get("id") if main_contact else None

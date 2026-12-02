@@ -277,20 +277,41 @@ def update_lead_classification_applied(
     )
 
 
-def list_pending_suggested_lead_ids(conn, organization_id: UUID, limit: int) -> list[int]:
-    rows = conn.execute(
-        """
-        select lead_id
-        from kommo_lead_classifications
-        where organization_id = %s
-          and status in ('sugerido', 'classificado')
-          and fields_written = 0
-          and fields <> '{}'::jsonb
-        order by classified_at desc
-        limit %s
-        """,
-        (organization_id, limit),
-    ).fetchall()
+def list_pending_suggested_lead_ids(
+    conn,
+    organization_id: UUID,
+    limit: int,
+    excluded_lead_ids: list[int] | None = None,
+) -> list[int]:
+    if excluded_lead_ids:
+        rows = conn.execute(
+            """
+            select lead_id
+            from kommo_lead_classifications
+            where organization_id = %s
+              and status in ('sugerido', 'classificado')
+              and fields_written = 0
+              and fields <> '{}'::jsonb
+              and not (lead_id = any(%s))
+            order by classified_at desc
+            limit %s
+            """,
+            (organization_id, excluded_lead_ids, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            select lead_id
+            from kommo_lead_classifications
+            where organization_id = %s
+              and status in ('sugerido', 'classificado')
+              and fields_written = 0
+              and fields <> '{}'::jsonb
+            order by classified_at desc
+            limit %s
+            """,
+            (organization_id, limit),
+        ).fetchall()
     return [r["lead_id"] for r in rows]
 
 
@@ -322,7 +343,33 @@ def update_lead_classification_cleared(conn, organization_id: UUID, lead_id: int
     )
 
 
-def classification_summary(conn, organization_id: UUID):
+def delete_lead_classification(conn, organization_id: UUID, lead_id: int) -> int:
+    cursor = conn.execute(
+        "delete from kommo_lead_classifications where organization_id = %s and lead_id = %s",
+        (organization_id, lead_id),
+    )
+    return getattr(cursor, "rowcount", 0)
+
+
+def classification_summary(conn, organization_id: UUID, excluded_lead_ids: list[int] | None = None):
+    if excluded_lead_ids:
+        return conn.execute(
+            """
+            select count(*) as total,
+                   count(*) filter (where trigger = 'simulacao') as simulated,
+                   count(*) filter (where status in ('classificado', 'sugerido', 'gravado')) as classified,
+                   count(*) filter (where status in ('sugerido', 'classificado') and fields_written = 0) as suggested,
+                   count(*) filter (where status = 'gravado' or fields_written > 0) as written_leads,
+                   count(*) filter (where status = 'aguardando_cliente') as waiting_customer,
+                   count(*) filter (where status = 'sem_conversa') as without_conversation,
+                   count(*) filter (where status = 'erro') as errors,
+                   coalesce(sum(fields_written), 0) as fields_written,
+                   max(classified_at) as last_at
+            from kommo_lead_classifications
+            where organization_id = %s and not (lead_id = any(%s))
+            """,
+            (organization_id, excluded_lead_ids),
+        ).fetchone()
     return conn.execute(
         """
         select count(*) as total,
@@ -342,7 +389,24 @@ def classification_summary(conn, organization_id: UUID):
     ).fetchone()
 
 
-def list_lead_classifications(conn, organization_id: UUID, limit: int, offset: int):
+def list_lead_classifications(
+    conn,
+    organization_id: UUID,
+    limit: int,
+    offset: int,
+    excluded_lead_ids: list[int] | None = None,
+):
+    if excluded_lead_ids:
+        return conn.execute(
+            """
+            select lead_id, status, engine, messages_count, fields, fields_written, error, trigger, classified_at
+            from kommo_lead_classifications
+            where organization_id = %s and not (lead_id = any(%s))
+            order by classified_at desc
+            limit %s offset %s
+            """,
+            (organization_id, excluded_lead_ids, limit, offset),
+        ).fetchall()
     return conn.execute(
         """
         select lead_id, status, engine, messages_count, fields, fields_written, error, trigger, classified_at
@@ -518,11 +582,21 @@ def update_lead_classification_fields(
         )
 
 
-def count_classification_feedback(conn, organization_id: UUID) -> int:
-    row = conn.execute(
-        "select count(*) as total from kommo_classification_feedback where organization_id = %s",
-        (organization_id,),
-    ).fetchone()
+def count_classification_feedback(
+    conn,
+    organization_id: UUID,
+    excluded_lead_ids: list[int] | None = None,
+) -> int:
+    if excluded_lead_ids:
+        row = conn.execute(
+            "select count(*) as total from kommo_classification_feedback where organization_id = %s and not (lead_id = any(%s))",
+            (organization_id, excluded_lead_ids),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "select count(*) as total from kommo_classification_feedback where organization_id = %s",
+            (organization_id,),
+        ).fetchone()
     return int(row["total"]) if row else 0
 
 
@@ -577,7 +651,24 @@ def count_classification_feedback_by_field(conn, organization_id: UUID) -> dict[
     return {str(r["field_key"]): int(r["total"]) for r in rows}
 
 
-def list_classification_feedback(conn, organization_id: UUID, limit: int = 5000):
+def list_classification_feedback(
+    conn,
+    organization_id: UUID,
+    limit: int = 5000,
+    excluded_lead_ids: list[int] | None = None,
+):
+    if excluded_lead_ids:
+        return conn.execute(
+            """
+            select id, lead_id, field_key, predicted_values, predicted_confidence,
+                   predicted_source, corrected_values, is_false_positive, transcript_excerpt, note, created_at
+            from kommo_classification_feedback
+            where organization_id = %s and not (lead_id = any(%s))
+            order by created_at desc
+            limit %s
+            """,
+            (organization_id, excluded_lead_ids, limit),
+        ).fetchall()
     return conn.execute(
         """
         select id, lead_id, field_key, predicted_values, predicted_confidence,

@@ -66,7 +66,7 @@ def _fetch_crm(subdomain: str, token: str) -> tuple[list[dict], list[dict]]:
         for page in range(1, _MAX_PAGES + 1):
             response = client.get(
                 f"{base_url}/api/v4/leads",
-                params={"limit": _PAGE_SIZE, "page": page, "with": "contacts,loss_reason"},
+                params={"limit": _PAGE_SIZE, "page": page, "with": "contacts,companies,loss_reason"},
             )
             if response.status_code == 204:
                 break
@@ -113,13 +113,78 @@ def _fetch_crm(subdomain: str, token: str) -> tuple[list[dict], list[dict]]:
                     break
         except Exception:
             pass
+
+        # Enriquecer contatos e empresas vinculados quando vierem apenas como referência {id}
+        _hydrate_embedded_entities(client, base_url, leads, "contacts", "/api/v4/contacts")
+        _hydrate_embedded_entities(client, base_url, leads, "companies", "/api/v4/companies")
     return pipelines, leads
 
 
-def _dashboard_response(snapshot, configured: bool, subdomain: str | None, days: int) -> dict:
+def _hydrate_embedded_entities(
+    client: httpx.Client,
+    base_url: str,
+    leads: list[dict],
+    embedded_key: str,
+    endpoint: str,
+) -> None:
+    """Completa custom_fields_values, nome e tags dos contatos/empresas embutidos em lotes de 50."""
+    missing_ids: list[int] = []
+    seen: set[int] = set()
+    for lead in leads:
+        for ent in (lead.get("_embedded") or {}).get(embedded_key) or []:
+            eid = ent.get("id")
+            if isinstance(eid, int) and eid not in seen and "custom_fields_values" not in ent:
+                seen.add(eid)
+                missing_ids.append(eid)
+    if not missing_ids:
+        return
+
+    hydrated: dict[int, dict] = {}
+    for idx in range(0, len(missing_ids), 50):
+        chunk = missing_ids[idx : idx + 50]
+        try:
+            time.sleep(0.16)
+            res = client.get(
+                f"{base_url}{endpoint}",
+                params=[("limit", "50"), *[("filter[id][]", str(eid)) for eid in chunk]],
+            )
+            if res.status_code != 200:
+                continue
+            for item in (res.json().get("_embedded") or {}).get(embedded_key) or []:
+                if item.get("id"):
+                    hydrated[int(item["id"])] = item
+        except Exception:
+            continue
+
+    if not hydrated:
+        return
+    for lead in leads:
+        emb = lead.get("_embedded") or {}
+        items = emb.get(embedded_key) or []
+        if not items:
+            continue
+        emb[embedded_key] = [
+            {**ent, **hydrated[ent["id"]]} if isinstance(ent.get("id"), int) and ent["id"] in hydrated else ent
+            for ent in items
+        ]
+
+
+def _dashboard_response(
+    snapshot,
+    configured: bool,
+    subdomain: str | None,
+    days: int,
+    extra_contacts: list[dict[str, str]] | None = None,
+) -> dict:
     if not snapshot:
         return {"configured": configured, "subdomain": subdomain, "fetched_at": None, "dashboard": None}
-    dashboard = kommo_insights.build_dashboard(snapshot["leads"], snapshot["pipelines"], days, time.time())
+    dashboard = kommo_insights.build_dashboard(
+        snapshot["leads"],
+        snapshot["pipelines"],
+        days,
+        time.time(),
+        extra_contacts=extra_contacts,
+    )
     return {
         "configured": configured,
         "subdomain": snapshot["subdomain"],

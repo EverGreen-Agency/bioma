@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 INTERNAL_TAG_NAME = "UNIVET_INTERNO"
-EXCLUDED_TAG_NAMES = {"univet_interno", "teste_eg"}
+EXCLUDED_TAG_NAMES = {"univet_interno", "teste_eg", "teste_maia"}
 
 UNIVET_INTERNAL_CONTACTS: list[dict[str, str]] = [
     {"name": "ELAINE", "phone": "11 92050-8321"},
@@ -109,7 +109,7 @@ def match_internal_contact(
 
 
 def has_excluded_tag(tags: list[str] | None) -> bool:
-    """Verifica se há tag `UNIVET_INTERNO` ou `TESTE_EG` (case-insensitive)."""
+    """Verifica se há tag `UNIVET_INTERNO`, `TESTE_EG` ou `TESTE_MAIA` (case-insensitive)."""
     for tag in tags or []:
         if str(tag).strip().lower() in EXCLUDED_TAG_NAMES:
             return True

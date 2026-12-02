@@ -197,3 +197,77 @@ def test_match_internal_contact_com_contatos_customizados():
     assert hit is not None
     assert hit["name"] == "Eduardo EG Teste"
 
+
+def test_compact_lead_extrai_empresa_contato_tags_e_exclui_teste_maia():
+    lead_empresa = compact_lead(
+        {
+            "id": 201,
+            "name": "Lead Clínica Sorriso",
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": WON_STATUS_ID,
+            "price": 10000,
+            "_embedded": {
+                "contacts": [
+                    {
+                        "id": 10,
+                        "name": "Maria Silva",
+                        "custom_fields_values": [
+                            {"field_code": "CPF", "values": [{"value": "123.456.789-01"}]},
+                        ],
+                        "_embedded": {"tags": [{"name": "VIP"}]},
+                    }
+                ],
+                "companies": [
+                    {
+                        "id": 20,
+                        "name": "Clinica Sorriso Belo Horizonte Ltda",
+                        "custom_fields_values": [
+                            {"field_code": "CNPJ", "values": [{"value": "12.345.678/0001-99"}]},
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    assert "name" not in lead_empresa
+    assert "12345678901" in lead_empresa["documents"]
+    assert "12345678000199" in lead_empresa["documents"]
+    assert "VIP" in lead_empresa["tags"]
+    assert len(lead_empresa["name_hashes"]) >= 2
+
+    lead_teste_maia = compact_lead(
+        {
+            "id": 202,
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": 10,
+            "price": 0,
+            "_embedded": {
+                "contacts": [
+                    {"id": 11, "_embedded": {"tags": [{"name": "TESTE_MAIA"}]}},
+                ]
+            },
+        }
+    )
+    lead_custom_extra = compact_lead(
+        {
+            "id": 203,
+            "created_at": int(NOW - DAY),
+            "updated_at": int(NOW - DAY),
+            "pipeline_id": 1,
+            "status_id": 10,
+            "price": 0,
+            "_embedded": {
+                "contacts": [{"custom_fields_values": [{"field_code": "PHONE", "values": [{"value": "11 99999-1234"}]}]}]
+            },
+        }
+    )
+    extras = [{"name": "Eduardo EG Teste", "phone": "11 99999-1234"}]
+    dashboard = build_dashboard([lead_empresa, lead_teste_maia, lead_custom_extra], PIPELINES, 30, NOW, extra_contacts=extras)
+    assert dashboard["totals"]["leads"] == 1
+    assert dashboard["totals"]["excluded_internal"] == 2
+
+

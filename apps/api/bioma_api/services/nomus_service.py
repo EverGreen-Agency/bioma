@@ -9,6 +9,7 @@ Responsável por:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -16,6 +17,8 @@ import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
+
+from bioma_api.univet_internal_contacts import is_internal_lead
 
 from bioma_api.integrations.nomus import (
     NomusClient,
@@ -257,7 +260,16 @@ def resolve_marketing_channel_from_lead(lead: dict[str, Any]) -> str:
     return "Campanha de Marketing"
 
 
-def index_kommo_leads(leads: list[dict[str, Any]]) -> dict[str, Any]:
+def _hash_match_name(norm_name: str) -> str | None:
+    if len(norm_name) < 3:
+        return None
+    return hashlib.sha256(norm_name.encode("utf-8")).hexdigest()[:16]
+
+
+def index_kommo_leads(
+    leads: list[dict[str, Any]],
+    extra_contacts: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
     """Cria índices em memória para busca O(1) de leads por documento, telefone, e-mail e território."""
     by_doc: dict[str, dict[str, Any]] = {}
     by_phone: dict[str, dict[str, Any]] = {}
@@ -267,7 +279,7 @@ def index_kommo_leads(leads: list[dict[str, Any]]) -> dict[str, Any]:
 
     for l in leads:
         lid = l.get("id")
-        if not lid:
+        if not lid or is_internal_lead(l, extra_contacts=extra_contacts):
             continue
 
         for doc in l.get("documents") or []:
@@ -294,6 +306,8 @@ def index_kommo_leads(leads: list[dict[str, Any]]) -> dict[str, Any]:
             lead_name = normalize_client_name(l.get("name") or l.get("client_name"))
             if lead_name:
                 by_name_uf.setdefault((lead_name, uf_upper), []).append(l)
+            for nh in l.get("name_hashes") or []:
+                by_name_uf.setdefault((nh, uf_upper), []).append(l)
 
     return {
         "by_doc": by_doc,
@@ -355,12 +369,23 @@ def reconcile_order_with_kommo(
         matched = by_email[cli_email]
         return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "email"
 
-    # Tier 4: Match por Nome e UF
-    if cli_nome and cli_uf and (cli_nome, cli_uf) in by_name_uf:
-        candidates = [l for l in by_name_uf[(cli_nome, cli_uf)] if l.get("id") not in assigned]
-        if candidates:
-            matched = candidates[0]
-            return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "nome_territorio"
+    # Tier 4: Match por Nome / Razão Social e UF (suporta nome em claro ou hash SHA-256)
+    if cli_uf:
+        name_candidates = list(dict.fromkeys([
+            normalize_client_name(client.get("nome")),
+            normalize_client_name(client.get("razaoSocial")),
+        ]))
+        for cname in [c for c in name_candidates if c]:
+            lookup_keys = [cname]
+            chash = _hash_match_name(cname)
+            if chash:
+                lookup_keys.append(chash)
+            for lkey in lookup_keys:
+                if (lkey, cli_uf) in by_name_uf:
+                    candidates = [l for l in by_name_uf[(lkey, cli_uf)] if l.get("id") not in assigned]
+                    if candidates:
+                        matched = candidates[0]
+                        return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "nome_territorio"
 
     # Tier 5: Aproximação Temporal no mesmo Estado / Território (apenas leads ganhos não associados, valor >= 1000)
     if cli_uf and cli_uf in by_uf and order_ts and order_val >= 1000.0:
@@ -390,6 +415,7 @@ def compute_nomus_analytics(
     days: int = 0,
     leads: list[dict[str, Any]] | None = None,
     exclude_safety: bool = True,
+    extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Calcula faturamento, pedidos e triangulação com o Kommo CRM.
 
@@ -466,7 +492,7 @@ def compute_nomus_analytics(
     ]
 
     clients_cache = data.get("clients_cache") or {}
-    indices = index_kommo_leads(leads or [])
+    indices = index_kommo_leads(leads or [], extra_contacts=extra_contacts)
     assigned_lead_ids: set[int] = set()
 
     # Construção de pedidos auditados para a ferramenta de conciliação / triangulação

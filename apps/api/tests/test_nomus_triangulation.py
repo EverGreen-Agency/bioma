@@ -213,3 +213,47 @@ def test_compute_nomus_analytics_integration():
         assert order_direct["lead_id"] is None
         assert order_direct["match_method"] == "direto_erp"
 
+
+def test_nomus_reconcilia_razao_social_via_hash_e_ignora_lead_interno():
+    from bioma_api.kommo_insights import compact_lead
+
+    lead_interno = compact_lead(
+        {
+            "id": 5001,
+            "created_at": 1700000000,
+            "updated_at": 1700000000,
+            "custom_fields_values": [
+                {"field_name": "UF", "values": [{"value": "SP"}]},
+            ],
+            "_embedded": {
+                "tags": [{"name": "UNIVET_INTERNO"}],
+                "companies": [{"custom_fields_values": [{"field_code": "CNPJ", "values": [{"value": "99.999.999/0001-99"}]}]}],
+            },
+        }
+    )
+    lead_pj = compact_lead(
+        {
+            "id": 5002,
+            "name": "Lead PJ Atendimento",
+            "created_at": 1700000000,
+            "updated_at": 1700000000,
+            "custom_fields_values": [{"field_name": "UF", "values": [{"value": "MG"}]}],
+            "_embedded": {
+                "companies": [{"name": "Clinica Sorriso Mineiro Ltda"}],
+            },
+        }
+    )
+
+    indices = index_kommo_leads([lead_interno, lead_pj])
+    assert "99999999000199" not in indices["by_doc"]
+
+    st, lid, _orig, method = reconcile_order_with_kommo(
+        client={"nome": "Dr. Joao", "razaoSocial": "Clinica Sorriso Mineiro Ltda", "uf": "MG"},
+        indices=indices,
+        order_ts=1700100000,
+    )
+    assert st == "conciliado"
+    assert lid == 5002
+    assert method == "nome_territorio"
+
+
