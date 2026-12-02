@@ -551,4 +551,209 @@ def test_enrich_customer_media_interrompe_em_chave_invalida_sem_sujar_cache(monk
     assert upserts == []  # não grava erro no cache por falha de credencial
 
 
+def test_vega_abstain_e_metadados_conformal_preservados():
+    from bioma_api.lead_classifier import (
+        allowed_stage_targets,
+        find_stage,
+        parse_pipeline_stages,
+        stage_decision_from_answer,
+    )
+
+    answers = {
+        "segmento": {
+            "choice": "Dental",
+            "confidence": 0.94,
+            "abstain": False,
+            "route": "auto",
+            "route_reason": "band: precision >= 0.95",
+            "calibrated": True,
+            "prediction_set": ["Dental"],
+        },
+        "produto": {
+            "choice": "Galileana",
+            "confidence": 0.92,
+            "abstain": True,
+            "route": "review",
+            "prediction_set": ["Galileana", "Prismática"],
+        },
+    }
+    decs = decisions_from_answers(answers, SPECS)
+    assert "segmento" in decs
+    assert decs["segmento"]["route"] == "auto"
+    assert decs["segmento"]["calibrated"] is True
+    assert decs["segmento"]["prediction_set"] == ["Dental"]
+    assert "produto" not in decs  # abstain=True descarta sugestão mesmo com confiança alta
+
+    stages = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)[9001]
+    st03 = find_stage(stages, status_id=103)
+    targets = allowed_stage_targets(st03, stages)
+    assert stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.95, "abstain": True}, st03, targets) is None
+    st_dec = stage_decision_from_answer(
+        {"choice": "06 Representante", "confidence": 0.91, "abstain": False, "route": "review", "route_reason": "conformal set"},
+        st03,
+        targets,
+    )
+    assert st_dec is not None and st_dec["route"] == "review"
+
+
+def test_build_state_contexto_expandido_e_dataset_fit_vega():
+    from bioma_api.lead_classifier import (
+        STAGE_KEEP_CURRENT,
+        build_vega_fit_dataset,
+        filter_ready_vega_dataset,
+        parse_pipeline_stages,
+        vega_min_rows_for_question,
+    )
+
+    long_msgs = [{"type": "incoming", "text": "x" * 6000, "created_at": 1}]
+    short_t, _ = build_state(long_msgs, max_chars=3200)
+    wide_t, _ = build_state(long_msgs, max_chars=32000)
+    assert "[...]" in short_t
+    assert "[...]" not in wide_t and len(wide_t) > 6000
+
+    # 3 opções (Dental, Medical, nao_informado) -> fits 5*3=15, cal max(10, ceil(15*0.25/0.75)=5)=10 -> 25
+    assert vega_min_rows_for_question(3) == 25
+
+    stages = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)
+    # Gera 25 feedbacks de segmento (pronto) + 5 de produto (ainda insuficiente) + 2 de etapa (falso positivo)
+    fb_rows = []
+    for i in range(25):
+        fb_rows.append(
+            {
+                "lead_id": 1000 + i,
+                "field_key": "segmento",
+                "corrected_values": ["Dental" if i % 2 == 0 else "Medical"],
+                "is_false_positive": False,
+                "transcript_excerpt": f"Cliente: Sou dentista ou medico #{i}",
+            }
+        )
+    fb_rows.append(
+        {
+            "lead_id": 1000,
+            "field_key": "etapa",
+            "corrected_values": [],
+            "is_false_positive": True,
+            "transcript_excerpt": "Cliente: Só tirando dúvida",
+        }
+    )
+    fb_rows.append(
+        {
+            "lead_id": 1001,
+            "field_key": "produto",
+            "corrected_values": ["Galileana"],
+            "is_false_positive": False,
+            "transcript_excerpt": "Cliente: Quero galileana",
+        }
+    )
+
+    rows, questions, stats = build_vega_fit_dataset(fb_rows, SPECS, stages)
+    assert stats["segmento"]["ready"] is True
+    assert stats["produto"]["ready"] is False
+    assert stats["etapa"]["ready"] is False
+    # Confirma mapeamento de falso positivo de etapa no dataset completo
+    row_1000 = next(r for r in rows if "1000" not in r["state"] and "0" in r["state"] or "dentista" in r["state"])
+    assert any(r["gold"].get("etapa") == STAGE_KEEP_CURRENT for r in rows)
+
+    ready_rows, ready_questions = filter_ready_vega_dataset(rows, questions, stats)
+    assert list(ready_questions.keys()) == ["segmento"]
+    assert len(ready_rows) == 25
+
+
+def test_apply_classification_grava_feedback_positivo_e_benchmark_shadow(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+    from bioma_api import lead_classifier
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    inserted_pos = []
+
+    class FakeApi:
+        def request(self, method: str, path: str, **kwargs):
+            if method == "GET" and "/leads/" in path:
+                return {"id": 501, "name": "Dr. Teste", "pipeline_id": 9001, "status_id": 103, "_embedded": {"contacts": [{"id": 10, "is_main": True}]}}
+            if method == "GET" and "/talks/" in path and "/messages" in path:
+                return {"_embedded": {"messages": [{"id": "m1", "type": "incoming", "text": "Sou dentista e quero lupa Galileana", "created_at": 1}]}}
+            if method == "GET" and path == "/api/v4/talks":
+                return {"_embedded": {"talks": [{"talk_id": 77}]}}
+            return {}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(kommo_portal, "connect", MagicMock())
+    monkeypatch.setattr(kommo_portal, "_organization", lambda *_args: {"id": org_id, "slug": "univet"})
+    monkeypatch.setattr(kommo_portal, "_api", lambda *_args: FakeApi())
+    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda *_args: SPECS)
+    monkeypatch.setattr(
+        kommo_portal,
+        "_cached_pipeline_stages",
+        lambda *_args: lead_classifier.parse_pipeline_stages(_UNIVET_PIPELINE_RAW),
+    )
+    monkeypatch.setattr(kommo_portal, "_enrich_customer_media", lambda *_args: {})
+    monkeypatch.setattr(kommo_portal, "_contact_phone", lambda *_args: None)
+    monkeypatch.setattr(kommo_portal, "_audit", lambda *_args: None)
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_lead_classification_detail",
+        lambda *_args: {
+            "lead_id": 501,
+            "fields": {"segmento": {"values": ["Dental"], "confidence": 0.93, "source": "modelo"}},
+        },
+    )
+    monkeypatch.setattr(
+        kommo_portal,
+        "_apply_decisions_to_kommo",
+        lambda *_args: ({"segmento": {"values": ["Dental"], "confidence": 0.93, "source": "modelo", "written": True, "status": "gravado"}}, 1, False),
+    )
+    monkeypatch.setattr(kommo_portal.kommo_repo, "update_lead_classification_applied", lambda *_args: None)
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "insert_positive_classification_feedback_if_absent",
+        lambda _conn, _org, lid, fkey, *_rest, **kw: inserted_pos.append((lid, fkey)) or True,
+    )
+
+    res = kommo_portal.apply_classification("univet", 501)
+    assert res["status"] == "gravado"
+    assert inserted_pos == [(501, "segmento")]
+
+    # Benchmark shadow compara dois endpoints sem alterar o CRM
+    monkeypatch.setattr(
+        kommo_portal,
+        "get_settings",
+        lambda: SimpleNamespace(
+            decision_model_url="https://laya-antiga/v1/systemone",
+            decision_model_api_key="old-key",
+            decision_model_name="laya-multilingual",
+            decision_model_candidate_url="https://laya-vega/v1/systemone",
+            decision_model_candidate_api_key="vega-key",
+            decision_model_timeout_seconds=30,
+        ),
+    )
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "list_lead_classifications",
+        lambda *_args, **_kw: [{"lead_id": 501, "status": "sugerido", "messages_count": 2}],
+    )
+
+    def fake_ask(_state, questions, url, _key, _model, **_kw):
+        if "laya-vega" in url:
+            return {
+                k: {"choice": "Medical" if k == "segmento" else next(iter(q["criteria"])), "confidence": 0.95, "route": "auto", "abstain": False}
+                for k, q in questions.items()
+            }
+        return {
+            k: {"choice": "Dental" if k == "segmento" else next(iter(q["criteria"])), "confidence": 0.88}
+            for k, q in questions.items()
+        }
+
+    monkeypatch.setattr(kommo_portal.lead_classifier, "ask_decision_model", fake_ask)
+    bench = kommo_portal.benchmark_vega_shadow("univet", limit=5)
+    assert bench["tested_leads"] == 1
+    assert bench["items"][0]["diverged"] is True
+    assert bench["vega_auto_rate"] == 1.0
+
+
+
 

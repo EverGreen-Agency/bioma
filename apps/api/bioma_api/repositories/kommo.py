@@ -526,6 +526,57 @@ def count_classification_feedback(conn, organization_id: UUID) -> int:
     return int(row["total"]) if row else 0
 
 
+def insert_positive_classification_feedback_if_absent(
+    conn,
+    organization_id: UUID,
+    lead_id: int,
+    field_key: str,
+    predicted_values: list[str],
+    predicted_confidence: float | None,
+    predicted_source: str | None,
+    approved_values: list[str],
+    transcript_excerpt: str | None,
+    note: str = "aprovado_no_painel",
+) -> bool:
+    """Registra aprovação positiva no dataset RLCD apenas se não houver feedback/correção anterior."""
+    cursor = conn.execute(
+        """
+        insert into kommo_classification_feedback (
+            organization_id, lead_id, field_key, predicted_values, predicted_confidence,
+            predicted_source, corrected_values, is_false_positive, transcript_excerpt, note
+        )
+        values (%s, %s, %s, %s, %s, %s, %s, false, %s, %s)
+        on conflict (organization_id, lead_id, field_key) do nothing
+        """,
+        (
+            organization_id,
+            lead_id,
+            field_key,
+            Jsonb(predicted_values),
+            predicted_confidence,
+            predicted_source,
+            Jsonb(approved_values),
+            transcript_excerpt,
+            note,
+        ),
+    )
+    return getattr(cursor, "rowcount", 0) > 0
+
+
+def count_classification_feedback_by_field(conn, organization_id: UUID) -> dict[str, int]:
+    rows = conn.execute(
+        """
+        select field_key, count(*) as total
+        from kommo_classification_feedback
+        where organization_id = %s
+          and coalesce(length(trim(transcript_excerpt)), 0) > 0
+        group by field_key
+        """,
+        (organization_id,),
+    ).fetchall()
+    return {str(r["field_key"]): int(r["total"]) for r in rows}
+
+
 def list_classification_feedback(conn, organization_id: UUID, limit: int = 5000):
     return conn.execute(
         """

@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     decision_model_url: str = "https://api.typesafe.ai/v1/systemone"
     decision_model_api_key: str | None = None
     decision_model_name: str = "jev-latest"
+    # Serviço candidato (laya-vega) para benchmark shadow A/B antes do cutover e contexto expandido (73k tokens).
+    decision_model_candidate_url: str | None = None
+    decision_model_candidate_api_key: str | None = None
+    decision_model_max_state_chars: int = 3200
+    decision_model_timeout_seconds: int = 45
     # Chave futura para mover etapa automaticamente no webhook (False = 100% Human-in-the-Loop).
     kommo_auto_move_stage: bool = False
     # Extração de mídia de mensagens do cliente no Kommo (áudio, foto, vídeo curto -> texto para Laya AI).

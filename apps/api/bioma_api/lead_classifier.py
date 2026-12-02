@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import mimetypes
 import re
 from dataclasses import dataclass
@@ -498,11 +499,12 @@ def extract_media_with_gemini(
 def build_state(
     messages: list[dict[str, Any]],
     media_texts: dict[str, str] | None = None,
+    max_chars: int = _STATE_BUDGET,
 ) -> tuple[str, str]:
     """Devolve (transcrição para o modelo, só as falas do cliente para as regras).
 
     Quando `media_texts` é informado, injeta transcrições/descrições de áudio, foto e vídeo
-    apenas nas mensagens do cliente. Corta pelo meio quando a conversa é longa.
+    apenas nas mensagens do cliente. Corta pelo meio quando a conversa excede `max_chars`.
     """
     lines = []
     customer = []
@@ -528,9 +530,10 @@ def build_state(
             if raw_customer:
                 customer.append(raw_customer)
     transcript = "\n".join(lines)
-    if len(transcript) > _STATE_BUDGET:
-        head = transcript[: int(_STATE_BUDGET * 0.6)]
-        tail = transcript[-int(_STATE_BUDGET * 0.4) :]
+    budget = max(400, int(max_chars or _STATE_BUDGET))
+    if len(transcript) > budget:
+        head = transcript[: int(budget * 0.6)]
+        tail = transcript[-int(budget * 0.4) :]
         transcript = f"{head}\n[...]\n{tail}"
     return transcript, "\n".join(customer)
 
@@ -583,16 +586,37 @@ def build_questions(specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     return questions
 
 
+def _vega_meta(answer: dict[str, Any] | None) -> dict[str, Any]:
+    """Extrai metadados de roteamento conformal do Vega quando presentes na resposta."""
+    if not isinstance(answer, dict):
+        return {}
+    extra: dict[str, Any] = {}
+    if answer.get("route") in ("auto", "review"):
+        extra["route"] = answer["route"]
+    if answer.get("route_reason"):
+        extra["route_reason"] = str(answer["route_reason"])
+    if isinstance(answer.get("calibrated"), bool):
+        extra["calibrated"] = answer["calibrated"]
+    if isinstance(answer.get("prediction_set"), list):
+        extra["prediction_set"] = [str(item) for item in answer["prediction_set"]]
+    if isinstance(answer.get("abstain"), bool):
+        extra["abstain"] = answer["abstain"]
+    return extra
+
+
 def decisions_from_answers(answers: dict[str, Any], specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     by_key = {spec.key: spec for spec in specs}
     decisions = {}
     for key, answer in (answers or {}).items():
         spec = by_key.get(key)
-        choice = (answer or {}).get("choice")
-        confidence = float((answer or {}).get("confidence") or 0)
+        ans = answer or {}
+        if ans.get("abstain") is True:
+            continue
+        choice = ans.get("choice")
+        confidence = float(ans.get("confidence") or 0)
         if not spec or choice in (None, UNDECIDED) or choice not in spec.options or confidence < MIN_CONFIDENCE:
             continue
-        decisions[key] = {"values": [choice], "confidence": round(confidence, 3), "source": "modelo"}
+        decisions[key] = {"values": [choice], "confidence": round(confidence, 3), "source": "modelo", **_vega_meta(ans)}
     return decisions
 
 
@@ -612,13 +636,25 @@ def normalize_model_name(model: str | None) -> str:
     return raw
 
 
-def ask_decision_model(state: str, questions: dict[str, Any], url: str, api_key: str, model: str) -> dict[str, Any]:
+def ask_decision_model(
+    state: str,
+    questions: dict[str, Any],
+    url: str,
+    api_key: str,
+    model: str,
+    *,
+    policy_id: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
     resolved_model = normalize_model_name(model)
+    body: dict[str, Any] = {"state": state, "model": resolved_model, "questions": questions}
+    if policy_id:
+        body["policy_id"] = policy_id
     response = httpx.post(
         url,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={"state": state, "model": resolved_model, "questions": questions},
-        timeout=30,
+        json=body,
+        timeout=timeout,
     )
     response.raise_for_status()
     return response.json().get("answers") or {}
@@ -858,6 +894,8 @@ def stage_decision_from_answer(
     """Converte a resposta da Laya sobre etapa em decisão validada e protegida por limiar."""
     if not answer or not targets:
         return None
+    if answer.get("abstain") is True:
+        return None
     choice = answer.get("choice")
     confidence = float(answer.get("confidence") or 0.0)
     if not choice or choice in (STAGE_KEEP_CURRENT, UNDECIDED):
@@ -876,6 +914,7 @@ def stage_decision_from_answer(
         "from_status_id": current_stage.status_id,
         "confidence": round(confidence, 3),
         "source": "modelo",
+        **_vega_meta(answer),
     }
 
 
@@ -900,4 +939,137 @@ def can_apply_stage_transition(
         return target_stage.code in HUMAN_STAGE_TARGET_CODES
     allowed_codes = _ALLOWED_STAGE_TRANSITIONS.get(live_current_stage.code or "")
     return bool(allowed_codes and target_stage.code in allowed_codes)
+
+
+# --- Dataset e Requisitos para Treino / Calibração Vega -----------------------
+
+
+def vega_min_rows_for_question(num_options: int, folds: int = 5, calibrate: bool = True) -> int:
+    """Espelha exatamente `VegaAgent.min_rows(questions)` do laya/vega.py."""
+    fit_need = max(2 * folds, folds * max(num_options, 2))
+    if not calibrate:
+        return fit_need
+    cal_need = max(10, math.ceil(fit_need * 0.25 / 0.75))
+    return fit_need + cal_need
+
+
+def build_stage_fit_question(stages_by_pipeline: dict[int, list[StageInfo]]) -> dict[str, Any] | None:
+    """Monta a pergunta canônica de etapa para treino das heads no Vega."""
+    best: list[StageInfo] = []
+    target_set = set(HUMAN_STAGE_TARGET_CODES)
+    for stages in (stages_by_pipeline or {}).values():
+        matched = [st for st in stages if st.code in target_set]
+        if len(matched) > len(best):
+            best = matched
+    if not best:
+        return None
+    criteria: dict[str, str] = {}
+    for code in HUMAN_STAGE_TARGET_CODES:
+        st = next((item for item in best if item.code == code), None)
+        if st and code in _STAGE_CRITERIA:
+            criteria[st.name] = _STAGE_CRITERIA[code]
+    if not criteria:
+        return None
+    criteria[STAGE_KEEP_CURRENT] = "Ainda não há evidência clara para avançar de etapa; manter etapa atual."
+    instructions = (
+        f"{STAGE_QUESTION_PROMPT} "
+        f"(Escolha uma etapa apenas se a conversa comprovar claramente a transição; caso contrário selecione '{STAGE_KEEP_CURRENT}')."
+    )
+    return {"type": "choice", "instructions": instructions, "criteria": criteria}
+
+
+def build_vega_fit_dataset(
+    feedback_rows: list[dict[str, Any]],
+    specs: list[FieldSpec],
+    stages_by_pipeline: dict[int, list[StageInfo]],
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, dict[str, Any]]]:
+    """Converte feedbacks do Bioma em `(rows, questions, field_stats)` para `POST /v1/fit`."""
+    questions = build_questions(specs)
+    stage_q = build_stage_fit_question(stages_by_pipeline)
+    if stage_q:
+        questions[STAGE_FIELD_KEY] = stage_q
+
+    grouped: dict[int, dict[str, Any]] = {}
+    counts: dict[str, int] = {key: 0 for key in questions}
+
+    for row in feedback_rows:
+        fkey = str(row.get("field_key") or "").strip()
+        q = questions.get(fkey)
+        if not q:
+            continue
+        state = str(row.get("transcript_excerpt") or "").strip()
+        if not state:
+            continue
+
+        is_fp = bool(row.get("is_false_positive"))
+        if is_fp:
+            label = STAGE_KEEP_CURRENT if fkey == STAGE_FIELD_KEY else UNDECIDED
+        else:
+            vals = [str(v).strip() for v in (row.get("corrected_values") or []) if str(v).strip()]
+            criteria = q.get("criteria") or {}
+            label = next((v for v in vals if v in criteria), None)
+            if not label:
+                continue
+
+        lead_id = int(row["lead_id"])
+        entry = grouped.get(lead_id)
+        if entry is None:
+            entry = {"lead_id": lead_id, "state": state, "gold": {}}
+            grouped[lead_id] = entry
+        elif len(state) > len(entry["state"]):
+            entry["state"] = state
+
+        if fkey not in entry["gold"]:
+            counts[fkey] = counts.get(fkey, 0) + 1
+        entry["gold"][fkey] = label
+
+    rows = [{"state": item["state"], "gold": item["gold"]} for item in grouped.values() if item["gold"]]
+    stats: dict[str, dict[str, Any]] = {}
+    for fkey, q in questions.items():
+        n_opts = len(q.get("criteria") or {})
+        min_needed = vega_min_rows_for_question(n_opts)
+        cnt = counts.get(fkey, 0)
+        stats[fkey] = {
+            "count": cnt,
+            "min_rows": min_needed,
+            "options_count": n_opts,
+            "ready": cnt >= min_needed,
+        }
+    return rows, questions, stats
+
+
+def filter_ready_vega_dataset(
+    rows: list[dict[str, Any]],
+    questions: dict[str, Any],
+    stats: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Filtra apenas perguntas prontas (`ready=True`) garantindo `len(rows) >= min_rows`."""
+    ready_keys = [
+        k for k, st in stats.items() if st.get("ready") and k in questions
+    ]
+    if not ready_keys:
+        return [], {}
+    # Remove perguntas cujo requisito máximo excede o número total de linhas agrupadas válidas.
+    ready_keys.sort(key=lambda k: stats[k]["min_rows"])
+    selected: list[str] = []
+    for k in ready_keys:
+        candidate_keys = set(selected) | {k}
+        candidate_rows = [
+            {"state": r["state"], "gold": {gk: gv for gk, gv in r["gold"].items() if gk in candidate_keys}}
+            for r in rows
+            if any(gk in candidate_keys for gk in r["gold"])
+        ]
+        max_req = max(stats[ck]["min_rows"] for ck in candidate_keys)
+        if len(candidate_rows) >= max_req:
+            selected.append(k)
+    if not selected:
+        return [], {}
+    sel_set = set(selected)
+    filtered_questions = {k: questions[k] for k in selected}
+    filtered_rows = [
+        {"state": r["state"], "gold": {gk: gv for gk, gv in r["gold"].items() if gk in sel_set}}
+        for r in rows
+        if any(gk in sel_set for gk in r["gold"])
+    ]
+    return filtered_rows, filtered_questions
 

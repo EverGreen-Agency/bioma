@@ -694,14 +694,16 @@ def _classify_lead(
 
     messages = _lead_messages(api, lead_id, contact_id)
     media_texts = _enrich_customer_media(organization_id, api, lead_id, messages)
-    transcript, customer_text = lead_classifier.build_state(messages, media_texts)
+    settings = get_settings()
+    transcript, customer_text = lead_classifier.build_state(
+        messages, media_texts, max_chars=settings.decision_model_max_state_chars
+    )
     phone = _contact_phone(api, lead)
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
     decisions = lead_classifier.classify_with_rules(customer_text, phone, specs)
     engine = "regras"
     model_error = None
-    settings = get_settings()
 
     # Lê as etapas do pipeline atual do lead (sem nunca cruzar para outro funil)
     stages_by_pipeline: dict[int, list[lead_classifier.StageInfo]] = {}
@@ -724,6 +726,8 @@ def _classify_lead(
                 settings.decision_model_url,
                 settings.decision_model_api_key,
                 settings.decision_model_name,
+                policy_id=str(organization_id) if organization_id else None,
+                timeout=settings.decision_model_timeout_seconds,
             )
             decisions = lead_classifier.merge_decisions(lead_classifier.decisions_from_answers(answers, specs), decisions)
             if current_stage and stage_targets:
@@ -997,6 +1001,66 @@ def _apply_decisions_to_kommo(
     return updated_fields, total_written, stage_moved
 
 
+def _record_positive_approval_feedback(
+    organization_id: UUID,
+    api: KommoApi,
+    lead_id: int,
+    updated_fields: dict[str, Any],
+) -> int:
+    """Salva aprovações positivas humanas para treino futuro sem sobrescrever correções manuais."""
+    eligible = {
+        key: item
+        for key, item in (updated_fields or {}).items()
+        if key != "uf"
+        and (key in lead_classifier.TARGET_FIELDS or key == lead_classifier.STAGE_FIELD_KEY)
+        and isinstance(item, dict)
+        and (item.get("written") or item.get("status") == "gravado")
+        and (item.get("values") or [])
+    }
+    if not eligible:
+        return 0
+
+    transcript_excerpt: str | None = None
+    try:
+        lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+        contacts = (lead.get("_embedded") or {}).get("contacts") or []
+        main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
+        contact_id = main_contact.get("id") if main_contact else None
+        messages = _lead_messages(api, lead_id, contact_id)
+        media_texts = _enrich_customer_media(organization_id, api, lead_id, messages)
+        transcript, _ = lead_classifier.build_state(messages, media_texts, max_chars=24000)
+        if transcript:
+            transcript_excerpt = transcript[:24000]
+    except Exception:
+        transcript_excerpt = None
+
+    if not transcript_excerpt:
+        return 0
+
+    inserted = 0
+    with connect() as conn:
+        for key, item in eligible.items():
+            vals = [str(v).strip() for v in (item.get("values") or []) if str(v).strip()]
+            if not vals:
+                continue
+            conf = item.get("confidence")
+            src = item.get("source")
+            if kommo_repo.insert_positive_classification_feedback_if_absent(
+                conn,
+                organization_id,
+                lead_id,
+                key,
+                vals,
+                float(conf) if conf is not None else None,
+                str(src) if src else None,
+                vals,
+                transcript_excerpt,
+                note="aprovado_no_painel",
+            ):
+                inserted += 1
+    return inserted
+
+
 def apply_classification(slug: str, lead_id: int) -> dict:
     """Aprova e envia as classificações sugeridas (campos + etapa) para um lead específico ao Kommo."""
     with connect() as conn:
@@ -1021,6 +1085,10 @@ def apply_classification(slug: str, lead_id: int) -> dict:
                 "kommo.lead_classification_applied",
                 {"lead_id": lead_id, "fields_written": total_written, "stage_moved": stage_moved},
             )
+        try:
+            _record_positive_approval_feedback(org["id"], api, lead_id, updated_fields)
+        except Exception as exc:
+            logger.warning("Falha ao registrar feedback positivo do lead %s: %s", lead_id, exc)
         return {
             "status": "gravado",
             "lead_id": lead_id,
@@ -1059,6 +1127,10 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
             )
             with connect() as conn:
                 kommo_repo.update_lead_classification_applied(conn, org["id"], lead_id, updated_fields, written_count)
+            try:
+                _record_positive_approval_feedback(org["id"], api, lead_id, updated_fields)
+            except Exception as exc:
+                logger.warning("Falha ao registrar feedback positivo em lote do lead %s: %s", lead_id, exc)
             applied += 1
             total_written += written_count
             if moved:
@@ -1225,6 +1297,8 @@ def test_classification(slug: str, text: str, phone: str | None = None) -> dict:
                 settings.decision_model_url,
                 settings.decision_model_api_key,
                 model_name,
+                policy_id=str(org["id"]),
+                timeout=settings.decision_model_timeout_seconds,
             )
             latency_ms = int((time.perf_counter() - start) * 1000)
             model_decisions = lead_classifier.decisions_from_answers(answers, specs)
@@ -1527,9 +1601,9 @@ def submit_classification_feedback(
         contact_id = main_contact.get("id") if main_contact else None
         messages = _lead_messages(api, lead_id, contact_id)
         media_texts = _enrich_customer_media(org["id"], api, lead_id, messages)
-        transcript, _ = lead_classifier.build_state(messages, media_texts)
+        transcript, _ = lead_classifier.build_state(messages, media_texts, max_chars=24000)
         if transcript:
-            transcript_excerpt = transcript[:1800]
+            transcript_excerpt = transcript[:24000]
         if field_key == lead_classifier.STAGE_FIELD_KEY:
             stages_by_pipeline = _cached_pipeline_stages(api, org["id"])
             live_pid, pipeline_stages, live_current = _resolve_lead_stage(lead, stages_by_pipeline)
@@ -1940,5 +2014,355 @@ def apply_internal_tags(
         "contacts_tagged": contacts_tagged,
         "leads_tagged": leads_tagged,
         "errors": errors,
+    }
+
+
+# --- Laya-Vega: Calibração RLCD (fit/S3) e Benchmark Shadow A/B ---------------
+
+
+def _base_model_url(systemone_url: str | None) -> str | None:
+    raw = (systemone_url or "").strip().rstrip("/")
+    if not raw:
+        return None
+    if raw.endswith("/v1/systemone"):
+        return raw[: -len("/v1/systemone")]
+    return raw
+
+
+def _vega_endpoint() -> tuple[str | None, str | None, str]:
+    """Resolve (base_url, api_key, mode) para o serviço laya-vega (`candidate` ou `primary`)."""
+    settings = get_settings()
+    if settings.decision_model_candidate_url:
+        return (
+            _base_model_url(settings.decision_model_candidate_url),
+            settings.decision_model_candidate_api_key or settings.decision_model_api_key,
+            "candidate",
+        )
+    if settings.decision_model_url and "api.typesafe.ai" not in settings.decision_model_url:
+        return (
+            _base_model_url(settings.decision_model_url),
+            settings.decision_model_api_key,
+            "primary",
+        )
+    return None, None, "unconfigured"
+
+
+def _percentile(values: list[int], q: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((len(ordered) - 1) * q))))
+    return int(ordered[idx])
+
+
+def get_vega_calibration_status(slug: str) -> dict[str, Any]:
+    """Retorna progresso de feedbacks por campo, mínimo para `fit()` e status da política no laya-vega."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        feedback_rows = kommo_repo.list_classification_feedback(conn, org["id"], limit=5000)
+        api = _api(conn, org["id"])
+
+    try:
+        specs = _cached_field_specs(api, org["id"])
+        try:
+            stages_by_pipeline = _cached_pipeline_stages(api, org["id"])
+        except httpx.HTTPError:
+            stages_by_pipeline = {}
+    except httpx.HTTPError as exc:
+        raise kommo_crm._kommo_error(exc) from exc
+    finally:
+        api.close()
+
+    rows, _questions, stats = lead_classifier.build_vega_fit_dataset(
+        feedback_rows, specs, stages_by_pipeline
+    )
+    labels = _field_labels()
+    fields_progress = [
+        {
+            "key": key,
+            "label": labels.get(key, key),
+            "count": st["count"],
+            "min_rows": st["min_rows"],
+            "options_count": st["options_count"],
+            "ready": st["ready"],
+        }
+        for key, st in stats.items()
+    ]
+    ready_fields = [item["key"] for item in fields_progress if item["ready"]]
+
+    base_url, api_key, mode = _vega_endpoint()
+    settings = get_settings()
+    service_health: dict[str, Any] | None = None
+    policy_status: dict[str, Any] | None = None
+    service_error: str | None = None
+
+    if base_url:
+        try:
+            h_res = httpx.get(f"{base_url}/health", timeout=8)
+            h_res.raise_for_status()
+            service_health = h_res.json()
+            if api_key and isinstance(service_health, dict) and service_health.get("engine") == "vega-U":
+                p_res = httpx.get(
+                    f"{base_url}/v1/policies/{org['id']}",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    timeout=8,
+                )
+                if p_res.status_code == 200:
+                    policy_status = p_res.json()
+        except Exception as exc:
+            service_error = str(exc)[:180]
+
+    return {
+        "mode": mode,
+        "candidate_configured": bool(settings.decision_model_candidate_url and (settings.decision_model_candidate_api_key or settings.decision_model_api_key)),
+        "vega_online": bool(service_health and service_health.get("engine") == "vega-U"),
+        "service_health": service_health,
+        "service_error": service_error,
+        "policy": policy_status,
+        "total_grouped_leads": len(rows),
+        "ready_for_fit": bool(ready_fields),
+        "ready_fields": ready_fields,
+        "fields": fields_progress,
+    }
+
+
+def trigger_vega_calibration(slug: str) -> dict[str, Any]:
+    """Monta dataset de feedbacks validados do Postgres e executa `POST /v1/fit` no laya-vega."""
+    base_url, api_key, _mode = _vega_endpoint()
+    if not base_url or not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Serviço laya-vega ainda não configurado (defina DECISION_MODEL_CANDIDATE_URL ou DECISION_MODEL_URL).",
+        )
+
+    with connect() as conn:
+        org = _organization(conn, slug)
+        feedback_rows = kommo_repo.list_classification_feedback(conn, org["id"], limit=5000)
+        api = _api(conn, org["id"])
+
+    try:
+        specs = _cached_field_specs(api, org["id"])
+        try:
+            stages_by_pipeline = _cached_pipeline_stages(api, org["id"])
+        except httpx.HTTPError:
+            stages_by_pipeline = {}
+    except httpx.HTTPError as exc:
+        raise kommo_crm._kommo_error(exc) from exc
+    finally:
+        api.close()
+
+    rows, questions, stats = lead_classifier.build_vega_fit_dataset(
+        feedback_rows, specs, stages_by_pipeline
+    )
+    ready_rows, ready_questions = lead_classifier.filter_ready_vega_dataset(rows, questions, stats)
+    if not ready_rows or not ready_questions:
+        missing = ", ".join(f"{k}: {v['count']}/{v['min_rows']}" for k, v in stats.items())
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Feedbacks insuficientes para calibrar ao menos um campo ({missing}).",
+        )
+
+    try:
+        resp = httpx.post(
+            f"{base_url}/v1/fit",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "policy_id": str(org["id"]),
+                "rows": ready_rows,
+                "questions": ready_questions,
+                "calibrate": True,
+                "target_precision": 0.95,
+            },
+            timeout=180,
+        )
+        if resp.status_code >= 400:
+            detail = ""
+            try:
+                detail = str(resp.json().get("detail") or "")
+            except Exception:
+                detail = resp.text[:200]
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY if resp.status_code == 422 else status.HTTP_502_BAD_GATEWAY,
+                detail=detail or f"Erro HTTP {resp.status_code} ao calibrar no laya-vega.",
+            )
+        fit_data = resp.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha ao comunicar com laya-vega: {str(exc)[:180]}",
+        ) from exc
+
+    with connect() as conn:
+        _audit(
+            conn,
+            org["id"],
+            "kommo.vega_calibrated",
+            {
+                "n_rows": len(ready_rows),
+                "fields": sorted(ready_questions.keys()),
+                "serving": (fit_data.get("report") or {}).get("serving", []),
+            },
+        )
+    return fit_data
+
+
+def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
+    """Compara Laya Atual vs laya-vega Candidato nos últimos leads reais sem alterar o CRM."""
+    settings = get_settings()
+    cand_url = settings.decision_model_candidate_url
+    cand_key = settings.decision_model_candidate_api_key or settings.decision_model_api_key
+    if not cand_url or not cand_key or not settings.decision_model_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configure DECISION_MODEL_CANDIDATE_URL e DECISION_MODEL_CANDIDATE_API_KEY para rodar o benchmark A/B.",
+        )
+
+    capped_limit = max(1, min(30, int(limit)))
+    with connect() as conn:
+        org = _organization(conn, slug)
+        recent = kommo_repo.list_lead_classifications(conn, org["id"], limit=capped_limit * 3, offset=0)
+        api = _api(conn, org["id"])
+
+    candidate_ids = [
+        int(r["lead_id"])
+        for r in recent
+        if r.get("status") not in ("sem_conversa", "aguardando_cliente") and int(r.get("messages_count") or 0) > 0
+    ][:capped_limit]
+    if not candidate_ids:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Nenhum lead classificado com conversa suficiente encontrado para benchmark.",
+        )
+
+    labels = _field_labels()
+    items: list[dict[str, Any]] = []
+    lat_current: list[int] = []
+    lat_vega: list[int] = []
+    total_pairs = 0
+    agreed_pairs = 0
+    vega_auto = 0
+    vega_review = 0
+    vega_abstain = 0
+
+    try:
+        specs = _cached_field_specs(api, org["id"])
+        try:
+            stages_by_pipeline = _cached_pipeline_stages(api, org["id"])
+        except httpx.HTTPError:
+            stages_by_pipeline = {}
+
+        for lead_id in candidate_ids:
+            lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+            contacts = (lead.get("_embedded") or {}).get("contacts") or []
+            main_contact = next((c for c in contacts if c.get("is_main")), contacts[0] if contacts else None)
+            contact_id = main_contact.get("id") if main_contact else None
+            messages = _lead_messages(api, lead_id, contact_id)
+            media_texts = _enrich_customer_media(org["id"], api, lead_id, messages)
+            state_curr, customer_text = lead_classifier.build_state(messages, media_texts, max_chars=3200)
+            state_vega, _ = lead_classifier.build_state(messages, media_texts, max_chars=32000)
+            if not state_curr or not lead_classifier.has_sufficient_customer_signal(customer_text):
+                continue
+
+            questions = lead_classifier.build_questions(specs)
+            _pid, pipeline_stages, current_stage = _resolve_lead_stage(lead, stages_by_pipeline)
+            stage_targets = lead_classifier.allowed_stage_targets(current_stage, pipeline_stages)
+            if current_stage and stage_targets:
+                questions[lead_classifier.STAGE_FIELD_KEY] = lead_classifier.build_stage_question(
+                    current_stage, stage_targets
+                )
+
+            t0 = time.perf_counter()
+            ans_curr = lead_classifier.ask_decision_model(
+                state_curr,
+                questions,
+                settings.decision_model_url,
+                settings.decision_model_api_key,
+                settings.decision_model_name,
+                timeout=settings.decision_model_timeout_seconds,
+            )
+            ms_curr = int((time.perf_counter() - t0) * 1000)
+            lat_current.append(ms_curr)
+
+            t1 = time.perf_counter()
+            ans_vega = lead_classifier.ask_decision_model(
+                state_vega,
+                questions,
+                cand_url,
+                cand_key,
+                "laya-vega",
+                policy_id=str(org["id"]),
+                timeout=settings.decision_model_timeout_seconds,
+            )
+            ms_vega = int((time.perf_counter() - t1) * 1000)
+            lat_vega.append(ms_vega)
+
+            comparisons: list[dict[str, Any]] = []
+            lead_diverged = False
+            for fkey in questions:
+                c_ans = ans_curr.get(fkey) or {}
+                v_ans = ans_vega.get(fkey) or {}
+                c_choice = str(c_ans.get("choice") or lead_classifier.UNDECIDED)
+                v_choice = str(v_ans.get("choice") or lead_classifier.UNDECIDED)
+                v_abstain = bool(v_ans.get("abstain"))
+                v_route = v_ans.get("route")
+                agreed = (c_choice == v_choice) and not v_abstain
+                total_pairs += 1
+                if agreed:
+                    agreed_pairs += 1
+                else:
+                    lead_diverged = True
+                if v_abstain:
+                    vega_abstain += 1
+                elif v_route == "auto":
+                    vega_auto += 1
+                elif v_route == "review":
+                    vega_review += 1
+
+                comparisons.append(
+                    {
+                        "field_key": fkey,
+                        "label": labels.get(fkey, fkey),
+                        "current_choice": c_choice,
+                        "current_confidence": round(float(c_ans.get("confidence") or 0), 3),
+                        "vega_choice": v_choice,
+                        "vega_confidence": round(float(v_ans.get("confidence") or 0), 3),
+                        "vega_route": v_route,
+                        "vega_abstain": v_abstain,
+                        "agreed": agreed,
+                    }
+                )
+
+            items.append(
+                {
+                    "lead_id": lead_id,
+                    "lead_name": lead.get("name") or f"Lead #{lead_id}",
+                    "current_ms": ms_curr,
+                    "vega_ms": ms_vega,
+                    "state_chars_current": len(state_curr),
+                    "state_chars_vega": len(state_vega),
+                    "diverged": lead_diverged,
+                    "fields": comparisons,
+                }
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Falha durante benchmark A/B: {str(exc)[:180]}",
+        ) from exc
+    finally:
+        api.close()
+
+    total_answers = max(1, total_pairs)
+    return {
+        "tested_leads": len(items),
+        "agreement_rate": round(agreed_pairs / total_answers, 4),
+        "vega_auto_rate": round(vega_auto / total_answers, 4),
+        "vega_review_rate": round(vega_review / total_answers, 4),
+        "vega_abstain_rate": round(vega_abstain / total_answers, 4),
+        "latency_current_p50_ms": _percentile(lat_current, 0.5),
+        "latency_current_p95_ms": _percentile(lat_current, 0.95),
+        "latency_vega_p50_ms": _percentile(lat_vega, 0.5),
+        "latency_vega_p95_ms": _percentile(lat_vega, 0.95),
+        "items": items,
     }
 

@@ -222,6 +222,28 @@ def portal_eg_export_feedback(slug: str) -> PlainTextResponse:
     )
 
 
+class PortalBenchmarkInput(BaseModel):
+    limit: int = Field(default=15, ge=1, le=30)
+
+
+@router.get("/eg/classification/vega/status", dependencies=[Depends(admin_key)])
+def portal_eg_vega_status(slug: str) -> dict:
+    """Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa."""
+    return kommo_portal.get_vega_calibration_status(slug)
+
+
+@router.post("/eg/classification/vega/calibrate", dependencies=[Depends(admin_key)])
+def portal_eg_vega_calibrate(slug: str) -> dict:
+    """Dispara treino das heads e calibração conformal (POST /v1/fit) no laya-vega."""
+    return kommo_portal.trigger_vega_calibration(slug)
+
+
+@router.post("/eg/classification/vega/benchmark", dependencies=[Depends(admin_key)])
+def portal_eg_vega_benchmark(slug: str, payload: PortalBenchmarkInput) -> dict:
+    """Executa benchmark shadow A/B (Laya Atual vs laya-vega Candidato) sem alterar o CRM."""
+    return kommo_portal.benchmark_vega_shadow(slug, payload.limit)
+
+
 @router.get("/eg/internal-contacts", dependencies=[Depends(admin_key)])
 def portal_eg_list_custom_internal_contacts(slug: str) -> list[dict]:
     """Lista contatos internos cadastrados manualmente para a organização."""
