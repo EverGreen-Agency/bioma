@@ -30,8 +30,10 @@ image = (
             "USE_TF": "0",
         }
     )
-    # Baixa Qwen/Qwen3.5-4B + porta nandakishorm/vega-U durante o build da imagem (zero download em runtime).
-    .run_commands('python -c "import laya; laya.Agent(vegaml=\'4b\', device=\'cpu\')"')
+    # Baixa Qwen/Qwen3.5-4B + porta nandakishorm/vega-U no cache sem carregar pesos na RAM do build.
+    .run_commands(
+        'python -c "from vegaml.hub import fetch; from huggingface_hub import snapshot_download; fetch(\'4b\'); snapshot_download(\'Qwen/Qwen3.5-4B\')"'
+    )
     .env(
         {
             "HF_HUB_OFFLINE": "1",
