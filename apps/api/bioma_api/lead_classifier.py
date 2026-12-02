@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import mimetypes
 import re
 from dataclasses import dataclass
@@ -37,6 +38,16 @@ TARGET_FIELDS: dict[str, str] = {
     "origem": "Por onde o cliente disse que conheceu ou chegou até a empresa?",
     "uf": "Em qual estado brasileiro o cliente está?",
 }
+
+STAGE_FIELD_KEY = "etapa"
+STAGE_FIELD_LABEL = "Etapa do funil"
+STAGE_KEEP_CURRENT = "manter_etapa_atual"
+STAGE_QUESTION_PROMPT = "Com base na conversa completa até agora, para qual próxima etapa do funil este lead deve avançar?"
+STAGE_MIN_CONFIDENCE = 0.85
+STAGE_LOST_MIN_CONFIDENCE = 0.90
+
+KOMMO_WON_STATUS_ID = 142
+KOMMO_LOST_STATUS_ID = 143
 
 UNDECIDED = "nao_informado"
 MIN_CONFIDENCE = 0.80
@@ -273,6 +284,34 @@ _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif"}
 _VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".webm"}
 _MEDIA_LABEL = {"audio": "áudio", "image": "foto", "video": "vídeo"}
 _DEFAULT_MIME = {"audio": "audio/ogg", "image": "image/jpeg", "video": "video/mp4"}
+_GEMINI_MIME_ALIASES = {
+    "audio/oga": "audio/ogg",
+    "audio/opus": "audio/ogg",
+    "audio/x-ogg": "audio/ogg",
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mpeg": "audio/mpeg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "audio/mp4a-latm": "audio/mp4",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "image/jpg": "image/jpeg",
+    "video/quicktime": "video/mov",
+}
+
+
+class GeminiMediaAuthError(RuntimeError):
+    """Chave da API do Gemini inválida ou sem permissão para transcrição de mídia."""
+
+
+def normalize_gemini_mime(mime_type: str | None, media_kind: str) -> str:
+    """Normaliza MIME types do WhatsApp/Kommo para formatos aceitos pelo Gemini inline_data."""
+    cleaned = (mime_type or "").split(";", 1)[0].strip().lower()
+    if cleaned in _GEMINI_MIME_ALIASES:
+        return _GEMINI_MIME_ALIASES[cleaned]
+    if cleaned.startswith(("audio/", "image/", "video/")):
+        return cleaned
+    return _DEFAULT_MIME.get(media_kind, "image/jpeg")
 
 _MEDIA_PROMPTS = {
     "audio": (
@@ -411,13 +450,14 @@ def extract_media_with_gemini(
 ) -> str:
     """Transcreve áudio ou resume foto/vídeo via API REST do Gemini sem dependências extras."""
     prompt = _MEDIA_PROMPTS.get(media_kind, _MEDIA_PROMPTS["image"])
+    resolved_mime = normalize_gemini_mime(mime_type, media_kind)
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [
             {
                 "parts": [
                     {"text": prompt},
-                    {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(content).decode("ascii")}},
+                    {"inline_data": {"mime_type": resolved_mime, "data": base64.b64encode(content).decode("ascii")}},
                 ]
             }
         ],
@@ -429,7 +469,25 @@ def extract_media_with_gemini(
         json=payload,
         timeout=45,
     )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        detail = ""
+        reason = ""
+        try:
+            err = exc.response.json().get("error") or {}
+            detail = str(err.get("message") or "").strip()
+            for item in err.get("details") or []:
+                if isinstance(item, dict) and item.get("reason"):
+                    reason = str(item["reason"]).strip()
+                    break
+        except Exception:
+            detail = (exc.response.text or "")[:200].strip()
+        status = exc.response.status_code
+        summary = f"Gemini HTTP {status}" + (f" ({reason})" if reason else "") + (f": {detail}" if detail else "")
+        if status in (401, 403) or reason == "API_KEY_INVALID" or "api key not valid" in detail.lower():
+            raise GeminiMediaAuthError(summary) from exc
+        raise RuntimeError(summary) from exc
     candidates = response.json().get("candidates") or []
     if not candidates:
         return ""
@@ -441,11 +499,12 @@ def extract_media_with_gemini(
 def build_state(
     messages: list[dict[str, Any]],
     media_texts: dict[str, str] | None = None,
+    max_chars: int = _STATE_BUDGET,
 ) -> tuple[str, str]:
     """Devolve (transcrição para o modelo, só as falas do cliente para as regras).
 
     Quando `media_texts` é informado, injeta transcrições/descrições de áudio, foto e vídeo
-    apenas nas mensagens do cliente. Corta pelo meio quando a conversa é longa.
+    apenas nas mensagens do cliente. Corta pelo meio quando a conversa excede `max_chars`.
     """
     lines = []
     customer = []
@@ -471,9 +530,10 @@ def build_state(
             if raw_customer:
                 customer.append(raw_customer)
     transcript = "\n".join(lines)
-    if len(transcript) > _STATE_BUDGET:
-        head = transcript[: int(_STATE_BUDGET * 0.6)]
-        tail = transcript[-int(_STATE_BUDGET * 0.4) :]
+    budget = max(400, int(max_chars or _STATE_BUDGET))
+    if len(transcript) > budget:
+        head = transcript[: int(budget * 0.6)]
+        tail = transcript[-int(budget * 0.4) :]
         transcript = f"{head}\n[...]\n{tail}"
     return transcript, "\n".join(customer)
 
@@ -526,16 +586,51 @@ def build_questions(specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     return questions
 
 
+def _effective_confidence(answer: dict[str, Any] | None) -> float:
+    """Retorna a probabilidade calibrada do Vega (`answer_confidence`) quando presente, ou `confidence` clássico."""
+    if not isinstance(answer, dict):
+        return 0.0
+    raw = answer.get("answer_confidence")
+    if raw is None:
+        raw = answer.get("confidence")
+    return float(raw or 0.0)
+
+
+def _vega_meta(answer: dict[str, Any] | None) -> dict[str, Any]:
+    """Extrai metadados de roteamento conformal do Vega quando presentes na resposta."""
+    if not isinstance(answer, dict):
+        return {}
+    extra: dict[str, Any] = {}
+    if answer.get("route") in ("auto", "review"):
+        extra["route"] = answer["route"]
+    if answer.get("route_reason"):
+        extra["route_reason"] = str(answer["route_reason"])
+    if isinstance(answer.get("calibrated"), bool):
+        extra["calibrated"] = answer["calibrated"]
+    if isinstance(answer.get("prediction_set"), list):
+        extra["prediction_set"] = [str(item) for item in answer["prediction_set"]]
+    if isinstance(answer.get("abstain"), bool):
+        extra["abstain"] = answer["abstain"]
+    return extra
+
+
 def decisions_from_answers(answers: dict[str, Any], specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     by_key = {spec.key: spec for spec in specs}
     decisions = {}
     for key, answer in (answers or {}).items():
         spec = by_key.get(key)
-        choice = (answer or {}).get("choice")
-        confidence = float((answer or {}).get("confidence") or 0)
-        if not spec or choice in (None, UNDECIDED) or choice not in spec.options or confidence < MIN_CONFIDENCE:
+        ans = answer or {}
+        if ans.get("abstain") is True:
             continue
-        decisions[key] = {"values": [choice], "confidence": round(confidence, 3), "source": "modelo"}
+        choice = ans.get("choice")
+        confidence = _effective_confidence(ans)
+        if not spec or choice in (None, UNDECIDED) or choice not in spec.options:
+            continue
+        # No Vega, `route == "auto"` com `abstain == False` já passou pela garantia conformal/banda.
+        is_vega_auto = ans.get("route") == "auto" and ans.get("abstain") is False
+        if not is_vega_auto and confidence < MIN_CONFIDENCE:
+            continue
+        decisions[key] = {"values": [choice], "confidence": round(confidence, 3), "source": "modelo", **_vega_meta(ans)}
     return decisions
 
 
@@ -555,13 +650,25 @@ def normalize_model_name(model: str | None) -> str:
     return raw
 
 
-def ask_decision_model(state: str, questions: dict[str, Any], url: str, api_key: str, model: str) -> dict[str, Any]:
+def ask_decision_model(
+    state: str,
+    questions: dict[str, Any],
+    url: str,
+    api_key: str,
+    model: str,
+    *,
+    policy_id: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
     resolved_model = normalize_model_name(model)
+    body: dict[str, Any] = {"state": state, "model": resolved_model, "questions": questions}
+    if policy_id:
+        body["policy_id"] = policy_id
     response = httpx.post(
         url,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        json={"state": state, "model": resolved_model, "questions": questions},
-        timeout=30,
+        json=body,
+        timeout=timeout,
     )
     response.raise_for_status()
     return response.json().get("answers") or {}
@@ -592,3 +699,392 @@ def payload_for_kommo(decisions: dict[str, dict[str, Any]], specs: list[FieldSpe
             continue
         payload.append({"field_id": spec.field_id, "values": enum_items})
     return payload
+
+
+# --- Classificação de Transição de Etapas (dentro do mesmo funil) -------------
+
+
+@dataclass(frozen=True)
+class StageInfo:
+    """Uma etapa de um pipeline do Kommo mapeada para código canônico."""
+
+    status_id: int
+    pipeline_id: int
+    name: str
+    code: str | None
+    sort: int
+
+
+_STAGE_CODE_PRIORITY: dict[str, int] = {
+    "entrada": 0,
+    "01_qualificacao_ia": 1,
+    "02_primeiro_atendimento": 2,
+    "03_duvida": 3,
+    "04_repescagem": 4,
+    "05_pos_venda": 5,
+    "06_representante": 6,
+    "07_visita_regiao": 7,
+    "08_visita_sp": 8,
+    "lost": 99,
+    "won": 100,
+}
+
+# Regras de progressão dentro do mesmo funil:
+# - Nunca toca em Entrada, 01 Qualificação IA, 02 Primeiro atendimento, 05 Pós-Venda, Ganho ou Perdido.
+# - Nunca retrocede etapas comerciais (06 não volta p/ 03/04; 07/08 não voltam p/ 03/04/05/06).
+# - Venda Ganha é exclusiva da triangulação Nomus ERP.
+_ALLOWED_STAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "03_duvida": ("04_repescagem", "05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
+    "04_repescagem": ("05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
+    "06_representante": ("07_visita_regiao", "08_visita_sp", "lost"),
+    "07_visita_regiao": ("06_representante", "lost"),
+    "08_visita_sp": ("lost",),
+}
+
+# Etapas humanas que aparecem como opções no editor de feedback / treino RLCD
+HUMAN_STAGE_TARGET_CODES: tuple[str, ...] = (
+    "04_repescagem",
+    "05_pos_venda",
+    "06_representante",
+    "07_visita_regiao",
+    "08_visita_sp",
+    "lost",
+)
+
+_STAGE_CRITERIA: dict[str, str] = {
+    "04_repescagem": (
+        "O cliente parou de responder após o atendimento humano, esfriou, ou afirmou que não quer ou não pode "
+        "avançar agora e prefere retomar depois."
+    ),
+    "05_pos_venda": (
+        "O atendimento trata na verdade de cliente já existente buscando pós-venda, garantia, reparo/manutenção "
+        "ou compra de peças/acessórios."
+    ),
+    "06_representante": (
+        "A equipe da Univet já passou/encaminhou o contato deste cliente para um representante comercial externo "
+        "da região (ex.: passou o contato do representante ou avisou que o representante regional vai chamá-lo)."
+    ),
+    "07_visita_regiao": (
+        "O cliente está em uma cidade/estado fora de SP onde não há representante disponível imediatamente e "
+        "ficou aguardando visita/rota ou viagem de um representante chegar na região dele. Baseie-se APENAS no contexto da conversa."
+    ),
+    "08_visita_sp": (
+        "O cliente está em São Paulo e foi encaminhado aos representantes internos de SP ou está aguardando "
+        "visita presencial / showroom em SP. Baseie-se APENAS no contexto explícito da conversa, nunca presuma SP pelo DDD."
+    ),
+    "lost": (
+        "O cliente recusou explicitamente comprar, desistiu de forma definitiva (ex.: fechou com concorrente, "
+        "achou fora do orçamento e encerrou) ou está claramente fora do perfil comercial da Univet."
+    ),
+}
+
+
+def canonical_stage_code(name: str | None, status_id: int | None = None) -> str | None:
+    """Mapeia o nome ou status_id de uma etapa do Kommo para um código canônico."""
+    if status_id == KOMMO_WON_STATUS_ID:
+        return "won"
+    if status_id == KOMMO_LOST_STATUS_ID:
+        return "lost"
+    norm = normalize(name)
+    if not norm:
+        return None
+    if "venda ganha" in norm or norm == "ganho":
+        return "won"
+    if "venda perdida" in norm or "perdido" in norm or "fechado e nao realizado" in norm:
+        return "lost"
+    if "leads de entrada" in norm or "unsorted" in norm or norm == "entrada":
+        return "entrada"
+    if norm.startswith("01 ") or "qualificacao ia" in norm:
+        return "01_qualificacao_ia"
+    if norm.startswith("02 ") or "primeiro atendimento" in norm:
+        return "02_primeiro_atendimento"
+    if norm.startswith("03 ") or "clientes em duvida" in norm or "em duvida" in norm:
+        return "03_duvida"
+    if norm.startswith("04 ") or "repescagem" in norm:
+        return "04_repescagem"
+    if norm.startswith("05 ") or "pos-venda" in norm or "pos venda" in norm:
+        return "05_pos_venda"
+    if norm.startswith("06 ") or "representante" in norm:
+        return "06_representante"
+    if norm.startswith("07 ") or "visita na regiao" in norm:
+        return "07_visita_regiao"
+    if norm.startswith("08 ") or "visita sp" in norm or "showroom sp" in norm:
+        return "08_visita_sp"
+    return None
+
+
+def parse_pipeline_stages(pipelines_raw: list[dict[str, Any]]) -> dict[int, list[StageInfo]]:
+    """Converte a resposta de `/api/v4/leads/pipelines` em etapas tipadas agrupadas por pipeline_id."""
+    by_pipeline: dict[int, list[StageInfo]] = {}
+    for pipe in pipelines_raw or []:
+        pid = pipe.get("id")
+        if pid is None:
+            continue
+        pid_int = int(pid)
+        statuses = ((pipe.get("_embedded") or {}).get("statuses")) or pipe.get("statuses") or []
+        stages: list[StageInfo] = []
+        for st in statuses:
+            sid = st.get("id")
+            if sid is None:
+                continue
+            sid_int = int(sid)
+            st_name = str(st.get("name") or "").strip() or (
+                "Venda Ganha" if sid_int == KOMMO_WON_STATUS_ID else "Venda Perdida" if sid_int == KOMMO_LOST_STATUS_ID else str(sid_int)
+            )
+            stages.append(
+                StageInfo(
+                    status_id=sid_int,
+                    pipeline_id=pid_int,
+                    name=st_name,
+                    code=canonical_stage_code(st_name, sid_int),
+                    sort=int(st.get("sort") or 0),
+                )
+            )
+        stages.sort(key=lambda s: (_STAGE_CODE_PRIORITY.get(s.code or "", 50), s.sort, s.status_id))
+        by_pipeline[pid_int] = stages
+    return by_pipeline
+
+
+def find_stage(stages: list[StageInfo], status_id: int | None = None, name: str | None = None) -> StageInfo | None:
+    """Localiza uma etapa dentro de um pipeline por `status_id` ou nome normalizado."""
+    if status_id is not None:
+        for st in stages:
+            if st.status_id == int(status_id):
+                return st
+    if name:
+        target_norm = normalize(name)
+        target_code = canonical_stage_code(name)
+        for st in stages:
+            if normalize(st.name) == target_norm:
+                return st
+        if target_code:
+            for st in stages:
+                if st.code == target_code:
+                    return st
+    return None
+
+
+def allowed_stage_targets(current_stage: StageInfo | None, pipeline_stages: list[StageInfo]) -> list[StageInfo]:
+    """Retorna as etapas de destino permitidas dentro do MESMO funil a partir da etapa atual."""
+    if not current_stage or not current_stage.code:
+        return []
+    allowed_codes = _ALLOWED_STAGE_TRANSITIONS.get(current_stage.code)
+    if not allowed_codes:
+        return []
+    by_code: dict[str, StageInfo] = {}
+    for st in pipeline_stages:
+        if st.pipeline_id != current_stage.pipeline_id or st.status_id == current_stage.status_id:
+            continue
+        if st.code in allowed_codes and st.code not in by_code:
+            by_code[st.code] = st
+    return [by_code[code] for code in allowed_codes if code in by_code]
+
+
+def build_stage_question(current_stage: StageInfo, targets: list[StageInfo]) -> dict[str, Any]:
+    """Monta a pergunta de escolha de etapa para a Laya (`/v1/systemone`) puramente por contexto."""
+    criteria: dict[str, str] = {}
+    for st in targets:
+        if st.code and st.code in _STAGE_CRITERIA:
+            criteria[st.name] = _STAGE_CRITERIA[st.code]
+    criteria[STAGE_KEEP_CURRENT] = (
+        f"Ainda não há evidência clara e suficiente na conversa para sair da etapa atual '{current_stage.name}'; "
+        f"manter o lead na etapa atual."
+    )
+    instructions = (
+        f"O lead está atualmente na etapa '{current_stage.name}'. {STAGE_QUESTION_PROMPT} "
+        f"(Atenção: escolha uma nova etapa APENAS se a conversa comprovar claramente a transição — por exemplo, "
+        f"agendamento efetivamente confirmado para etapas de visita, ou encaminhamento ativo para representante. "
+        f"Para distinguir visita em SP vs outra região, use APENAS o que foi dito na conversa, nunca o DDD. "
+        f"Na dúvida ou sem evidência suficiente, selecione obrigatoriamente '{STAGE_KEEP_CURRENT}')."
+    )
+    return {"type": "choice", "instructions": instructions, "criteria": criteria}
+
+
+def stage_decision_from_answer(
+    answer: dict[str, Any] | None,
+    current_stage: StageInfo,
+    targets: list[StageInfo],
+) -> dict[str, Any] | None:
+    """Converte a resposta da Laya sobre etapa em decisão validada e protegida por limiar."""
+    if not answer or not targets:
+        return None
+    if answer.get("abstain") is True:
+        return None
+    choice = answer.get("choice")
+    confidence = _effective_confidence(answer)
+    if not choice or choice in (STAGE_KEEP_CURRENT, UNDECIDED):
+        return None
+    target = next((st for st in targets if st.name == choice), None)
+    if not target:
+        return None
+    min_conf = STAGE_LOST_MIN_CONFIDENCE if target.code == "lost" else STAGE_MIN_CONFIDENCE
+    is_vega_auto = answer.get("route") == "auto" and answer.get("abstain") is False
+    if not is_vega_auto and confidence < min_conf:
+        return None
+    return {
+        "values": [target.name],
+        "status_id": target.status_id,
+        "pipeline_id": target.pipeline_id,
+        "from_stage": current_stage.name,
+        "from_status_id": current_stage.status_id,
+        "confidence": round(confidence, 3),
+        "source": "modelo",
+        **_vega_meta(answer),
+    }
+
+
+def can_apply_stage_transition(
+    live_current_stage: StageInfo | None,
+    target_stage: StageInfo | None,
+    *,
+    is_human_override: bool = False,
+) -> bool:
+    """Valida ao vivo antes do PATCH se a movimentação respeita o mesmo funil e travas de segurança."""
+    if not live_current_stage or not target_stage:
+        return False
+    # Regra absoluta: nunca troca de pipeline e nunca mexe em lead já Ganho
+    if live_current_stage.pipeline_id != target_stage.pipeline_id:
+        return False
+    if live_current_stage.status_id == target_stage.status_id:
+        return False
+    if live_current_stage.code == "won" or target_stage.code == "won":
+        return False
+    if is_human_override:
+        # Correção humana explícita pode mover entre etapas válidas dentro do mesmo funil
+        return target_stage.code in HUMAN_STAGE_TARGET_CODES
+    allowed_codes = _ALLOWED_STAGE_TRANSITIONS.get(live_current_stage.code or "")
+    return bool(allowed_codes and target_stage.code in allowed_codes)
+
+
+# --- Dataset e Requisitos para Treino / Calibração Vega -----------------------
+
+
+def vega_min_rows_for_question(num_options: int, folds: int = 5, calibrate: bool = True) -> int:
+    """Espelha exatamente `VegaAgent.min_rows(questions)` do laya/vega.py."""
+    fit_need = max(2 * folds, folds * max(num_options, 2))
+    if not calibrate:
+        return fit_need
+    cal_need = max(10, math.ceil(fit_need * 0.25 / 0.75))
+    return fit_need + cal_need
+
+
+def build_stage_fit_question(stages_by_pipeline: dict[int, list[StageInfo]]) -> dict[str, Any] | None:
+    """Monta a pergunta canônica de etapa para treino das heads no Vega."""
+    best: list[StageInfo] = []
+    target_set = set(HUMAN_STAGE_TARGET_CODES)
+    for stages in (stages_by_pipeline or {}).values():
+        matched = [st for st in stages if st.code in target_set]
+        if len(matched) > len(best):
+            best = matched
+    if not best:
+        return None
+    criteria: dict[str, str] = {}
+    for code in HUMAN_STAGE_TARGET_CODES:
+        st = next((item for item in best if item.code == code), None)
+        if st and code in _STAGE_CRITERIA:
+            criteria[st.name] = _STAGE_CRITERIA[code]
+    if not criteria:
+        return None
+    criteria[STAGE_KEEP_CURRENT] = "Ainda não há evidência clara para avançar de etapa; manter etapa atual."
+    instructions = (
+        f"{STAGE_QUESTION_PROMPT} "
+        f"(Escolha uma etapa apenas se a conversa comprovar claramente a transição; caso contrário selecione '{STAGE_KEEP_CURRENT}')."
+    )
+    return {"type": "choice", "instructions": instructions, "criteria": criteria}
+
+
+def build_vega_fit_dataset(
+    feedback_rows: list[dict[str, Any]],
+    specs: list[FieldSpec],
+    stages_by_pipeline: dict[int, list[StageInfo]],
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, dict[str, Any]]]:
+    """Converte feedbacks do Bioma em `(rows, questions, field_stats)` para `POST /v1/fit`."""
+    questions = build_questions(specs)
+    stage_q = build_stage_fit_question(stages_by_pipeline)
+    if stage_q:
+        questions[STAGE_FIELD_KEY] = stage_q
+
+    grouped: dict[int, dict[str, Any]] = {}
+    counts: dict[str, int] = {key: 0 for key in questions}
+
+    for row in feedback_rows:
+        fkey = str(row.get("field_key") or "").strip()
+        q = questions.get(fkey)
+        if not q:
+            continue
+        state = str(row.get("transcript_excerpt") or "").strip()
+        if not state:
+            continue
+
+        is_fp = bool(row.get("is_false_positive"))
+        if is_fp:
+            label = STAGE_KEEP_CURRENT if fkey == STAGE_FIELD_KEY else UNDECIDED
+        else:
+            vals = [str(v).strip() for v in (row.get("corrected_values") or []) if str(v).strip()]
+            criteria = q.get("criteria") or {}
+            label = next((v for v in vals if v in criteria), None)
+            if not label:
+                continue
+
+        lead_id = int(row["lead_id"])
+        entry = grouped.get(lead_id)
+        if entry is None:
+            entry = {"lead_id": lead_id, "state": state, "gold": {}}
+            grouped[lead_id] = entry
+        elif len(state) > len(entry["state"]):
+            entry["state"] = state
+
+        if fkey not in entry["gold"]:
+            counts[fkey] = counts.get(fkey, 0) + 1
+        entry["gold"][fkey] = label
+
+    rows = [{"state": item["state"], "gold": item["gold"]} for item in grouped.values() if item["gold"]]
+    stats: dict[str, dict[str, Any]] = {}
+    for fkey, q in questions.items():
+        n_opts = len(q.get("criteria") or {})
+        min_needed = vega_min_rows_for_question(n_opts)
+        cnt = counts.get(fkey, 0)
+        stats[fkey] = {
+            "count": cnt,
+            "min_rows": min_needed,
+            "options_count": n_opts,
+            "ready": cnt >= min_needed,
+        }
+    return rows, questions, stats
+
+
+def filter_ready_vega_dataset(
+    rows: list[dict[str, Any]],
+    questions: dict[str, Any],
+    stats: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Filtra apenas perguntas prontas (`ready=True`) garantindo `len(rows) >= min_rows`."""
+    ready_keys = [
+        k for k, st in stats.items() if st.get("ready") and k in questions
+    ]
+    if not ready_keys:
+        return [], {}
+    # Remove perguntas cujo requisito máximo excede o número total de linhas agrupadas válidas.
+    ready_keys.sort(key=lambda k: stats[k]["min_rows"])
+    selected: list[str] = []
+    for k in ready_keys:
+        candidate_keys = set(selected) | {k}
+        candidate_rows = [
+            {"state": r["state"], "gold": {gk: gv for gk, gv in r["gold"].items() if gk in candidate_keys}}
+            for r in rows
+            if any(gk in candidate_keys for gk in r["gold"])
+        ]
+        max_req = max(stats[ck]["min_rows"] for ck in candidate_keys)
+        if len(candidate_rows) >= max_req:
+            selected.append(k)
+    if not selected:
+        return [], {}
+    sel_set = set(selected)
+    filtered_questions = {k: questions[k] for k in selected}
+    filtered_rows = [
+        {"state": r["state"], "gold": {gk: gv for gk, gv in r["gold"].items() if gk in sel_set}}
+        for r in rows
+        if any(gk in sel_set for gk in r["gold"])
+    ]
+    return filtered_rows, filtered_questions
+

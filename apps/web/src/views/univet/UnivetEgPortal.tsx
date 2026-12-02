@@ -15,6 +15,7 @@ import {
   MapPin,
   PenLine,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   ScanSearch,
@@ -27,6 +28,7 @@ import {
   Tag,
   Trash2,
   UploadCloud,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -37,11 +39,14 @@ import {
   isEgAuthorized,
   portalApi,
   savePortalKey,
+  type CustomInternalContact,
   type EgApplyProgress,
   type EgClassificationField,
   type EgClassifyProgress,
   type EgFieldOptionSpec,
   type EgInternalContactsScan,
+  type EgVegaBenchmarkResult,
+  type EgVegaCalibrationResult,
 } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
@@ -56,6 +61,7 @@ const SLUG = "univet";
 const DEDUP_BATCH = 15;
 const CLASSIFY_BATCH = 5;
 const STORAGE_KEY_EXCLUDED_REPS = "univet_eg_excluded_reps";
+const STORAGE_KEY_CUSTOM_CONTACTS = "univet_eg_custom_internal_contacts";
 
 const SOURCE_LABEL: Record<EgClassificationField["source"], string> = {
   modelo: "Laya AI",
@@ -117,12 +123,15 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
 
   const [internalScan, setInternalScan] = useState<EgInternalContactsScan | null>(null);
+  const [showVegaPanel, setShowVegaPanel] = useState(false);
+  const [calibrationResult, setCalibrationResult] = useState<EgVegaCalibrationResult | null>(null);
+  const [benchmarkResult, setBenchmarkResult] = useState<EgVegaBenchmarkResult | null>(null);
   const [editingField, setEditingField] = useState<{
     leadId: number;
     key: string;
@@ -151,6 +160,44 @@ export function UnivetEgPortal() {
   const [orderSearch, setOrderSearch] = useState("");
   const [showAllOrders, setShowAllOrders] = useState(false);
   const INITIAL_ORDERS_COUNT = 8;
+
+  const [customContacts, setCustomContacts] = useState<CustomInternalContact[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CUSTOM_CONTACTS);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [newContactName, setNewContactName] = useState("");
+  const [newContactPhone, setNewContactPhone] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(customContacts));
+    } catch {
+      // ignora quota
+    }
+  }, [customContacts]);
+
+  useEffect(() => {
+    if (!key) return;
+    portalApi
+      .listCustomInternalContacts(SLUG, key)
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setCustomContacts((prev) => {
+            const map = new Map<string, CustomInternalContact>();
+            prev.forEach((c) => map.set(c.phone.replace(/\D/g, ""), c));
+            list.forEach((c) => map.set(c.phone.replace(/\D/g, ""), c));
+            return Array.from(map.values());
+          });
+        }
+      })
+      .catch(() => {});
+  }, [key]);
 
   const [excludedReps, setExcludedReps] = useState<string[]>(() => {
     try {
@@ -199,6 +246,12 @@ export function UnivetEgPortal() {
     queryFn: () => portalApi.classificationFieldOptions(SLUG, key),
     enabled: Boolean(data?.kommo.configured),
     staleTime: 300_000,
+  });
+  const vegaStatusQuery = useQuery({
+    queryKey: ["eg-vega-status", SLUG, key],
+    queryFn: () => portalApi.vegaStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    staleTime: 30_000,
   });
 
   const activeLead =
@@ -358,38 +411,45 @@ export function UnivetEgPortal() {
       const ids = Array.from(selectedLeadIds);
       if (ids.length === 0) return;
       let totalFields = 0;
+      let totalStagesMoved = 0;
       for (const id of ids) {
         try {
           const res = await portalApi.applyClassificationLead(SLUG, key, id);
           totalFields += res.fields_written;
+          if (res.stage_moved) totalStagesMoved += 1;
         } catch {
           // ignora falhas individuais para continuar lote
         }
       }
       setSelectedLeadIds(new Set());
       void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      return `Gravado com sucesso! ${fmtInt(ids.length)} leads selecionados foram salvos no Kommo (${fmtInt(totalFields)} campos preenchidos).`;
+      const stageNote = totalStagesMoved > 0 ? ` · ${fmtInt(totalStagesMoved)} etapa(s) movida(s)` : "";
+      return `Gravado com sucesso! ${fmtInt(ids.length)} leads selecionados foram salvos no Kommo (${fmtInt(totalFields)} atualizações${stageNote}).`;
     });
 
   const handleApplyLead = (leadId: number) =>
     run("apply_lead", async () => {
       const res = await portalApi.applyClassificationLead(SLUG, key, leadId);
       void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      return `Gravado com sucesso! Lead #${leadId} atualizado no Kommo com ${res.fields_written} campos preenchidos.`;
+      const stageNote = res.stage_moved ? " (incluindo transição de etapa no funil)" : "";
+      return `Gravado com sucesso! Lead #${leadId} atualizado no Kommo com ${res.fields_written} atualização(ões)${stageNote}.`;
     });
 
   const handleApplyBatch = () =>
     run("apply_batch", async () => {
       let totalApplied = 0;
       let totalFields = 0;
-      let last: { processed: number; fields_written: number; remaining: number } | null = null;
+      let totalStages = 0;
+      let last: { processed: number; fields_written: number; stages_moved?: number; remaining: number } | null = null;
       do {
         last = await portalApi.applyClassificationBatch(SLUG, key, 10);
         totalApplied += last.processed;
         totalFields += last.fields_written;
+        totalStages += last.stages_moved ?? 0;
         void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
       } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
-      return `Lote enviado com sucesso ao Kommo: ${fmtInt(totalApplied)} leads aprovados (${fmtInt(totalFields)} campos gravados no CRM).`;
+      const stageNote = totalStages > 0 ? ` · ${fmtInt(totalStages)} etapa(s) movida(s)` : "";
+      return `Lote enviado com sucesso ao Kommo: ${fmtInt(totalApplied)} leads aprovados (${fmtInt(totalFields)} atualizações${stageNote}).`;
     });
 
   const handleResetHistory = () =>
@@ -427,17 +487,67 @@ export function UnivetEgPortal() {
     });
   };
 
+  const handleAddCustomContact = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = newContactName.trim();
+    const phone = newContactPhone.trim();
+    if (!name || !phone) return;
+
+    const newContact: CustomInternalContact = { name, phone };
+    const cleanDigits = phone.replace(/\D/g, "");
+    const updated = [
+      ...customContacts.filter((c) => c.phone.replace(/\D/g, "") !== cleanDigits),
+      newContact,
+    ];
+    setCustomContacts(updated);
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(updated));
+    } catch {}
+    setNewContactName("");
+    setNewContactPhone("");
+    setNotice(`Contato interno "${name}" (${phone}) salvo com sucesso. Clique em "Validar base no Kommo" para localizá-lo.`);
+
+    try {
+      const res = await portalApi.addCustomInternalContact(SLUG, key, { name, phone });
+      if (res?.id) {
+        setCustomContacts((prev) =>
+          prev.map((c) => (c.phone === phone ? { ...c, id: res.id } : c))
+        );
+      }
+    } catch {
+      // mantido em localStorage
+    }
+  };
+
+  const handleDeleteCustomContact = async (idOrPhone: string) => {
+    const updated = customContacts.filter((c) =>
+      c.id ? c.id !== idOrPhone : c.phone !== idOrPhone
+    );
+    setCustomContacts(updated);
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CONTACTS, JSON.stringify(updated));
+    } catch {}
+    if (idOrPhone.includes("-") && idOrPhone.length > 20) {
+      try {
+        await portalApi.deleteCustomInternalContact(SLUG, key, idOrPhone);
+      } catch {}
+    }
+  };
+
   const handleScanInternalContacts = () =>
     run("internal_scan", async () => {
-      const res = await portalApi.scanInternalContacts(SLUG, key);
+      const res = await portalApi.scanInternalContacts(SLUG, key, customContacts);
       setInternalScan(res);
       return `Varredura concluída: ${fmtInt(res.matched_contacts)} contatos internos e ${fmtInt(res.linked_leads_total)} leads vinculados encontrados (${fmtInt(res.contacts_missing_tag)} contatos e ${fmtInt(res.leads_missing_tag)} leads sem tag).`;
     });
 
-  const handleApplyInternalTags = () =>
+  const handleApplyInternalTags = (targetContactId?: number) =>
     run("internal_tag", async () => {
-      const res = await portalApi.applyInternalTags(SLUG, key);
-      const refreshed = await portalApi.scanInternalContacts(SLUG, key);
+      const opts = targetContactId
+        ? { contact_ids: [targetContactId], extra_contacts: customContacts }
+        : { extra_contacts: customContacts };
+      const res = await portalApi.applyInternalTags(SLUG, key, opts);
+      const refreshed = await portalApi.scanInternalContacts(SLUG, key, customContacts);
       setInternalScan(refreshed);
       const errNote = res.errors.length > 0 ? ` Avisos: ${res.errors.join("; ")}` : "";
       return `Tag UNIVET_INTERNO aplicada em ${fmtInt(res.contacts_tagged)} contatos e ${fmtInt(res.leads_tagged)} leads.${errNote}`;
@@ -489,6 +599,22 @@ export function UnivetEgPortal() {
       setActionError(errorMessage(err));
     }
   };
+
+  const handleCalibrateVega = () =>
+    run("calibrate", async () => {
+      const res = await portalApi.vegaCalibrate(SLUG, key);
+      setCalibrationResult(res);
+      void queryClient.invalidateQueries({ queryKey: ["eg-vega-status", SLUG] });
+      const servingList = res.report.serving?.length ? res.report.serving.join(", ") : "nenhuma head superou o modelo base ainda";
+      return `Calibração Laya-Vega concluída (${fmtInt(res.report.n_rows)} leads) · Heads ativas: ${servingList}.`;
+    });
+
+  const handleBenchmarkVega = () =>
+    run("benchmark", async () => {
+      const res = await portalApi.vegaBenchmark(SLUG, key, 15);
+      setBenchmarkResult(res);
+      return `Benchmark A/B concluído em ${fmtInt(res.tested_leads)} leads: concordância ${fmtPct(res.agreement_rate, 1)}.`;
+    });
 
 
 
@@ -1234,7 +1360,7 @@ export function UnivetEgPortal() {
                       Contatos Internos Univet (UNIVET_INTERNO)
                     </h3>
                     <p className="uvCardSubtitle">
-                      36 números internos da Univet protegidos + exclusão automática das tags <code>UNIVET_INTERNO</code> e <code>TESTE_EG</code> no BI e painel real.
+                      36 números canônicos da Univet + {customContacts.length} números adicionais monitorados. Exclusão automática das tags <code>UNIVET_INTERNO</code> e <code>TESTE_EG</code> no BI e painel real.
                     </p>
                   </div>
                   <div className="uvControlGroup">
@@ -1246,7 +1372,7 @@ export function UnivetEgPortal() {
                       type="button"
                       className="uvBtnPrimary"
                       disabled={busy !== null || !internalScan || (internalScan.contacts_missing_tag === 0 && internalScan.leads_missing_tag === 0)}
-                      onClick={handleApplyInternalTags}
+                      onClick={() => handleApplyInternalTags()}
                     >
                       <Tag size={13} />
                       {busy === "internal_tag" ? "Aplicando tag..." : "Aplicar tag UNIVET_INTERNO no Kommo"}
@@ -1254,9 +1380,101 @@ export function UnivetEgPortal() {
                   </div>
                 </div>
 
+                {/* Área de Cadastro Rápido de Contatos Internos Adicionais */}
+                <div style={{ marginTop: 14, marginBottom: 14, padding: "12px 14px", background: "var(--uv-surface-2)", borderRadius: 8, border: "1px solid var(--uv-line)" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
+                    <strong style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                      <UserPlus size={14} style={{ color: "var(--uv-accent-ink)" }} />
+                      Cadastrar Novo Número Interno / Teste:
+                    </strong>
+                    <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
+                      Total: {36 + customContacts.length} números ({customContacts.length > 0 ? `36 da lista oficial + ${customContacts.length} adicionais` : "36 da lista oficial"})
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleAddCustomContact} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="text"
+                      placeholder="Nome do colaborador (ex: Eduardo EG / Teste)"
+                      value={newContactName}
+                      onChange={(e) => setNewContactName(e.target.value)}
+                      style={{
+                        flex: "1 1 200px",
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        borderRadius: 6,
+                        background: "var(--uv-surface)",
+                        border: "1px solid var(--uv-line)",
+                        color: "var(--uv-text)",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Telefone / WhatsApp (ex: 11 98888-7777)"
+                      value={newContactPhone}
+                      onChange={(e) => setNewContactPhone(e.target.value)}
+                      style={{
+                        flex: "1 1 200px",
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        borderRadius: 6,
+                        background: "var(--uv-surface)",
+                        border: "1px solid var(--uv-line)",
+                        color: "var(--uv-text)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="uvBtnSecondary"
+                      disabled={!newContactName.trim() || !newContactPhone.trim() || busy !== null}
+                      style={{ fontSize: 12, padding: "6px 14px", display: "inline-flex", alignItems: "center", gap: 5 }}
+                    >
+                      <Plus size={13} /> Adicionar
+                    </button>
+                  </form>
+
+                  {customContacts.length > 0 && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                      {customContacts.map((c, idx) => (
+                        <span
+                          key={c.id || idx}
+                          className="uvChip"
+                          style={{
+                            fontSize: 11,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            padding: "3px 8px",
+                            background: "var(--uv-surface-3)",
+                            border: "1px solid var(--uv-line)",
+                          }}
+                        >
+                          <strong>{c.name}:</strong> {c.phone}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomContact(c.id || c.phone)}
+                            style={{
+                              background: "transparent",
+                              border: "none",
+                              color: "var(--uv-text-3)",
+                              cursor: "pointer",
+                              padding: 0,
+                              display: "flex",
+                              alignItems: "center",
+                            }}
+                            title="Remover este número"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {!internalScan ? (
                   <p className="uvEmpty">
-                    Clique em "Validar base no Kommo" para cruzar os 36 contatos da planilha da Bruna com o CRM ao vivo e identificar quem ainda está sem a tag <code>UNIVET_INTERNO</code>.
+                    Clique em "Validar base no Kommo" para cruzar os números cadastrados com o CRM ao vivo e identificar quem ainda está sem a tag <code>UNIVET_INTERNO</code>.
                   </p>
                 ) : (
                   <>
@@ -1271,11 +1489,12 @@ export function UnivetEgPortal() {
                         <table className="uvTable">
                           <thead>
                             <tr>
-                              <th>Planilha Bruna</th>
+                              <th>Origem / Nome</th>
                               <th>Contato no Kommo</th>
                               <th>Telefone</th>
                               <th className="uvNum">Leads</th>
                               <th>Tag UNIVET_INTERNO</th>
+                              <th>Ação Rápida</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1298,13 +1517,31 @@ export function UnivetEgPortal() {
                                     </span>
                                   )}
                                 </td>
+                                <td>
+                                  {!m.has_tag || m.leads_missing_tag_ids.length > 0 ? (
+                                    <button
+                                      type="button"
+                                      className="uvBtnGhost"
+                                      style={{ fontSize: 11, padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                                      disabled={busy !== null}
+                                      onClick={() => handleApplyInternalTags(m.contact_id)}
+                                      title="Aplicar tag UNIVET_INTERNO neste contato e em seus leads"
+                                    >
+                                      <Tag size={11} /> Taguear
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: 11, color: "var(--uv-good)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                      <Check size={12} /> Tagueado
+                                    </span>
+                                  )}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       </div>
                     ) : (
-                      <p className="uvEmpty">Nenhum dos 36 contatos internos foi localizado nos contatos atuais do Kommo.</p>
+                      <p className="uvEmpty">Nenhum dos contatos internos foi localizado nos contatos atuais do Kommo.</p>
                     )}
                   </>
                 )}
@@ -1429,6 +1666,165 @@ export function UnivetEgPortal() {
                         )}
                       </div>
                     </div>
+
+                    {/* Card recolhível de Calibração Laya-Vega (RLCD) e Benchmark A/B */}
+                    {vegaStatusQuery.data && (
+                      <div style={{ border: "1px solid var(--uv-line)", borderRadius: 10, background: "var(--uv-surface-2)", padding: "10px 14px" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className="uvBtnGhost"
+                            style={{ padding: "2px 4px", fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 6, color: "var(--uv-text)" }}
+                            onClick={() => setShowVegaPanel((prev) => !prev)}
+                          >
+                            <Cpu size={14} style={{ color: "#38bdf8" }} />
+                            Calibração Laya-Vega (RLCD)
+                            {showVegaPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          </button>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11 }}>
+                            <span
+                              className="uvLatencyBadge"
+                              style={
+                                vegaStatusQuery.data.vega_online
+                                  ? { background: "rgba(39, 174, 130, 0.14)", color: "#4ade80", borderColor: "rgba(39, 174, 130, 0.35)" }
+                                  : { background: "rgba(148, 163, 184, 0.12)", color: "var(--uv-text-3)", borderColor: "var(--uv-line)" }
+                              }
+                            >
+                              {vegaStatusQuery.data.vega_online
+                                ? `Vega Online (${vegaStatusQuery.data.mode === "candidate" ? "Shadow A/B" : "Produção"})`
+                                : "Vega Offline / Não conectado"}
+                            </span>
+                            {vegaStatusQuery.data.policy?.active && (
+                              <span style={{ color: "#d8b4fe" }}>
+                                Política S3 ativa · {fmtInt(vegaStatusQuery.data.policy.meta?.n_rows ?? 0)} leads ·{" "}
+                                {vegaStatusQuery.data.policy.meta?.serving?.length ?? 0} head(s)
+                              </span>
+                            )}
+                            <span style={{ color: "var(--uv-text-3)" }}>
+                              Prontos p/ fit: {vegaStatusQuery.data.ready_fields.length}/{vegaStatusQuery.data.fields.length} campos
+                            </span>
+                          </div>
+                        </div>
+
+                        {showVegaPanel && (
+                          <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+                            {vegaStatusQuery.data.service_error && (
+                              <div style={{ fontSize: 11, color: "var(--uv-warning)" }}>
+                                Aviso de conexão Vega: {vegaStatusQuery.data.service_error}
+                              </div>
+                            )}
+
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+                              {vegaStatusQuery.data.fields.map((fp) => {
+                                const pct = fp.min_rows > 0 ? Math.min(100, Math.round((fp.count / fp.min_rows) * 100)) : 0;
+                                return (
+                                  <div key={fp.key} style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--uv-line)", background: "var(--uv-surface)" }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
+                                      <strong style={{ color: "var(--uv-text)" }}>{fp.label}</strong>
+                                      <span style={{ color: fp.ready ? "#4ade80" : "var(--uv-text-3)", fontFamily: "monospace" }}>
+                                        {fmtInt(fp.count)}/{fmtInt(fp.min_rows)}
+                                      </span>
+                                    </div>
+                                    <div style={{ height: 5, borderRadius: 99, background: "rgba(148, 163, 184, 0.16)", overflow: "hidden" }}>
+                                      <div
+                                        style={{
+                                          width: `${pct}%`,
+                                          height: "100%",
+                                          background: fp.ready ? "#27ae82" : "#38bdf8",
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="uvBtnPrimary"
+                                disabled={busy !== null || !vegaStatusQuery.data.vega_online || !vegaStatusQuery.data.ready_for_fit}
+                                onClick={handleCalibrateVega}
+                                title={
+                                  !vegaStatusQuery.data.ready_for_fit
+                                    ? "Acumule feedbacks (aprovações ou correções) até atingir o mínimo de pelo menos 1 campo."
+                                    : "Treinar heads por campo sobre os feedbacks validados e salvar calibração no S3"
+                                }
+                              >
+                                <Sparkles size={13} />{" "}
+                                {busy === "calibrate" ? "Calibrando no laya-vega..." : "Calibrar / Retreinar Laya"}
+                              </button>
+
+                              {vegaStatusQuery.data.candidate_configured && (
+                                <button
+                                  type="button"
+                                  className="uvBtnSecondary"
+                                  disabled={busy !== null || !vegaStatusQuery.data.vega_online}
+                                  onClick={handleBenchmarkVega}
+                                  title="Compara os últimos 15 leads reais entre a Laya atual e o novo laya-vega sem alterar o CRM"
+                                >
+                                  <Activity size={13} />{" "}
+                                  {busy === "benchmark" ? "Rodando Benchmark A/B..." : "Benchmark A/B (Laya Atual vs Vega)"}
+                                </button>
+                              )}
+
+                              <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
+                                Aprovações e correções no painel alimentam o dataset automaticamente sem sobrescrever edições manuais.
+                              </span>
+                            </div>
+
+                            {calibrationResult && (
+                              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(39, 174, 130, 0.3)", background: "rgba(39, 174, 130, 0.06)", fontSize: 12 }}>
+                                <strong>Relatório do último Fit:</strong> {fmtInt(calibrationResult.report.n_rows)} leads (
+                                {fmtInt(calibrationResult.report.n_fit)} treino / {fmtInt(calibrationResult.report.n_calibrate)} calibração)
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+                                  {Object.entries(calibrationResult.report.heads || {}).map(([qid, info]) => (
+                                    <span key={qid} className="uvLatencyBadge">
+                                      {qid}: CV {fmtPct(info.cv_accuracy ?? 0, 1)} vs Base {fmtPct(info.engine_accuracy ?? 0, 1)}{" "}
+                                      {info.used_by_auto ? "(ativa)" : "(mantido zero-shot)"}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {benchmarkResult && (
+                              <div style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid rgba(56, 189, 248, 0.3)", background: "rgba(56, 189, 248, 0.05)", fontSize: 12 }}>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 8 }}>
+                                  <strong>Benchmark A/B ({fmtInt(benchmarkResult.tested_leads)} leads):</strong>
+                                  <span>Concordância: <strong>{fmtPct(benchmarkResult.agreement_rate, 1)}</strong></span>
+                                  <span>Vega Auto: <strong>{fmtPct(benchmarkResult.vega_auto_rate, 1)}</strong></span>
+                                  <span>Revisar: <strong>{fmtPct(benchmarkResult.vega_review_rate, 1)}</strong></span>
+                                  <span>Abstain: <strong>{fmtPct(benchmarkResult.vega_abstain_rate, 1)}</strong></span>
+                                  <span>Latência p50: Atual {benchmarkResult.latency_current_p50_ms ?? "-"}ms · Vega {benchmarkResult.latency_vega_p50_ms ?? "-"}ms</span>
+                                </div>
+                                <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                                  {benchmarkResult.items.map((item) => (
+                                    <div key={item.lead_id} style={{ padding: "6px 8px", borderRadius: 6, background: "var(--uv-surface)", border: "1px solid var(--uv-line)", fontSize: 11 }}>
+                                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+                                        <strong>#{item.lead_id} · {item.lead_name}</strong>
+                                        <span style={{ color: item.diverged ? "var(--uv-warning)" : "#4ade80" }}>
+                                          {item.diverged ? "Com divergência" : "100% concorde"} · {item.current_ms}ms vs {item.vega_ms}ms ({fmtInt(item.state_chars_vega)} chars)
+                                        </span>
+                                      </div>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                        {item.fields.filter((fl) => !fl.agreed).map((fl) => (
+                                          <span key={fl.field_key} style={{ color: "var(--uv-text-2)" }}>
+                                            <strong>{fl.label}:</strong> {fl.current_choice} ({fmtPct(fl.current_confidence, 0)}) →{" "}
+                                            <span style={{ color: "#38bdf8" }}>{fl.vega_abstain ? "Abstain" : fl.vega_choice}</span>{" "}
+                                            ({fmtPct(fl.vega_confidence, 0)}{fl.vega_route ? ` · ${fl.vega_route}` : ""})
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                 </div>
@@ -1573,14 +1969,36 @@ export function UnivetEgPortal() {
                             {activeLead.fields.map((f) => {
                               const spec = fieldOptionsQuery.data?.fields.find((s) => s.key === f.key);
                               const isEditing = editingField?.leadId === activeLead.lead_id && editingField?.key === f.key;
+                              const isStage = f.key === "etapa";
                               return (
-                                <div key={f.key} className="uvInspectorField">
+                                <div
+                                  key={f.key}
+                                  className="uvInspectorField"
+                                  style={isStage ? { borderColor: "rgba(56, 189, 248, 0.35)", background: "rgba(56, 189, 248, 0.05)" } : undefined}
+                                >
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                                    <span style={{ fontSize: 11, color: "var(--uv-text-3)", fontWeight: 550 }}>{f.label}</span>
+                                    <span style={{ fontSize: 11, color: isStage ? "#38bdf8" : "var(--uv-text-3)", fontWeight: 600 }}>
+                                      {f.label}
+                                    </span>
                                     <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                                       <span className={`uvSourceTag ${f.source}`}>
                                         {SOURCE_LABEL[f.source] ?? f.source}
                                       </span>
+                                      {f.route && (
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            padding: "1px 5px",
+                                            borderRadius: 4,
+                                            fontWeight: 700,
+                                            background: f.route === "auto" ? "rgba(39, 174, 130, 0.14)" : "rgba(245, 158, 11, 0.14)",
+                                            color: f.route === "auto" ? "#4ade80" : "#fbbf24",
+                                          }}
+                                          title={f.route_reason ?? "Roteamento conformal Vega"}
+                                        >
+                                          {f.route === "auto" ? "Auto" : "Revisar"}
+                                        </span>
+                                      )}
                                       {spec && !isEditing && (
                                         <button
                                           type="button"
@@ -1601,7 +2019,7 @@ export function UnivetEgPortal() {
                                       <span style={{ textDecoration: "line-through", opacity: 0.7 }}>{f.original_values.join(", ")}</span>
                                       {" → "}
                                       <strong style={{ color: f.is_false_positive ? "var(--uv-warning)" : "#d8b4fe" }}>
-                                        {f.is_false_positive ? "Marcado como falso positivo" : f.values.join(", ")}
+                                        {f.is_false_positive ? (isStage ? "Manter etapa atual" : "Marcado como falso positivo") : f.values.join(", ")}
                                       </strong>
                                     </div>
                                   )}
@@ -1609,7 +2027,17 @@ export function UnivetEgPortal() {
                                   {!isEditing ? (
                                     <>
                                       <div style={{ fontSize: 13, fontWeight: 700, color: f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text)" }}>
-                                        {f.is_false_positive ? "Falso positivo (não gravar)" : f.values.join(", ")}
+                                        {f.is_false_positive ? (
+                                          isStage ? "Manter etapa atual (não mover)" : "Falso positivo (não gravar)"
+                                        ) : isStage && f.from_stage ? (
+                                          <span>
+                                            <span style={{ color: "var(--uv-text-3)", fontWeight: 500 }}>{f.from_stage}</span>
+                                            {" → "}
+                                            <span style={{ color: "#38bdf8" }}>{f.values.join(", ")}</span>
+                                          </span>
+                                        ) : (
+                                          f.values.join(", ")
+                                        )}
                                       </div>
                                       <div>
                                         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--uv-text-3)" }}>
@@ -1621,7 +2049,21 @@ export function UnivetEgPortal() {
                                         </div>
                                       </div>
                                       <div style={{ fontSize: 10, color: f.written ? "var(--uv-good)" : f.status === "sugerido" ? "#38bdf8" : f.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600, marginTop: 2 }}>
-                                        {f.written ? "Gravado no Kommo" : f.status === "sugerido" ? "Sugerido (Pendente)" : f.is_false_positive ? "Falso positivo registrado" : "Mantido (já preenchido)"}
+                                        {f.written
+                                          ? isStage
+                                            ? "Etapa movida no Kommo"
+                                            : "Gravado no Kommo"
+                                          : f.status === "sugerido"
+                                          ? isStage
+                                            ? "Transição sugerida (Pendente)"
+                                            : "Sugerido (Pendente)"
+                                          : f.is_false_positive
+                                          ? isStage
+                                            ? "Manter etapa registrado"
+                                            : "Falso positivo registrado"
+                                          : isStage
+                                          ? "Etapa mantida (trava de segurança)"
+                                          : "Mantido (já preenchido)"}
                                       </div>
                                     </>
                                   ) : (
@@ -1911,23 +2353,59 @@ export function UnivetEgPortal() {
                               </div>
                             ) : (
                               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                                {row.fields.map((field) => (
-                                  <div
-                                    key={field.key}
-                                    className={`uvDecisionPill source-${field.source}`}
-                                    title={`${field.label}: ${field.values.join(", ")} (${SOURCE_LABEL[field.source]} · ${fmtPct(field.confidence, 0)})`}
-                                  >
-                                    <span style={{ color: "var(--uv-text-3)", fontSize: 11 }}>{field.label}:</span>
-                                    <strong>{field.is_false_positive ? "Falso positivo" : field.values.join(", ")}</strong>
-                                    <span className={`uvSourceTag ${field.source}`}>
-                                      {SOURCE_LABEL[field.source] ?? field.source}
-                                    </span>
-                                    <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
-                                    <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
-                                      {field.is_false_positive ? "Falso positivo" : field.written ? "Gravado" : field.status === "sugerido" ? "Sugerido" : "Mantido"}
-                                    </span>
-                                  </div>
-                                ))}
+                                {row.fields.map((field) => {
+                                  const isStage = field.key === "etapa";
+                                  const displayValue = field.is_false_positive
+                                    ? isStage
+                                      ? "Manter etapa"
+                                      : "Falso positivo"
+                                    : isStage && field.from_stage
+                                    ? `${field.from_stage} → ${field.values.join(", ")}`
+                                    : field.values.join(", ");
+                                  return (
+                                    <div
+                                      key={field.key}
+                                      className={`uvDecisionPill source-${field.source}`}
+                                      style={isStage ? { borderColor: "rgba(56, 189, 248, 0.4)", background: "rgba(56, 189, 248, 0.08)" } : undefined}
+                                      title={`${field.label}: ${displayValue} (${SOURCE_LABEL[field.source]} · ${fmtPct(field.confidence, 0)})`}
+                                    >
+                                      <span style={{ color: isStage ? "#38bdf8" : "var(--uv-text-3)", fontSize: 11 }}>{field.label}:</span>
+                                      <strong>{displayValue}</strong>
+                                      <span className={`uvSourceTag ${field.source}`}>
+                                        {SOURCE_LABEL[field.source] ?? field.source}
+                                      </span>
+                                      {field.route && (
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            padding: "1px 5px",
+                                            borderRadius: 4,
+                                            fontWeight: 700,
+                                            background: field.route === "auto" ? "rgba(39, 174, 130, 0.14)" : "rgba(245, 158, 11, 0.14)",
+                                            color: field.route === "auto" ? "#4ade80" : "#fbbf24",
+                                          }}
+                                          title={field.route_reason ?? "Roteamento conformal Vega"}
+                                        >
+                                          {field.route === "auto" ? "Auto" : "Revisar"}
+                                        </span>
+                                      )}
+                                      <span style={{ fontSize: 11, color: "var(--uv-text-2)", fontFamily: "monospace" }}>{fmtPct(field.confidence, 0)}</span>
+                                      <span style={{ fontSize: 10, color: field.written ? "var(--uv-good)" : field.status === "sugerido" ? "#38bdf8" : field.is_false_positive ? "var(--uv-warning)" : "var(--uv-text-3)", textTransform: "uppercase", letterSpacing: "0.04em", fontWeight: 600 }}>
+                                        {field.is_false_positive
+                                          ? isStage
+                                            ? "Mantida"
+                                            : "Falso positivo"
+                                          : field.written
+                                          ? isStage
+                                            ? "Movida"
+                                            : "Gravado"
+                                          : field.status === "sugerido"
+                                          ? "Sugerido"
+                                          : "Mantido"}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
 

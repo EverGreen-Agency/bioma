@@ -4270,6 +4270,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/ads-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Get Ads Config
+         * @description Obtém as contas cadastradas de Google Ads e Meta Ads.
+         */
+        get: operations["portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get"];
+        put?: never;
+        /**
+         * Portal Eg Save Ads Config
+         * @description Cadastra ou atualiza o Google Ads Customer ID e o Meta Ads Account ID.
+         */
+        post: operations["portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/apply-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Apply Batch
+         * @description Aprova e envia as decisões de leads sugeridos em lote para o Kommo.
+         */
+        post: operations["portal_eg_classification_apply_batch_portal_api__slug__eg_classification_apply_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/batch": {
         parameters: {
             query?: never;
@@ -4290,6 +4334,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/classification/clear-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Clear Batch
+         * @description Limpa em lote os campos do Kommo de todos os leads que tiveram campos gravados.
+         */
+        post: operations["portal_eg_classification_clear_batch_portal_api__slug__eg_classification_clear_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/feedback/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Export Feedback
+         * @description Exporta o dataset de correções humanas em JSONL pronto para treino da Laya AI.
+         */
+        get: operations["portal_eg_export_feedback_portal_api__slug__eg_classification_feedback_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/field-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Classification Field Options
+         * @description Lista os campos e opções reais do Kommo para correção e treino da Laya AI.
+         */
+        get: operations["portal_eg_classification_field_options_portal_api__slug__eg_classification_field_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Apply Lead
+         * @description Aprova e envia as decisões de um lead sugerido diretamente ao Kommo.
+         */
+        post: operations["portal_eg_classification_apply_lead_portal_api__slug__eg_classification_leads__lead_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Clear Lead
+         * @description Limpa os campos personalizados gerenciados em um lead no Kommo CRM e reseta seu registro local.
+         */
+        post: operations["portal_eg_classification_clear_lead_portal_api__slug__eg_classification_leads__lead_id__clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/leads/{lead_id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Feedback
+         * @description Salva correção humana sobre classificação da Laya AI para dataset de fine-tuning RLCD.
+         */
+        post: operations["portal_eg_classification_feedback_portal_api__slug__eg_classification_leads__lead_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Reset
+         * @description Limpa o histórico de classificações de teste para permitir início limpo.
+         */
+        post: operations["portal_eg_classification_reset_portal_api__slug__eg_classification_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/results": {
         parameters: {
             query?: never;
@@ -4299,6 +4483,86 @@ export interface paths {
         };
         /** Portal Eg Classification Results */
         get: operations["portal_eg_classification_results_portal_api__slug__eg_classification_results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classify Test
+         * @description Testa a classificação de uma mensagem sob demanda com Laya AI e regras sem alterar o CRM.
+         */
+        post: operations["portal_eg_classify_test_portal_api__slug__eg_classification_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/vega/benchmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Vega Benchmark
+         * @description Executa benchmark shadow A/B (Laya Atual vs laya-vega Candidato) sem alterar o CRM.
+         */
+        post: operations["portal_eg_vega_benchmark_portal_api__slug__eg_classification_vega_benchmark_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/vega/calibrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Vega Calibrate
+         * @description Dispara treino das heads e calibração conformal (POST /v1/fit) no laya-vega.
+         */
+        post: operations["portal_eg_vega_calibrate_portal_api__slug__eg_classification_vega_calibrate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/vega/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Vega Status
+         * @description Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.
+         */
+        get: operations["portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4362,6 +4626,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/internal-contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg List Custom Internal Contacts
+         * @description Lista contatos internos cadastrados manualmente para a organização.
+         */
+        get: operations["portal_eg_list_custom_internal_contacts_portal_api__slug__eg_internal_contacts_get"];
+        put?: never;
+        /**
+         * Portal Eg Add Custom Internal Contact
+         * @description Cadastra um novo contato interno para exclusão e tagueamento.
+         */
+        post: operations["portal_eg_add_custom_internal_contact_portal_api__slug__eg_internal_contacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/internal-contacts/apply-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Apply Internal Tags
+         * @description Aplica a tag UNIVET_INTERNO nos contatos e leads internos encontrados no Kommo.
+         */
+        post: operations["portal_eg_apply_internal_tags_portal_api__slug__eg_internal_contacts_apply_tags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/internal-contacts/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Scan Internal Contacts
+         * @description Varre contatos e leads no Kommo cruzando com os números internos da Univet e extras.
+         */
+        post: operations["portal_eg_scan_internal_contacts_portal_api__slug__eg_internal_contacts_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/internal-contacts/{contact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Portal Eg Delete Custom Internal Contact
+         * @description Remove um contato interno customizado.
+         */
+        delete: operations["portal_eg_delete_custom_internal_contact_portal_api__slug__eg_internal_contacts__contact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/kommo/connect": {
         parameters: {
             query?: never;
@@ -4373,6 +4721,23 @@ export interface paths {
         put?: never;
         /** Portal Eg Connect */
         post: operations["portal_eg_connect_portal_api__slug__eg_kommo_connect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/kommo/debug": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Portal Eg Kommo Debug */
+        get: operations["portal_eg_kommo_debug_portal_api__slug__eg_kommo_debug_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10001,6 +10366,13 @@ export interface components {
             /** Organizations */
             organizations: components["schemas"]["OrganizationSummary"][];
         };
+        /** CustomInternalContactIn */
+        CustomInternalContactIn: {
+            /** Name */
+            name: string;
+            /** Phone */
+            phone: string;
+        };
         /** DailyBrief */
         DailyBrief: {
             /** Clear */
@@ -11149,6 +11521,18 @@ export interface components {
              */
             storage_missing_vars: string[];
         };
+        /** InternalContactsScanIn */
+        InternalContactsScanIn: {
+            /** Extra Contacts */
+            extra_contacts?: components["schemas"]["CustomInternalContactIn"][] | null;
+        };
+        /** InternalTagsApplyIn */
+        InternalTagsApplyIn: {
+            /** Contact Ids */
+            contact_ids?: number[] | null;
+            /** Extra Contacts */
+            extra_contacts?: components["schemas"]["CustomInternalContactIn"][] | null;
+        };
         /** InviteAcceptRequest */
         InviteAcceptRequest: {
             /** Display Name */
@@ -11621,12 +12005,23 @@ export interface components {
             dimensions: components["schemas"]["KommoDimension"][];
             /** Loss Reasons */
             loss_reasons: components["schemas"]["KommoRankedItem"][];
+            nomus?: components["schemas"]["NomusAnalyticsSummary"] | null;
             /** Period Days */
             period_days: number;
             /** Pipelines */
             pipelines: components["schemas"]["KommoPipelineSummary"][];
             /** Quality */
             quality: components["schemas"]["KommoFieldQuality"][];
+            /**
+             * Reps
+             * @default []
+             */
+            reps: components["schemas"]["KommoRepSummary"][];
+            /**
+             * Stale After Days
+             * @default 7
+             */
+            stale_after_days: number;
             /** Timeline */
             timeline: components["schemas"]["KommoTimelineBucket"][];
             totals: components["schemas"]["KommoDashboardTotals"];
@@ -11646,6 +12041,11 @@ export interface components {
         };
         /** KommoDashboardTotals */
         KommoDashboardTotals: {
+            /**
+             * Excluded Internal
+             * @default 0
+             */
+            excluded_internal: number;
             /** Last Activity At */
             last_activity_at: number | null;
             /** Last Lead At */
@@ -11662,8 +12062,18 @@ export interface components {
             open: number;
             /** Open Value */
             open_value: number;
+            /**
+             * Stale Open
+             * @default 0
+             */
+            stale_open: number;
             /** With Visit */
             with_visit: number;
+            /**
+             * Without Rep
+             * @default 0
+             */
+            without_rep: number;
             /** Won */
             won: number;
             /** Won Value */
@@ -11796,6 +12206,25 @@ export interface components {
             /** Share */
             share: number;
         };
+        /** KommoRepSummary */
+        KommoRepSummary: {
+            /** Label */
+            label: string;
+            /** Leads */
+            leads: number;
+            /** Lost */
+            lost: number;
+            /** Open */
+            open: number;
+            /** Stale Open */
+            stale_open: number;
+            /** Ufs */
+            ufs: components["schemas"]["KommoUfCount"][];
+            /** Won */
+            won: number;
+            /** Won Value */
+            won_value: number;
+        };
         /** KommoTimelineBucket */
         KommoTimelineBucket: {
             /** Label */
@@ -11804,6 +12233,13 @@ export interface components {
             leads: number;
             /** Range Label */
             range_label: string;
+        };
+        /** KommoUfCount */
+        KommoUfCount: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
         };
         /** LeadCreateRequest */
         LeadCreateRequest: {
@@ -12605,6 +13041,141 @@ export interface components {
             workspace_kind: "agency_internal" | "client";
             /** Workspace Name */
             workspace_name: string;
+        };
+        /** NomusAnalyticsSummary */
+        NomusAnalyticsSummary: {
+            /**
+             * Audited Orders
+             * @default []
+             */
+            audited_orders: components["schemas"]["NomusAuditedOrder"][];
+            /**
+             * Configured
+             * @default true
+             */
+            configured: boolean;
+            /**
+             * Faturamento Total
+             * @default 0
+             */
+            faturamento_total: number;
+            /**
+             * Pedidos Count
+             * @default 0
+             */
+            pedidos_count: number;
+            /**
+             * Representantes Count
+             * @default 0
+             */
+            representantes_count: number;
+            /**
+             * Reps
+             * @default []
+             */
+            reps: components["schemas"]["NomusRepSales"][];
+            /**
+             * Ticket Medio
+             * @default 0
+             */
+            ticket_medio: number;
+            /**
+             * Top Products
+             * @default []
+             */
+            top_products: components["schemas"]["NomusTopProduct"][];
+            triangulation?: components["schemas"]["NomusTriangulationStats"] | null;
+        };
+        /** NomusAuditedOrder */
+        NomusAuditedOrder: {
+            /** Cliente Nome */
+            cliente_nome: string;
+            /** Cliente Uf */
+            cliente_uf: string;
+            /** Codigo Pedido */
+            codigo_pedido: string;
+            /** Data Emissao */
+            data_emissao: string;
+            /** Lead Id */
+            lead_id?: number | null;
+            /** Match Method */
+            match_method?: string | null;
+            /**
+             * Origem Canal
+             * @default Venda Direta / Representante
+             */
+            origem_canal: string;
+            /**
+             * Produtos
+             * @default []
+             */
+            produtos: string[];
+            /**
+             * Status Triangulacao
+             * @default conciliado
+             */
+            status_triangulacao: string;
+            /** Territorio */
+            territorio: string;
+            /** Valor */
+            valor: number;
+            /** Vendedor Nome */
+            vendedor_nome: string;
+        };
+        /** NomusRepSales */
+        NomusRepSales: {
+            /** Faturamento */
+            faturamento: number;
+            /** Label */
+            label: string;
+            /** Pedidos */
+            pedidos: number;
+            /** Share */
+            share: number;
+            /** Territorio */
+            territorio?: string | null;
+        };
+        /** NomusTopProduct */
+        NomusTopProduct: {
+            /** Label */
+            label: string;
+            /** Quantidade */
+            quantidade: number;
+            /** Valor Estimado */
+            valor_estimado: number;
+        };
+        /** NomusTriangulationStats */
+        NomusTriangulationStats: {
+            /**
+             * Conciliated Orders Count
+             * @default 0
+             */
+            conciliated_orders_count: number;
+            /**
+             * Conciliated Pct
+             * @default 0
+             */
+            conciliated_pct: number;
+            /**
+             * Conciliated Revenue
+             * @default 0
+             */
+            conciliated_revenue: number;
+            /**
+             * Direct Orders Count
+             * @default 0
+             */
+            direct_orders_count: number;
+            /**
+             * Direct Revenue
+             * @default 0
+             */
+            direct_revenue: number;
+            /**
+             * Marketing Attributed Revenue
+             * @default 0
+             */
+            marketing_attributed_revenue: number;
         };
         /** OnboardingMilestoneEntry */
         OnboardingMilestoneEntry: {
@@ -13617,6 +14188,13 @@ export interface components {
             /** Verdict Note */
             verdict_note?: string | null;
         };
+        /** PortalAdsConfigInput */
+        PortalAdsConfigInput: {
+            /** Google Ads Id */
+            google_ads_id?: string | null;
+            /** Meta Ads Id */
+            meta_ads_id?: string | null;
+        };
         /** PortalBatchInput */
         PortalBatchInput: {
             /**
@@ -13624,6 +14202,28 @@ export interface components {
              * @default 10
              */
             limit: number;
+        };
+        /** PortalBenchmarkInput */
+        PortalBenchmarkInput: {
+            /**
+             * Limit
+             * @default 15
+             */
+            limit: number;
+        };
+        /** PortalClassificationFeedbackInput */
+        PortalClassificationFeedbackInput: {
+            /** Corrected Values */
+            corrected_values?: string[];
+            /** Field Key */
+            field_key: string;
+            /**
+             * Is False Positive
+             * @default false
+             */
+            is_false_positive: boolean;
+            /** Note */
+            note?: string | null;
         };
         /** PortalClassifyInput */
         PortalClassifyInput: {
@@ -13637,6 +14237,13 @@ export interface components {
              * @default true
              */
             write: boolean;
+        };
+        /** PortalClassifyTestInput */
+        PortalClassifyTestInput: {
+            /** Phone */
+            phone?: string | null;
+            /** Text */
+            text: string;
         };
         /** PortalKommoConnectInput */
         PortalKommoConnectInput: {
@@ -28415,6 +29022,119 @@ export interface operations {
             };
         };
     };
+    portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalAdsConfigInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_apply_batch_portal_api__slug__eg_classification_apply_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBatchInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_classify_batch_portal_api__slug__eg_classification_batch_post: {
         parameters: {
             query?: never;
@@ -28454,12 +29174,414 @@ export interface operations {
             };
         };
     };
+    portal_eg_classification_clear_batch_portal_api__slug__eg_classification_clear_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBatchInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_export_feedback_portal_api__slug__eg_classification_feedback_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_field_options_portal_api__slug__eg_classification_field_options_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_apply_lead_portal_api__slug__eg_classification_leads__lead_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                lead_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_clear_lead_portal_api__slug__eg_classification_leads__lead_id__clear_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                lead_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_feedback_portal_api__slug__eg_classification_leads__lead_id__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                lead_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalClassificationFeedbackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_reset_portal_api__slug__eg_classification_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_classification_results_portal_api__slug__eg_classification_results_get: {
         parameters: {
             query?: {
                 page?: number;
                 page_size?: number;
             };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classify_test_portal_api__slug__eg_classification_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalClassifyTestInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_vega_benchmark_portal_api__slug__eg_classification_vega_benchmark_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBenchmarkInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_vega_calibrate_portal_api__slug__eg_classification_vega_calibrate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_vega_status_portal_api__slug__eg_classification_vega_status_get: {
+        parameters: {
+            query?: never;
             header?: {
                 authorization?: string | null;
             };
@@ -28642,6 +29764,194 @@ export interface operations {
             };
         };
     };
+    portal_eg_list_custom_internal_contacts_portal_api__slug__eg_internal_contacts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_add_custom_internal_contact_portal_api__slug__eg_internal_contacts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomInternalContactIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_apply_internal_tags_portal_api__slug__eg_internal_contacts_apply_tags_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["InternalTagsApplyIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_scan_internal_contacts_portal_api__slug__eg_internal_contacts_scan_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["InternalContactsScanIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_delete_custom_internal_contact_portal_api__slug__eg_internal_contacts__contact_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_connect_portal_api__slug__eg_kommo_connect_post: {
         parameters: {
             query?: never;
@@ -28658,6 +29968,41 @@ export interface operations {
                 "application/json": components["schemas"]["PortalKommoConnectInput"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_kommo_debug_portal_api__slug__eg_kommo_debug_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

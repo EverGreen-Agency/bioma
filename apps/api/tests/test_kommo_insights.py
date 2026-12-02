@@ -183,3 +183,17 @@ def test_exclui_contatos_internos_e_tags_de_teste_do_dashboard():
     assert dashboard["totals"]["won"] == 1
     assert dashboard["totals"]["won_value"] == 12000.0
     assert dashboard["totals"]["excluded_internal"] == 3
+
+
+def test_match_internal_contact_com_contatos_customizados():
+    from bioma_api.univet_internal_contacts import match_internal_contact
+
+    # Número que não está na seed oficial
+    assert match_internal_contact(["11 99999-1234"]) is None
+
+    # Com contato customizado adicionado pela operação
+    extras = [{"name": "Eduardo EG Teste", "phone": "11 99999-1234"}]
+    hit = match_internal_contact(["+55 11 99999-1234"], extra_contacts=extras)
+    assert hit is not None
+    assert hit["name"] == "Eduardo EG Teste"
+

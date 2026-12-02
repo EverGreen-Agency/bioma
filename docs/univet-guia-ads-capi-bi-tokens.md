@@ -1,170 +1,117 @@
-# Univet Loupes: Guia Definitivo de Meta CAPI, Google Ads (OCI/EC4L), Kommo (`LAB — Maia`), Sync Nomus ↔ Kommo e Tokens do BI
+# Univet Loupes: Guia Auditado de Meta CAPI, Google Ads, Kommo CRM, Site (`site_univet_loupes`) e Tokens do BI
 
-**Objetivo:** Fechar o ciclo completo de atribuição, retroalimentação de campanhas e integração de mídia no Bioma, combinando:
-1. **Kommo CRM** (para anúncios de Click-to-WhatsApp, Instagram Direct e públicos dinâmicos de Segmentos);
-2. **Site Univet / GTM** (para captura de `gclid`, `fbclid`, `_fbc`, `_fbp` e `utm_*`);
-3. **Bioma + Nomus ERP** (para sincronizar o faturamento real do pedido ganho de volta para o Kommo e disparar conversões com valor real em `BRL` para Meta e Google Ads).
+**Última revisão (fontes primárias):** 2026-12-01  
+**Fontes verificadas:** Documentação oficial do Kommo (`kommo.com`), Meta Developers (`developers.facebook.com`, Graph API `v26.0`/`v27.0`) e auditoria direta do código de `c:\Users\Lenovo\Desktop\EG\site_univet_loupes\site\src`.
 
 ---
 
-## 1. Arquitetura Ponta a Ponta (Fluxo Híbrido)
+## 1. Correção Importante: Onde e Como Conectar no Kommo (Docs Oficiais)
 
-```mermaid
-flowchart LR
-    ADS["Meta Ads / Google Ads"] -->|Clique Site: gclid, fbclid, UTMs| SITE["Site Univet (GTM)"]
-    ADS -->|Click-to-WhatsApp: CTWA_ID| WABA["WhatsApp Cloud API"]
-    SITE -->|Form + Campos Ocultos| KOMMO["Kommo CRM"]
-    WABA -->|Conversa + Tag BOT_INICIADO| KOMMO
-    KOMMO -->|Etapa Qualificado / Visita| CAPI_MICRO["Micro-conversão: Meta CAPI (Kommo)"]
-    KOMMO <-->|Triangulação determinística| BIOMA["Bioma Portal EG"]
-    NOMUS["Nomus ERP (Pedido Faturado R$)"] -->|Valor real NF-e| BIOMA
-    BIOMA -->|1. Atualiza lead.price no Kommo| KOMMO
-    BIOMA -->|2. Envia Purchase BRL| META_CAPI["Meta Conversions API"]
-    BIOMA -->|3. Envia OCI gclid + EC4L SHA-256| GOOGLE_ADS["Google Ads API"]
-```
+> [!IMPORTANT]
+> **Não existe** menu `Configurações → Marketing e captura de leads → Anúncios e atribuição` no Kommo. Todas as integrações de anúncios (**Meta CAPI**, **Meta Ads**, **Google Ads** e **Google Analytics**) são conectadas **diretamente pelos cards `+ Conectar` / `+ Adicionar` dentro de `Pipelines → Automatize`** (ou via `Segmentos` / `Salesbot`).
 
-**Por que usar o modelo híbrido?**
-- O **Meta CAPI nativo do Kommo** é imbatível para anúncios que caem direto no WhatsApp (`Click-to-WhatsApp` / `Instagram Direct`), pois já carrega o vínculo da conversa (`CTWA_ID`).
-- Porém, o Kommo nativo **não enxerga o faturamento real do Nomus** e o card nativo de **Google Ads no Kommo** serve apenas para **Públicos (Customer Match)**, não para importar conversões offline por `gclid` com valor.
-- Por isso, após a aprovação da triangulação **Nomus ↔ Kommo** no Bioma, o fluxo deve atualizar o campo `price` do lead no Kommo e disparar o evento `Purchase` / `Venda_Faturada` com o valor exato faturado.
+### Por que `Leads de Entrada` tem menos opções que `Venda Ganha` no `Automatize`?
+- Na **`Etapa de Leads de Entrada`** (Incoming Leads), o Kommo limita os gatilhos à triagem/mídia (`Robô de vendas`, `Agente de IA`, `Meta CAPI`, `Meta Ads`, `Google Ads`, `Google Analytics`, `Tarefa`, `Webhook`, `Mudar etapa`, `Alterar usuário`).
+- Nas **etapas seguintes do funil** (`01`..`08` e `Venda Ganha`), o Kommo libera também ações sobre leads já ativos (`Crie um lead`, `Enviar e-mail`, `Editar tags`, `Tarefas concluídas`, `Gerar formulário`, `Alterar campo`, `Deletar arquivos`).
 
 ---
 
-## 2. Configurações Passo a Passo no Kommo CRM
+## 2. O Que Cada Integração Nativa do Kommo Faz de Verdade (e Limites Oficiais)
 
-### 2.1 Tela WhatsApp Business (`widget_page/whatsapp_cloud_api/hub/settings`) e Meta CAPI
-No print da tela do WhatsApp Business:
-1. No rodapé, clique em **Conecte o API de Conversões da Meta** (ou acesse **Configurações → Marketing e captura de leads → Anúncios e atribuição → Meta Conversions API**).
-2. Conecte a mesma **Conta Business (BM)** onde estão o **Dataset/Pixel da Univet** e o **WABA (WhatsApp Business Account)**.
-3. **O que NÃO se configura nessa tela:** API do Google Ads. A tela do WhatsApp Business é exclusiva de Meta + templates + bots. Para Google, só entra eventual rastreio de UTM via link.
-
-### 2.2 Configuração do Funil `LAB — Maia` (para testar antes de levar ao `Univet Loupes | Inbound`)
-Configure primeiro no funil **`LAB — Maia`** para validar com o seu número de teste (`TESTE_EG`) sem afetar o atendimento real:
-
-1. **Tags de Controle (Configurações → Tags):**
-   - `UNIVET_INTERNO` → Funcionários, Bruna, representantes (já mapeado no Bioma via lista dos 36 telefones).
-   - `TESTE_EG` → Seu número pessoal de testes (permite testar o bot, mas o Bioma descarta do BI).
-   - `BOT_INICIADO` → Evita que o menu inicial rode duas vezes no mesmo lead.
-
-2. **Etapa de Entrada (`LAB — Maia`) → SalesBot de Triagem:**
-   - Clique na etapa inicial → **Automatize → `+ Robô de vendas` (SalesBot)**:
-   - **Condição de disparo (topo do gatilho):**
-     - Executar **quando o lead entrar na etapa / mensagem recebida**;
-     - **Condição obrigatória:** `Tags NÃO contém UNIVET_INTERNO` **E** `Tags NÃO contém BOT_INICIADO`. *(Obs.: não bloqueie `TESTE_EG` aqui para que você consiga testar!)*
-   - **Bloco 1 do SalesBot:** Adicionar tag `BOT_INICIADO` imediatamente.
-   - **Bloco 2 do SalesBot:** Menu de direcionamento (ex.: *1. Falar com consultor / equipe*, *2. Tirar dúvidas / catálogo com IA*).
-   - **Bloco 3 (quando escolher IA):** Ação **`Lançar agente de IA`** (`+ Lançar agente de IA` no Automatize).
-   - **Bloco 4 (quando escolher Humano):** Ação **`Parar agente de IA`** + criar tarefa para atendente.
-
-3. **Etapa `Qualificado / Visita Agendada` (Micro-conversão):**
-   - No **Automatize** da etapa → **`+ Conectar` Meta CAPI**:
-     - Evento: **`Qualified Lead`** (ou `Lead`).
-     - Condição: `Tags NÃO contém UNIVET_INTERNO` **E** `Tags NÃO contém TESTE_EG`.
-     - Fonte: Dataset conectado ao WhatsApp Business.
-
-4. **Etapa `Venda Ganha` (Macro-conversão para leads CTWA):**
-   - No **Automatize** da etapa `Venda ganha` → **`+ Conectar` Meta CAPI**:
-     - Evento: **`Purchase`**.
-     - Valor: **campo `Preço` (`price`) do lead** + moeda **`BRL`**.
-     - Condição: `Tags NÃO contém UNIVET_INTERNO` **E** `Tags NÃO contém TESTE_EG` **E** `Preço > 0`.
-   - *Nota importante:* Como o Bioma/Nomus atualiza o `price` no Kommo após conciliar o pedido faturado, quando o card for movido para `Venda ganha` com o `price` preenchido (ou atualizado antes da movimentação), o CAPI já sobe com o valor real da NF-e.
-
-### 2.3 Automatize: `Meta Ads` e `Google Ads` (Papel Exato)
-Na tela do **Automatize** (Print 1):
-- **`Meta Ads (+ Conectar)`:** Adiciona/remove o lead de um **Público Personalizado (Custom Audience)** ao entrar/sair da etapa. **Não é CAPI de conversão.**
-- **`Google Ads (+ Conectar)`:** Adiciona/remove o lead de uma lista de **Customer Match** do Google Ads. **Não envia Offline Conversion Import (`gclid` + valor).** Exige que a conta Google Ads cumpra as políticas e histórico mínimo de gasto para Customer Match.
-
-### 2.4 Função `Segmentos` (Beta) — 4 Receitas Prontas para a Univet
-Acesse **Segmentos** no menu lateral esquerdo do Kommo (Print 2):
-1. **Lookalike de Compradores Reais (Manual → Meta Ads):**
-   - Filtro: `Etapa = Venda ganha` **E** `Tipo de atendimento = Venda nova` **E** `Tags ≠ UNIVET_INTERNO, TESTE_EG`.
-   - Ação: Enviar para Meta Ads → Criar **Público Semelhante (1% a 3% Brasil)** dentro do Gerenciador de Anúncios.
-2. **Exclusão de Verba Desperdiçada (Automatizado → Meta Ads & Google Ads):**
-   - Filtro: `Tags contém UNIVET_INTERNO` **OU** `Tags contém TESTE_EG` **OU** `Etapa = Venda ganha`.
-   - Ação: Sincronizar público e **excluir** esse público em todas as campanhas de captação (para não pagar clique de funcionário nem de quem já comprou).
-3. **Recuperação de Orçamento / Abandono de Preço (Automatizado → Meta Ads):**
-   - Filtro: `Solicitação inicial = Preço` **E** `Etapa em aberto há > 3 dias` **E** `Etapa ≠ Venda ganha / Perdido`.
-   - Ação: Quando entra no segmento, exibe campanha de retargeting com prova social/depoimentos de cirurgiões; quando muda para Ganho/Perdido, sai do segmento automaticamente.
-4. **Cross-sell de Fotóforo EOS (Manual → Meta Ads):**
-   - Filtro: `Etapa = Venda ganha` **E** `Produto de interesse contém Galileana ou Prismática` **E** `Produto de interesse NÃO contém Fotóforo`.
-   - Ação: Campanha exclusiva de iluminação frontal EOS para base já compradora.
+| Card no `Automatize` | O que realmente faz (Doc Oficial Kommo) | Limitação crítica que você precisa saber |
+|---|---|---|
+| **`Meta CAPI (+ Conectar)`** | Envia eventos de conversão (`Qualified Lead`, `Purchase`, etc.) de volta à Meta via API de Conversões ao entrar numa etapa ou via Salesbot. O Dataset/Pixel é associado automaticamente pela Meta. | **1.** Para WhatsApp, **só dispara para leads vindos de anúncios Click-to-WhatsApp / Click-to-Message** (chat iniciado a partir de anúncio Meta). **Não cobre** leads que vieram do site (`univetloupes.com.br`) e clicaram no botão `wa.me`!<br>**2.** Para `Purchase`, exige valor preenchido no campo **`Venda` (`price`)** + **Moeda configurada** (*Configurações → Configurações do espaço de trabalho → Geral*), senão a Meta rejeita com erro `2804010`.<br>**3.** Nunca dispare o mesmo evento tanto na etapa do pipeline quanto no Salesbot (evita duplicidade).<br>**4.** Latência normal: até 30 min para entrega e até 24h para aparecer no Events Manager. |
+| **`Meta Ads (+ Conectar)`** | Adiciona o lead em um **Público Personalizado (Custom Audience)** ao entrar na etapa e remove automaticamente ao sair. | **Não é CAPI de conversão.** Serve apenas para retargeting/exclusão de públicos (requer Business Manager, termos de Custom Audience aceitos e plano Pro+). |
+| **`Google Ads (+ Conectar)`** | Adiciona/remove o lead em uma lista de **Customer Match** do Google Ads por etapa do funil. | **1. Não envia Offline Conversion Import (`gclid` + valor da venda).**<br>**2.** O Google exige **90 dias de conta + mais de US$ 50.000 de gasto vitalício** para liberar Customer Match completo. |
+| **`Google Analytics (+ Adicionar)`** | Envia eventos de progressão de etapa do pipeline do Kommo para o **GA4** (e lê dados de GA4 de formulários compatíveis). | Só casa sessão web se o lead carregar `client_id` / dados de sessão do site. Para conversões offline com valor faturado do Nomus, o envio server-side (GA4 Measurement Protocol / Google Ads API) via Bioma/n8n é o caminho confiável. |
 
 ---
 
-## 3. Site Univet (GTM) + Google Ads (OCI & Enhanced Conversions for Leads)
+## 3. Como Configurar no Kommo Agora (`Univet Loupes | Inbound`)
 
-Para cobrir 100% dos leads que vêm do Google Search/PMax e de formulários do site (onde o Kommo CAPI nativo de WhatsApp não alcança), siga estes **3 passos**:
+### 3.1 Meta CAPI (para anúncios Click-to-WhatsApp / Instagram Direct)
+1. Acesse **`Pipelines → Univet Loupes | Inbound → Automatize`**.
+2. Nas etapas **`06 Representante`** *(encaminhado a representante externo)* **e** **`08 Aguardando visita SP`** *(encaminhado aos representantes internos de SP)*:
+   - Clique em **`+ Adicionar gatilho` → `Meta CAPI` → `+ Conectar`** e autorize a Business Manager da Univet (selecionando Página, Instagram e WhatsApp Business).
+   - Selecione o evento **`Qualified Lead`**.
+   - **Condição obrigatória:** `Tags NÃO contém UNIVET_INTERNO` **E** `Tags NÃO contém TESTE_EG`.
+   - *(O `07 Aguardando visita na região` pode ficar de fora se você quiser otimizar o Meta só para praças com atendimento imediato; e nunca adicione Meta CAPI em `05 Pós-Venda`.)*
+3. Na etapa **`Venda Ganha`**:
+   - Clique em **`+ Adicionar gatilho` → `Meta CAPI`**.
+   - Selecione o evento **`Purchase`**.
+   - **Condição obrigatória:** `Tags NÃO contém UNIVET_INTERNO` **E** `Tags NÃO contém TESTE_EG` **E** `Venda (price) > 0`.
+   - Confirme antes em **Configurações → Configurações do espaço de trabalho → Geral** que a moeda está definida como **`BRL` (R$)**.
 
-### Passo 1 — Captura na Entrada (Site Univet via GTM)
-1. **Campos customizados no Kommo (Configurações → Campos → Leads):**
-   - Verificar/criar como `Texto`: `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `gclid`, `fbclid`, `_fbc`, `_fbp`.
-2. **Tag HTML Personalizada no GTM (Disparo: Todas as Páginas):**
-   ```html
-   <script>
-   (function() {
-     var params = new URLSearchParams(window.location.search);
-     var keys = ['gclid', 'fbclid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
-     keys.forEach(function(k) {
-       var val = params.get(k);
-       if (val) {
-         localStorage.setItem('uv_' + k, val);
-         document.cookie = 'uv_' + k + '=' + encodeURIComponent(val) + ';path=/;max-age=7776000;SameSite=Lax';
-       }
-     });
-     if (params.get('fbclid') && !document.cookie.match(/(?:^|; )_fbc=/)) {
-       var fbc = 'fb.1.' + Date.now() + '.' + params.get('fbclid');
-       localStorage.setItem('uv__fbc', fbc);
-     }
-     var fbpMatch = document.cookie.match(/(?:^|; )_fbp=([^;]+)/);
-     if (fbpMatch) localStorage.setItem('uv__fbp', decodeURIComponent(fbpMatch[1]));
-   })();
-   </script>
-   ```
-3. **Formulários do site:** Preencher campos ocultos (`gclid`, `fbclid`, `utm_source`, `utm_medium`, `utm_campaign`) lendo de `localStorage.getItem('uv_...')` antes do envio para o n8n/Kommo.
-4. **Botões de WhatsApp do site:** Ao clicar, anexar discreto código de referência ou enviar o evento para o dataLayer / n8n associando o clique à sessão antes de abrir o `wa.me`.
+### 3.2 `Segmentos`: Manual vs. Automatizado (Qual escolher?)
+Pela documentação oficial do Kommo, ambos têm filtros dinâmicos (os leads entram/saem conforme atendem as regras), mas a diferença está na **execução de ações**:
 
-### Passo 2 — Configuração no Google Ads (Conversões Offline)
-1. No Google Ads, acesse **Metas → Conversões → Resumo → `+ Nova ação de conversão` → `Importação` → `CRMs, arquivos ou outras fontes de dados` → `Acompanhar conversões de cliques`**.
-2. Crie **duas ações de conversão** (ambas em `BRL`):
-   - `Univet_Visita_Agendada` (Conversão Secundária no início, ou Primária para dar tração; valor fixo simbólico ou 0).
-   - `Univet_Venda_Faturada` (Conversão **Primária**, **Usar valores diferentes para cada conversão**, janela de clique de **90 dias**).
-3. Em **Configurações de Conversões Otimizadas para Leads (Enhanced Conversions for Leads)**:
-   - Ative **Conversões otimizadas para leads** usando **Google Tag Manager / Tag do Google** no site (capturando e-mail e telefone nos envios de formulário).
-   - Assim, mesmo quando o `gclid` se perder (troca de dispositivo ou WhatsApp), o Google cruza pelo **hash SHA-256 do telefone E.164 e do e-mail**.
+- **Manual** *(planos Advanced, Pro, Enterprise)*: apenas salva o filtro dinâmico, **sem ações automáticas**. Você usa para disparos pontuais ou para subir listas sob demanda.
+- **Automatizado** *(planos Pro, Enterprise — limite de 10 por usuário)*: tem a aba **Ações**, que **sincroniza em tempo real** com **Meta Ads / Google Ads / Salesbot** assim que um lead entra ou sai do segmento.
 
-### Passo 3 — Disparo Server-Side (Bioma / n8n após Triangulação)
-Quando a triangulação **Nomus ↔ Kommo** for validada e aprovada no Bioma:
-1. **Sync de volta ao Kommo:** Atualizar `PATCH /api/v4/leads/{lead_id}` gravando `price = round(valor_faturado)` (e mover/confirmar etapa `Venda ganha` quando aplicável), mantendo o CRM alinhado com o ERP.
-2. **Meta Conversions API (`POST https://graph.facebook.com/v21.0/{PIXEL_ID}/events`):**
-   - `event_name`: `"Purchase"`
-   - `event_id`: `"nomus_{codigo_pedido}"` *(garante deduplicação caso o Kommo também dispare!)*
-   - `action_source`: `"system_generated"`
-   - `user_data`: `em` (SHA-256), `ph` (E.164 `55119...` SHA-256), `fn`, `ln`, `fbc`, `fbp`
-   - `custom_data`: `{"currency": "BRL", "value": 12500.00}`
-3. **Google Ads API (`ConversionUploadService.UploadClickConversions`):**
-   - `conversion_action`: `customers/{CUSTOMER_ID}/conversionActions/{ACTION_ID}`
-   - `gclid`: se salvo no lead; caso ausente, `user_identifiers` com `hashed_email` e `hashed_phone_number` (SHA-256 E.164).
-   - `conversion_date_time`, `conversion_value`, `currency_code: "BRL"`, `order_id: codigo_pedido`.
+**Qual escolher para a Univet:**
+1. **`Automatizado` → Exclusão de Verba (Meta Ads):**
+   - Condição: `Tags contém UNIVET_INTERNO` **OU** `Tags contém TESTE_EG` **OU** `Etapa = 05 Pós-Venda` **OU** `Etapa = Venda Ganha`.
+   - Ação ao entrar: adicionar ao público de exclusão no Meta Ads (excluir esse público em todas as campanhas de captação).
+2. **`Automatizado` → Retargeting Quente (Meta Ads):**
+   - Condição: `Etapa = 03 Clientes em dúvida` **OU** `Etapa = 04 Repescagem` (e `Tags ≠ UNIVET_INTERNO, TESTE_EG`).
+   - Ação ao entrar: adicionar ao público de retargeting (anúncios de prova social/professores). Quando o lead sair dessas etapas (avançar para `06`/`07`/`08`, `Venda Ganha` ou `Perdida`), o Kommo remove automaticamente.
+3. **`Manual` → Lookalike de Compradores (Meta Ads):**
+   - Condição: `Etapa = Venda Ganha` **E** `Tipo de atendimento = Venda nova` (e `Tags ≠ UNIVET_INTERNO, TESTE_EG`).
+   - Uso: atualizar/enviar manualmente para o Meta Ads gerar **Público Semelhante (1% a 3% Brasil)**.
+
+*(Atenção segundo a doc do Kommo: cuidado ao editar filtros de um segmento `Automatizado` já ativo, pois alterar condições pode disparar ações de entrada/saída em massa imediatamente.)*
 
 ---
 
-## 4. Checklist Completo de Tokens e IDs para Completar o BI Univet
+## 4. Auditoria Real do Site (`Desktop\EG\site_univet_loupes`) e Alterações Propostas
 
-Abaixo está tudo o que precisa ser preenchido para puxar 100% dos dados reais no Bioma (Painel v2 + Operação EG + Módulo de Performance):
+### O que o site JÁ tem pronto (`site/src/`)
+- **Meta Pixel + Meta CAPI Server-Side com deduplicação (`event_id`)**: já implementados em `site/src/lib/analytics.ts`, `site/src/lib/meta-capi.ts` (`v26.0`, válido em 2026 — atual é `v26.0`/`v27.0`) e `site/src/app/api/meta/events/route.ts`, cobrindo `ViewContent`, `Contact` (`click_whatsapp`) e `Lead` (`generate_lead`).
+- **Google Ads Conversions (`gtag`)**: já configurado com `AW-18455953838` e labels separados para formulário (`generate_lead`) e WhatsApp (`click_whatsapp`).
+- **Captura parcial de UTMs/Click IDs**: `site/src/lib/utm.ts` já captura `utm_*`, `gclid` e `fbclid` nas Landing Pages (`/lp/*`).
+
+### 6 Gaps Reais Encontrados no Código (e Ações Propostas em Ordem de Prioridade)
+
+| # | Prioridade | Arquivo no `site_univet_loupes` | Problema Encontrado no Código | Alteração Proposta |
+|---|---|---|---|---|
+| **1** | **P0 (Crítico)** | `site/src/actions/sendContact.ts` e `site/src/actions/sendLandingLead.ts` | Os formulários **só enviam e-mail pelo Resend** (`comercial@univetloupes.com.br`). **Não criam o lead no Kommo CRM** — então `gclid`, `fbclid`, `_fbc`, `_fbp` e `utm_*` morrem no e-mail e nunca chegam no funil nem na triangulação Nomus! | Ao validar o formulário no servidor, além do Resend, disparar um `POST` server-side para a API do Kommo (ou webhook n8n/Bioma) criando **Contato + Lead** no funil `Univet Loupes \| Inbound` já populando os campos `UF`, `Cidade`, `Origem = Site`, `utm_*`, `gclid`, `fbclid`, `gbraid`, `wbraid`, `_fbc` e `_fbp`. |
+| **2** | **P0 (Crítico)** | `site/src/lib/utm.ts` + `site/src/components/analytics/AnalyticsScripts.tsx` | **a)** `utm.ts` salva só em `sessionStorage` (apaga ao fechar a aba).<br>**b)** Não captura `gbraid`/`wbraid` (iOS Google Ads) nem gera/salva `_fbc`/`_fbp`.<br>**c)** `captureCampaignParams()` só é chamado nas `/lp/*`, **não** globalmente na Home/páginas de produto! | Persistir em **`localStorage` + cookie (90 dias)** (mantendo primeiro toque ou último toque não-vazio), incluir `gbraid`, `wbraid`, `_fbc`, `_fbp`, e chamar `captureCampaignParams()` globalmente dentro do `useEffect` de `AnalyticsScripts.tsx` na entrada de qualquer página. |
+| **3** | **P1 (Alto)** | `site/src/components/home/ContactFormSection.tsx` + `site/src/actions/sendContact.ts` | O formulário da Home ("Agende uma demonstração") **não chama `captureCampaignParams()`** nem envia `utm_*`/`gclid`/`fbclid`/`_fbc`/`_fbp` para o backend nem para o `trackEvent`. | Injetar `captureCampaignParams()` + cookies `_fbc`/`_fbp` no `FormData` antes de chamar `sendContactForm` (igual já existe em `LandingLeadForm.tsx`) e repassar para o Kommo + `trackEvent`. |
+| **4** | **P1 (Alto)** | `site/src/lib/analytics.ts` + `ContactFormSection.tsx` + `LandingLeadForm.tsx` | **Falta Enhanced Conversions for Leads (EC4L) no Google Ads:** o site envia `user_data` (telefone/nome/cidade/UF) para o Meta CAPI, mas **não envia `gtag('set', 'user_data', ...)`** antes do `sendGoogleAdsConversion`. | Adicionar `gtag('set', 'user_data', { phone_number: '+55...', address: { city, region, country: 'BR' }, email })` antes de `sendGoogleAdsConversion(GOOGLE_ADS_LEAD_LABEL)` e considerar campo opcional de `email` nos formulários (aumenta drasticamente a taxa de match no Google EC4L e Meta CAPI). |
+| **5** | **P1 (Alto)** | `site/src/components/analytics/AnalyticsScripts.tsx` (linha 98) | O script `gtag.js` tem a condição `{primaryGtagId && !gtmId && ...}`. Se você configurar `NEXT_PUBLIC_GTM_ID`, o site **para de carregar `gtag('config', 'AW-18455953838')`**, o que quebra silenciosamente `sendGoogleAdsConversion()` caso as tags de Google Ads não estejam replicadas dentro do GTM. | Decidir uma fonte única de verdade: ou manter `gtag.js` sempre carregado para `AW-18455953838` (removendo `!gtmId` para Google Ads e não duplicar no GTM), ou mover 100% dos disparos de conversão Google Ads para dentro do GTM via `dataLayer.push` sem depender de `window.gtag`. |
+| **6** | **P2 (Médio)** | `site/src/components/WhatsAppButton.tsx`, `Footer.tsx`, `contato/page.tsx`, `AssistenciaClient.tsx` | Links `wa.me/5511997863652` têm texto fixo (`Olá! Gostaria de mais informações.`) sem contexto da página/campanha — quando cai no Kommo, a Laya e o BI não sabem se veio do Google Ads, Meta Ads ou SEO. | Criar um helper único `buildTrackedWhatsAppUrl(baseMessage, placement)` que lê os parâmetros salvos (`utm_source`/`utm_campaign`/`pathname`) e gera uma mensagem natural contextual (ou código curto de sessão/ref vinculado a um endpoint leve no Bioma que guarda `ref → gclid/fbclid/utm` para conciliar na chegada do webhook do Kommo!). |
+
+---
+
+## 5. Como Fecha o Ciclo Completo de Vendas Reais (Nomus → Kommo → Meta & Google)
+
+Como o Meta CAPI nativo do Kommo só cobre **Click-to-WhatsApp** e o Google Ads nativo do Kommo só cobre **Customer Match**, o ciclo completo de atribuição com **valor real faturado** fecha assim:
+
+1. **Leads de Click-to-WhatsApp (Meta):** Kommo `Meta CAPI` dispara `Qualified Lead` na etapa `06 Representante` (ou `07`/`08`) e `Purchase` na etapa `Venda Ganha` (assim que o Bioma gravar o `price` real do Nomus no lead).
+2. **Leads de Site / Google Ads / Meta tráfego para site:**
+   - Site captura `gclid`/`gbraid`/`fbclid`/`_fbc`/`_fbp`/`utm_*` e cria o lead no Kommo (Alterações #1 a #6 acima).
+   - Quando a triangulação **Nomus ↔ Kommo** for validada no Bioma:
+     - Bioma atualiza `lead.price` e confirma `Venda Ganha` no Kommo;
+     - Bioma dispara **Meta CAPI `Purchase`** server-side com `event_id = "nomus_{codigo_pedido}"` (evita duplicidade com o Kommo!) e valor real em `BRL`;
+     - Bioma dispara **Google Ads Offline Conversion Import** (`gclid`/`gbraid` + fallback **EC4L** via hash SHA-256 de telefone/e-mail) com valor real em `BRL`.
+
+---
+
+## 6. Checklist de Tokens e IDs para Completar o BI Univet
 
 | Plataforma | Variável / Campo | Onde Obter | Onde Configurar |
 |---|---|---|---|
 | **Meta Ads (Leitura BI)** | `META_ADS_ACCESS_TOKEN` | Business Manager → Usuários do Sistema → Gerar Token (`ads_read`, `read_insights`) | Railway (Worker `.env`) |
-| **Meta Ads (Conta)** | `meta_ads_id` (`act_...`) | URL do Gerenciador de Anúncios (`act=123456...`) | Bioma → `/portal/univet/eg` ou Integrações |
-| **Meta CAPI (Disparo)** | Pixel / Dataset ID + Token CAPI | Events Manager → Configurações do Dataset → Gerar token de acesso | Kommo (CAPI nativo) + Railway (Worker) |
-| **Instagram Orgânico** | `INSTAGRAM_ACCESS_TOKEN` + `IG Business ID` | BM → Contas do Instagram (ID) + Token com `instagram_basic`, `instagram_manage_insights` | Railway (Worker `.env`) + Bioma UI |
-| **Google Ads (Agência)** | `GOOGLE_ADS_DEVELOPER_TOKEN` + `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | MCC EverGreen → Central de APIs (Developer Token) + ID da MCC (`111-222-3333`) | Railway (Worker `.env`) |
+| **Meta Ads (Conta)** | `meta_ads_id` (`act_...`) | URL do Gerenciador de Anúncios (`act=123456...`) | Bioma → `/portal/univet/eg` |
+| **Meta CAPI (Site + Bioma)** | `META_CAPI_ACCESS_TOKEN` + `META_DATASET_ID` (`1002748186187301`) | Events Manager → Configurações do Dataset → Gerar token de acesso | Vercel (`site_univet_loupes`) + Railway (Worker) |
+| **Instagram Orgânico** | `INSTAGRAM_ACCESS_TOKEN` + `IG Business ID` | BM → Contas do Instagram + Token (`instagram_basic`, `instagram_manage_insights`) | Railway (Worker `.env`) |
+| **Google Ads (Agência)** | `GOOGLE_ADS_DEVELOPER_TOKEN` + `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | MCC EverGreen → Central de APIs + ID da MCC | Railway (Worker `.env`) |
 | **Google Service Account** | `GOOGLE_SERVICE_ACCOUNT_JSON` | GCP Console → IAM → Contas de Serviço → Chave JSON | Railway (Worker `.env`) |
-| **Google Ads (Univet)** | `google_ads_id` (`123-456-7890`) | Topo do Google Ads da Univet (aceitar vínculo da MCC da EverGreen) | Bioma → `/portal/univet/eg` ou Integrações |
-| **Google Analytics 4** | `Property ID` | GA4 → Administrador → Detalhes da Propriedade (dar acesso Leitor à Service Account) | Bioma → Integrações → Univet → GA4 |
-| **Search Console** | `Propriedade` (`sc-domain:...`) | Search Console → Usuários e permissões (adicionar e-mail da Service Account) | Bioma → Integrações → Univet → Search Console |
-| **Google Tag Manager** | `Container ID` (`GTM-XXXXXXX`) | GTM → Administrador → Acesso de leitura para Service Account | Bioma → Integrações → Univet → GTM |
-| **Nomus ERP** | URL base + Chave REST | Nomus → Configuração Geral → Chave de acesso REST | Railway (API `.env`) |
-| **Kommo CRM** | `subdomain` + Long-Lived Token | `univetloupes` + Token de longa duração da integração privada | Bioma → `/portal/univet/eg` |
-| **Laya AI (Classificador)** | `DECISION_MODEL_API_KEY` + `DECISION_MODEL_NAME=laya-multilingual` | Painel TypeSafe / Servidor Laya compatível | Railway (API `.env`) |
+| **Google Ads (Univet)** | `google_ads_id` (`123-456-7890`) | Topo do Google Ads da Univet (vínculo MCC EverGreen) | Bioma → `/portal/univet/eg` |
+| **Google Analytics 4** | `Property ID` | GA4 → Administrador → Detalhes da Propriedade (Leitor p/ Service Account) | Bioma → Integrações → Univet → GA4 |
+| **Search Console** | `Propriedade` (`sc-domain:...`) | Search Console → Usuários e permissões (Service Account) | Bioma → Integrações → Univet → Search Console |
+| **Google Tag Manager** | `Container ID` (`GTM-XXXXXXX`) | GTM → Administrador → Leitura para Service Account | Bioma → Integrações → Univet → GTM |
+| **Nomus ERP** | URL base + Chave REST | Nomus → Configuração Geral → Chave REST | Railway (API `.env`) |
+| **Kommo CRM** | `subdomain` + Long-Lived Token | `univetloupes` + Token de longa duração | Bioma → `/portal/univet/eg` |
+| **Laya AI (Classificador)** | `DECISION_MODEL_API_KEY` + `DECISION_MODEL_NAME=laya-multilingual` | Painel TypeSafe / Servidor Laya | Railway (API `.env`) |
 | **Transcrição de Mídia** | `GEMINI_API_KEY` | Google AI Studio | Railway (API `.env`) |

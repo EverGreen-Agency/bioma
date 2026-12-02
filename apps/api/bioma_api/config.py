@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     decision_model_url: str = "https://api.typesafe.ai/v1/systemone"
     decision_model_api_key: str | None = None
     decision_model_name: str = "jev-latest"
+    # Serviço candidato (laya-vega) para benchmark shadow A/B antes do cutover e contexto expandido (73k tokens).
+    decision_model_candidate_url: str | None = None
+    decision_model_candidate_api_key: str | None = None
+    decision_model_max_state_chars: int = 3200
+    decision_model_timeout_seconds: int = 45
+    # Chave futura para mover etapa automaticamente no webhook (False = 100% Human-in-the-Loop).
+    kommo_auto_move_stage: bool = False
     # Extração de mídia de mensagens do cliente no Kommo (áudio, foto, vídeo curto -> texto para Laya AI).
     # Usa a API REST do Gemini via httpx (sem novas dependências). Sem chave, ignora anexos graciosamente.
     gemini_api_key: str | None = Field(
@@ -74,6 +81,28 @@ class Settings(BaseSettings):
     media_extraction_model: str = "gemini-2.5-flash"
     media_max_bytes: int = 12 * 1024 * 1024  # 12 MB teto seguro para inline_data
     media_max_items_per_lead: int = 6
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def validate_gemini_api_key(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        cleaned = v.strip()
+        # Evita disparar 400 API_KEY_INVALID em loop quando o ambiente tem placeholder (ex.: "none", "todo").
+        if len(cleaned) < 10 or cleaned.lower() in {
+            "none",
+            "null",
+            "todo",
+            "fake",
+            "test",
+            "n/a",
+            "false",
+            "disabled",
+            "placeholder",
+            "changeme",
+        }:
+            return None
+        return cleaned
 
     @field_validator("secret_encryption_key")
     @classmethod

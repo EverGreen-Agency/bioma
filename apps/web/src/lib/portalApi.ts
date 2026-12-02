@@ -164,7 +164,104 @@ export type EgClassificationField = {
   corrected?: boolean;
   is_false_positive?: boolean;
   original_values?: string[];
+  from_stage?: string;
+  from_status_id?: number;
+  status_id?: number;
+  pipeline_id?: number;
+  route?: "auto" | "review" | null;
+  route_reason?: string | null;
+  abstain?: boolean | null;
+  calibrated?: boolean | null;
   status?: "sugerido" | "gravado" | "mantido" | "corrigido_falso_positivo";
+};
+
+export type EgVegaFieldProgress = {
+  key: string;
+  label: string;
+  count: number;
+  min_rows: number;
+  options_count: number;
+  ready: boolean;
+};
+
+export type EgVegaStatus = {
+  mode: "candidate" | "primary" | "unconfigured";
+  candidate_configured: boolean;
+  vega_online: boolean;
+  service_health: {
+    status?: string;
+    engine?: string;
+    backbone?: string;
+    context_tokens?: number;
+    storage?: string;
+  } | null;
+  service_error: string | null;
+  policy: {
+    active: boolean;
+    policy_id: string;
+    meta?: {
+      n_rows?: number;
+      n_fit?: number;
+      n_calibrate?: number;
+      serving?: string[];
+      kept?: string[];
+      updated_at?: string;
+      storage?: string;
+    } | null;
+  } | null;
+  total_grouped_leads: number;
+  ready_for_fit: boolean;
+  ready_fields: string[];
+  fields: EgVegaFieldProgress[];
+};
+
+export type EgVegaCalibrationResult = {
+  status: string;
+  policy_id: string;
+  report: {
+    n_rows: number;
+    n_fit: number;
+    n_calibrate: number;
+    serving: string[];
+    kept: string[];
+    heads: Record<string, { fitted?: boolean; used_by_auto?: boolean; cv_accuracy?: number; engine_accuracy?: number }>;
+  };
+  meta: {
+    updated_at?: string;
+    storage?: string;
+  };
+};
+
+export type EgVegaBenchmarkResult = {
+  tested_leads: number;
+  agreement_rate: number;
+  vega_auto_rate: number;
+  vega_review_rate: number;
+  vega_abstain_rate: number;
+  latency_current_p50_ms: number | null;
+  latency_current_p95_ms: number | null;
+  latency_vega_p50_ms: number | null;
+  latency_vega_p95_ms: number | null;
+  items: {
+    lead_id: number;
+    lead_name: string;
+    current_ms: number;
+    vega_ms: number;
+    state_chars_current: number;
+    state_chars_vega: number;
+    diverged: boolean;
+    fields: {
+      field_key: string;
+      label: string;
+      current_choice: string;
+      current_confidence: number;
+      vega_choice: string;
+      vega_confidence: number;
+      vega_route?: "auto" | "review" | null;
+      vega_abstain?: boolean;
+      agreed: boolean;
+    }[];
+  }[];
 };
 
 export type EgFieldOptionSpec = {
@@ -172,6 +269,13 @@ export type EgFieldOptionSpec = {
   label: string;
   multiple: boolean;
   options: string[];
+};
+
+export type CustomInternalContact = {
+  id?: string;
+  name: string;
+  phone: string;
+  created_at?: string;
 };
 
 export type EgInternalContactMatch = {
@@ -273,13 +377,13 @@ export const portalApi = {
 
 
   applyClassificationLead: (slug: string, key: string, leadId: number) =>
-    portalRequest<{ status: string; lead_id: number; fields_written: number; fields: Record<string, EgClassificationField> }>(
+    portalRequest<{ status: string; lead_id: number; fields_written: number; stage_moved?: boolean; fields: Record<string, EgClassificationField> }>(
       `/portal-api/${slug}/eg/classification/leads/${leadId}/apply`,
       { method: "POST", key },
     ),
 
   applyClassificationBatch: (slug: string, key: string, limit: number) =>
-    portalRequest<{ processed: number; fields_written: number; remaining: number }>(
+    portalRequest<{ processed: number; fields_written: number; stages_moved?: number; remaining: number }>(
       `/portal-api/${slug}/eg/classification/apply-batch`,
       { method: "POST", key, body: { limit } },
     ),
@@ -340,12 +444,52 @@ export const portalApi = {
     return res.text();
   },
 
-  scanInternalContacts: (slug: string, key: string) =>
-    portalRequest<EgInternalContactsScan>(`/portal-api/${slug}/eg/internal-contacts/scan`, { method: "POST", key }),
+  listCustomInternalContacts: (slug: string, key: string) =>
+    portalRequest<CustomInternalContact[]>(`/portal-api/${slug}/eg/internal-contacts`, { key }),
 
-  applyInternalTags: (slug: string, key: string) =>
+  addCustomInternalContact: (slug: string, key: string, contact: { name: string; phone: string }) =>
+    portalRequest<CustomInternalContact>(`/portal-api/${slug}/eg/internal-contacts`, {
+      method: "POST",
+      key,
+      body: contact,
+    }),
+
+  deleteCustomInternalContact: (slug: string, key: string, contactId: string) =>
+    portalRequest<{ deleted: boolean }>(`/portal-api/${slug}/eg/internal-contacts/${contactId}`, {
+      method: "DELETE",
+      key,
+    }),
+
+  scanInternalContacts: (slug: string, key: string, extraContacts?: CustomInternalContact[]) =>
+    portalRequest<EgInternalContactsScan>(`/portal-api/${slug}/eg/internal-contacts/scan`, {
+      method: "POST",
+      key,
+      body: extraContacts && extraContacts.length > 0 ? { extra_contacts: extraContacts } : undefined,
+    }),
+
+  applyInternalTags: (slug: string, key: string, options?: { contact_ids?: number[]; extra_contacts?: CustomInternalContact[] }) =>
     portalRequest<{ status: string; contacts_tagged: number; leads_tagged: number; errors: string[] }>(
       `/portal-api/${slug}/eg/internal-contacts/apply-tags`,
-      { method: "POST", key },
+      {
+        method: "POST",
+        key,
+        body: options,
+      },
     ),
+
+  vegaStatus: (slug: string, key: string) =>
+    portalRequest<EgVegaStatus>(`/portal-api/${slug}/eg/classification/vega/status`, { key }),
+
+  vegaCalibrate: (slug: string, key: string) =>
+    portalRequest<EgVegaCalibrationResult>(`/portal-api/${slug}/eg/classification/vega/calibrate`, {
+      method: "POST",
+      key,
+    }),
+
+  vegaBenchmark: (slug: string, key: string, limit = 15) =>
+    portalRequest<EgVegaBenchmarkResult>(`/portal-api/${slug}/eg/classification/vega/benchmark`, {
+      method: "POST",
+      key,
+      body: { limit },
+    }),
 };
