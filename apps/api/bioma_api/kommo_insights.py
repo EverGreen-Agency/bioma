@@ -10,6 +10,8 @@ que o painel agrega: datas, etapa, valor e campos de classificação.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
@@ -51,15 +53,69 @@ def normalize(text: str | None) -> str:
 _FIELD_TO_DIMENSION = {name: key for key, _label, names in DIMENSIONS for name in names}
 
 
+def _normalize_match_name(text: Any) -> str:
+    if not text or not isinstance(text, str):
+        return ""
+    clean = normalize(text)
+    clean = re.sub(r"\b(dr|dra|doutor|doutora|clinica|instituto|odonto|odontologia|sa|ltda|me|eireli|epp|ss)\b\.?", "", clean)
+    return " ".join(clean.split())
+
+
+def _hash_match_name(text: Any) -> str | None:
+    norm = _normalize_match_name(text)
+    if len(norm) < 3:
+        return None
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def _collect_contact_fields(
+    entries: list[dict[str, Any]],
+    phones: list[str],
+    emails: list[str],
+    documents: list[str],
+    match_names: list[str],
+) -> None:
+    for entry in entries or []:
+        name = normalize(entry.get("field_name"))
+        code = str(entry.get("field_code") or "").upper()
+        values = [str(v.get("value")).strip() for v in entry.get("values") or [] if v.get("value") not in (None, "")]
+        if not values:
+            continue
+        if code == "PHONE" or name in ("telefone", "whatsapp", "celular", "phone", "contato"):
+            for v in values:
+                digits = re.sub(r"\D", "", v)
+                if len(digits) >= 8:
+                    phones.append(digits)
+        elif code == "EMAIL" or name in ("email", "e-mail"):
+            for v in values:
+                clean_email = v.strip().lower()
+                if "@" in clean_email:
+                    emails.append(clean_email)
+        elif code in ("CPF", "CNPJ") or any(tok in name for tok in ("cpf", "cnpj", "documento")):
+            for v in values:
+                digits = re.sub(r"\D", "", v)
+                if len(digits) in (11, 14):
+                    documents.append(digits)
+        elif any(tok in name for tok in ("razao social", "nome fantasia", "nome empresarial", "empresa")):
+            for v in values:
+                hashed = _hash_match_name(v)
+                if hashed:
+                    match_names.append(hashed)
+
+
 def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
     """Reduz um lead da API v4 ao que o painel agrega e chaves para conciliação ERP."""
-    import re
     dims: dict[str, list[str]] = {}
     utm: dict[str, str] = {}
     phones: list[str] = []
     emails: list[str] = []
     documents: list[str] = []
+    name_hashes: list[str] = []
     has_visit = False
+
+    lead_name_hash = _hash_match_name(lead.get("name"))
+    if lead_name_hash:
+        name_hashes.append(lead_name_hash)
 
     for entry in lead.get("custom_fields_values") or []:
         name = normalize(entry.get("field_name"))
@@ -73,45 +129,30 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
             has_visit = True
         elif name in _UTM_FIELDS:
             utm[_UTM_FIELDS[name]] = values[0]
-        elif code == "PHONE" or name in ("telefone", "whatsapp", "celular", "phone", "contato"):
-            for v in values:
-                digits = re.sub(r"\D", "", v)
-                if len(digits) >= 8:
-                    phones.append(digits)
-        elif code == "EMAIL" or name in ("email", "e-mail"):
-            for v in values:
-                clean_email = v.strip().lower()
-                if "@" in clean_email:
-                    emails.append(clean_email)
-        elif code in ("CPF", "CNPJ") or name in ("cpf", "cnpj", "cpf/cnpj", "documento"):
-            for v in values:
-                digits = re.sub(r"\D", "", v)
-                if len(digits) in (11, 14):
-                    documents.append(digits)
+        else:
+            _collect_contact_fields([entry], phones, emails, documents, name_hashes)
 
-    # Extrai também dos contatos embutidos se disponíveis
-    for c in (lead.get("_embedded") or {}).get("contacts") or []:
-        for entry in c.get("custom_fields_values") or []:
-            name = normalize(entry.get("field_name"))
-            code = str(entry.get("field_code") or "").upper()
-            values = [str(v.get("value")).strip() for v in entry.get("values") or [] if v.get("value") not in (None, "")]
-            if code == "PHONE" or name in ("telefone", "whatsapp", "celular", "phone", "contato"):
-                for v in values:
-                    digits = re.sub(r"\D", "", v)
-                    if len(digits) >= 8:
-                        phones.append(digits)
-            elif code == "EMAIL" or name in ("email", "e-mail"):
-                for v in values:
-                    clean_email = v.strip().lower()
-                    if "@" in clean_email:
-                        emails.append(clean_email)
-
-    loss_reasons = (lead.get("_embedded") or {}).get("loss_reason") or []
+    embedded = lead.get("_embedded") or {}
     tags = [
         str(t.get("name")).strip()
-        for t in ((lead.get("_embedded") or {}).get("tags") or [])
+        for t in (embedded.get("tags") or [])
         if isinstance(t, dict) and t.get("name")
     ]
+
+    # Extrai telefone, e-mail, documento, tags e hash de nome dos contatos e empresas embutidos.
+    for entity in [*(embedded.get("contacts") or []), *(embedded.get("companies") or [])]:
+        if not isinstance(entity, dict):
+            continue
+        ent_hash = _hash_match_name(entity.get("name"))
+        if ent_hash:
+            name_hashes.append(ent_hash)
+        _collect_contact_fields(entity.get("custom_fields_values") or [], phones, emails, documents, name_hashes)
+        ent_tags = (entity.get("_embedded") or {}).get("tags") or entity.get("tags") or []
+        for t in ent_tags:
+            if isinstance(t, dict) and t.get("name"):
+                tags.append(str(t["name"]).strip())
+
+    loss_reasons = embedded.get("loss_reason") or []
     return {
         "id": lead.get("id"),
         "created_at": lead.get("created_at") or 0,
@@ -128,6 +169,7 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
         "phones": list(dict.fromkeys(phones)),
         "emails": list(dict.fromkeys(emails)),
         "documents": list(dict.fromkeys(documents)),
+        "name_hashes": list(dict.fromkeys(name_hashes)),
     }
 
 
@@ -173,9 +215,10 @@ def build_dashboard(
     pipelines: list[dict[str, Any]],
     days: int,
     now_ts: float,
+    extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Monta o painel para os leads criados nos últimos `days` dias (0 = todo o histórico)."""
-    external_leads = [lead for lead in leads if not is_internal_lead(lead)]
+    external_leads = [lead for lead in leads if not is_internal_lead(lead, extra_contacts=extra_contacts)]
     excluded_internal_count = len(leads) - len(external_leads)
     window_start = now_ts - days * 86400 if days > 0 else 0
     previous_start = window_start - days * 86400 if days > 0 else 0
