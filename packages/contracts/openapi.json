@@ -19673,6 +19673,19 @@
         "title": "PortalKommoConnectInput",
         "type": "object"
       },
+      "PortalTrackingReprocessInput": {
+        "properties": {
+          "limit": {
+            "default": 30,
+            "maximum": 150.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "PortalTrackingReprocessInput",
+        "type": "object"
+      },
       "PortalTriangulationWonInput": {
         "properties": {
           "items": {
@@ -51664,6 +51677,138 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/tracking": {
+      "get": {
+        "description": "Campos de tracking achados no Kommo (incl. grupo Estatística), sessões REF e atribuições.",
+        "operationId": "portal_eg_tracking_overview_portal_api__slug__eg_tracking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Tracking Overview Portal Api  Slug  Eg Tracking Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Tracking Overview",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/tracking/reprocess": {
+      "post": {
+        "description": "Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo.",
+        "operationId": "portal_eg_tracking_reprocess_portal_api__slug__eg_tracking_reprocess_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalTrackingReprocessInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Tracking Reprocess Portal Api  Slug  Eg Tracking Reprocess Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Tracking Reprocess",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/triangulation/apply-won": {
       "post": {
         "description": "Confirma pedidos Nomus conciliados movendo os leads no Kommo para Venda Ganha (142) com valor real.",
@@ -51908,6 +52053,51 @@
           }
         },
         "summary": "Portal Kommo Webhook",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/tracking/session": {
+      "post": {
+        "description": "Recebe do site o clique no WhatsApp: código REF + UTMs / click IDs da visita.\n\nAceita `application/json` ou `text/plain` (navigator.sendBeacon) para não exigir preflight.\nSó guarda chaves conhecidas, com tamanho limitado; um REF já gravado nunca é sobrescrito.",
+        "operationId": "portal_tracking_session_portal_api__slug__tracking_session_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Tracking Session Portal Api  Slug  Tracking Session Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Tracking Session",
         "tags": [
           "portal"
         ]

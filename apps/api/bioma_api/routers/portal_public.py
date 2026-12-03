@@ -4,9 +4,11 @@ O painel devolve só agregados. As rotas `/eg` exigem a chave do portal no cabe�
 `Authorization: Portal <chave>` (o CORS da API já libera `Authorization`).
 """
 
+import json
+import time
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -18,7 +20,7 @@ from bioma_api.schemas.kommo import (
     PortalBiAiAnalysisIn,
     PortalBiSettingsIn,
 )
-from bioma_api.services import kommo_portal
+from bioma_api.services import kommo_portal, kommo_tracking
 
 router = APIRouter(prefix="/portal-api/{slug}", tags=["portal"])
 
@@ -62,6 +64,53 @@ async def portal_kommo_webhook(slug: str, secret: str, request: Request, backgro
     form = {key: str(value) for key, value in (await request.form()).items()}
     background.add_task(kommo_portal.webhook_process, organization_id, kommo_portal.webhook_lead_ids(form))
     return {"status": "ok"}
+
+
+_TRACKING_WINDOW_SECONDS = 60
+_TRACKING_MAX_PER_WINDOW = 600
+_tracking_hits: dict[str, list[float]] = {}
+
+
+@router.post("/tracking/session", status_code=201)
+async def portal_tracking_session(slug: str, request: Request) -> dict:
+    """Recebe do site o clique no WhatsApp: código REF + UTMs / click IDs da visita.
+
+    Aceita `application/json` ou `text/plain` (navigator.sendBeacon) para não exigir preflight.
+    Só guarda chaves conhecidas, com tamanho limitado; um REF já gravado nunca é sobrescrito.
+    """
+    now = time.monotonic()
+    hits = [t for t in _tracking_hits.get(slug, []) if now - t < _TRACKING_WINDOW_SECONDS]
+    if len(hits) >= _TRACKING_MAX_PER_WINDOW:
+        raise HTTPException(status_code=429, detail="Muitas sessões em pouco tempo.")
+    hits.append(now)
+    _tracking_hits[slug] = hits
+
+    body = await request.body()
+    if len(body) > 4096:
+        raise HTTPException(status_code=413, detail="Corpo grande demais.")
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="JSON inválido.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON inválido.")
+    return kommo_tracking.record_session(slug, payload)
+
+
+class PortalTrackingReprocessInput(BaseModel):
+    limit: int = Field(default=30, ge=1, le=150)
+
+
+@router.get("/eg/tracking", dependencies=[Depends(admin_key)])
+def portal_eg_tracking_overview(slug: str) -> dict:
+    """Campos de tracking achados no Kommo (incl. grupo Estatística), sessões REF e atribuições."""
+    return kommo_tracking.overview(slug)
+
+
+@router.post("/eg/tracking/reprocess", dependencies=[Depends(admin_key)])
+def portal_eg_tracking_reprocess(slug: str, payload: PortalTrackingReprocessInput) -> dict:
+    """Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo."""
+    return kommo_tracking.reprocess(slug, payload.limit)
 
 
 @router.get("/eg/status", dependencies=[Depends(admin_key)])

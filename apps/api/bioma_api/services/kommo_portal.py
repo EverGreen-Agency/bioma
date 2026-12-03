@@ -104,6 +104,36 @@ def _api(conn, organization_id: UUID) -> KommoApi:
     return KommoApi(subdomain, token)
 
 
+_CUSTOM_FIELDS_PAGE_LIMIT = 50  # teto da API v4 do Kommo para custom_fields; acima disso ele corta em 50
+_CUSTOM_FIELDS_MAX_PAGES = 20
+
+
+def _list_custom_fields(api: KommoApi, entity: str) -> list[dict[str, Any]]:
+    """Lista TODOS os campos de `leads`/`contacts`/`companies`, página por página.
+
+    O Kommo devolve no máximo 50 campos por página. Os campos do grupo "Estatística"
+    (UTMs, gclid, fbclid, referrer…, tipo `tracking_data`) costumam ficar depois dos
+    campos do grupo principal, então ler só a primeira página deixa todos eles de fora.
+    """
+    fields: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for page in range(1, _CUSTOM_FIELDS_MAX_PAGES + 1):
+        data = api.request(
+            "GET", f"/api/v4/{entity}/custom_fields", params={"limit": _CUSTOM_FIELDS_PAGE_LIMIT, "page": page}
+        ) or {}
+        batch = (data.get("_embedded") or {}).get("custom_fields") or []
+        for field in batch:
+            fid = field.get("id")
+            if isinstance(fid, int) and fid in seen:
+                continue
+            if isinstance(fid, int):
+                seen.add(fid)
+            fields.append(field)
+        if not batch or not ((data.get("_links") or {}).get("next")):
+            break
+    return fields
+
+
 # --- Painel público e estado --------------------------------------------------
 
 
@@ -764,10 +794,18 @@ def debug_kommo(slug: str) -> dict:
         unsorted = (ru.json().get("_embedded") or {}).get("unsorted") or [] if ru.status_code == 200 else []
 
         def _fetch_schema(ep: str, key: str) -> list[dict]:
-            res = client.get(f"/api/v4/{ep}", params={"limit": 250})
-            if res.status_code != 200:
-                return []
-            items = (res.json().get("_embedded") or {}).get(key) or []
+            # custom_fields: 50 por página no máximo; o grupo "Estatística" fica nas páginas seguintes.
+            limit = 50 if key == "custom_fields" else 250
+            items: list[dict] = []
+            for page in range(1, 21):
+                res = client.get(f"/api/v4/{ep}", params={"limit": limit, "page": page})
+                if res.status_code != 200:
+                    break
+                body = res.json()
+                batch = (body.get("_embedded") or {}).get(key) or []
+                items.extend(batch)
+                if not batch or not (body.get("_links") or {}).get("next"):
+                    break
             if key == "tags":
                 return [{"id": it.get("id"), "name": it.get("name")} for it in items]
             return [
@@ -776,6 +814,7 @@ def debug_kommo(slug: str) -> dict:
                     "name": it.get("name"),
                     "type": it.get("type"),
                     "code": it.get("code"),
+                    "group_id": it.get("group_id"),
                     "enums": [e.get("value") for e in (it.get("enums") or []) if e.get("value")],
                 }
                 for it in items
@@ -1208,10 +1247,8 @@ _ENTITY_SCHEMA_CACHE: dict[UUID, tuple[float, dict[str, dict[str, dict[str, Any]
 
 def _index_entity_custom_fields(api: KommoApi, entity: str) -> dict[str, dict[str, Any]]:
     """Indexa IDs e tipos reais de campos cadastrais de Lead, Contato ou Empresa no Kommo."""
-    raw = (
-        api.request("GET", f"/api/v4/{entity}/custom_fields", params={"limit": 250}).get("_embedded") or {}
-    ).get("custom_fields") or []
-    by_norm = {kommo_insights.normalize(f.get("name")): f for f in raw if f.get("name")}
+    raw = _list_custom_fields(api, entity)
+    by_norm ={kommo_insights.normalize(f.get("name")): f for f in raw if f.get("name")}
     by_code = {str(f.get("code") or "").upper(): f for f in raw if f.get("code")}
     resolved: dict[str, dict[str, Any]] = {}
 
@@ -1507,10 +1544,7 @@ _SPECS_CACHE_TTL = 300.0  # 5 minutos
 
 
 def _field_specs(api: KommoApi) -> list[lead_classifier.FieldSpec]:
-    custom_fields = (
-        api.request("GET", "/api/v4/leads/custom_fields", params={"limit": 250}).get("_embedded") or {}
-    ).get("custom_fields") or []
-    return lead_classifier.field_specs(custom_fields, _FIELD_TO_KEY)
+    return lead_classifier.field_specs(_list_custom_fields(api, "leads"), _FIELD_TO_KEY)
 
 
 def _cached_field_specs(api: KommoApi, org_id: UUID) -> list[lead_classifier.FieldSpec]:
@@ -2426,22 +2460,30 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
         internal_ids = set(_internal_snapshot_lead_ids(snapshot, extra_contacts))
         api = _api(conn, organization_id)
     try:
-        specs = _field_specs(api)
-        auto_move = bool(get_settings().kommo_auto_move_stage)
-        for lead_id in lead_ids - recent - internal_ids:
-            # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
-            _classify_and_store(
-                organization_id,
-                api,
-                specs,
-                lead_id,
-                False,
-                "webhook",
-                auto_move_stage=auto_move,
-                extra_contacts=extra_contacts,
-            )
-    except httpx.HTTPError:
-        pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
+        try:
+            specs = _field_specs(api)
+            auto_move = bool(get_settings().kommo_auto_move_stage)
+            for lead_id in lead_ids - recent - internal_ids:
+                # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
+                _classify_and_store(
+                    organization_id,
+                    api,
+                    specs,
+                    lead_id,
+                    False,
+                    "webhook",
+                    auto_move_stage=auto_move,
+                    extra_contacts=extra_contacts,
+                )
+        except httpx.HTTPError:
+            pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
+        try:
+            # Origem do lead (REF do site / Click-to-WhatsApp Meta) -> grava UTMs vazias no Kommo.
+            from bioma_api.services import kommo_tracking
+
+            kommo_tracking.attribute_leads(api, organization_id, sorted(lead_ids - internal_ids))
+        except Exception:  # noqa: BLE001 - atribuição nunca derruba o webhook
+            logger.exception("Falha na atribuição de origem via webhook")
     finally:
         api.close()
 
