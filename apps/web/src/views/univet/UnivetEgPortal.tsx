@@ -54,6 +54,7 @@ import {
 import { useCurrentUser } from "../../hooks/api/auth";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
 import { UnivetEgBiConfigTab } from "./UnivetEgBiConfigTab";
+import { UnivetEgTrackingTab } from "./UnivetEgTrackingTab";
 import { CaptureHealth, ConnectionsChecklist } from "./UnivetEgInsights";
 import "./univet-portal.css";
 
@@ -150,7 +151,7 @@ export function UnivetEgPortal() {
   const [subdomain, setSubdomain] = useState("");
   const [token, setToken] = useState("");
   const [showConnect, setShowConnect] = useState(false);
-  const [egTab, setEgTab] = useState<"operacao" | "config_bi">("operacao");
+  const [egTab, setEgTab] = useState<"operacao" | "config_bi" | "tracking">("operacao");
 
   const [dedupPage, setDedupPage] = useState(1);
   const [onlyPending, setOnlyPending] = useState(true);
@@ -1192,6 +1193,15 @@ export function UnivetEgPortal() {
               >
                 Configurações, Leituras & Análise IA
               </button>
+              <button
+                type="button"
+                role="tab"
+                className="uvSegmentedBtn"
+                aria-pressed={egTab === "tracking"}
+                onClick={() => setEgTab("tracking")}
+              >
+                Origem dos leads (UTMs)
+              </button>
             </div>
             {egTab === "operacao" && (
               <div className="uvControlGroup">
@@ -1213,6 +1223,8 @@ export function UnivetEgPortal() {
 
           {egTab === "config_bi" ? (
             <UnivetEgBiConfigTab slug={SLUG} portalKey={key} />
+          ) : egTab === "tracking" ? (
+            <UnivetEgTrackingTab slug={SLUG} portalKey={key} />
           ) : (
             <>
 

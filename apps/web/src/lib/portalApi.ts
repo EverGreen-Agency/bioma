@@ -611,4 +611,66 @@ export const portalApi = {
       key,
       body: payload,
     }),
+
+  trackingOverview: (slug: string, key: string) =>
+    portalRequest<EgTrackingOverview>(`/portal-api/${slug}/eg/tracking`, { key }),
+
+  trackingReprocess: (slug: string, key: string, limit = 30) =>
+    portalRequest<EgTrackingReprocessResult>(`/portal-api/${slug}/eg/tracking/reprocess`, {
+      method: "POST",
+      key,
+      body: { limit },
+    }),
 };
+
+export type EgTrackingMethod = "ref" | "meta_ctwa" | "kommo_nativo" | "sem_sinal";
+
+export interface EgTrackingField {
+  key: string;
+  label: string;
+  found: boolean;
+  field_id: number | null;
+  field_name: string | null;
+  field_code: string | null;
+  field_type: string | null;
+  group_id: string | null;
+  options: string[];
+}
+
+export interface EgTrackingAttribution {
+  lead_id: number;
+  method: EgTrackingMethod;
+  ref_code: string | null;
+  attribution: Record<string, string>;
+  fields_written: string[];
+  signals: string[];
+  attempts: number;
+  error: string | null;
+  attributed_at: string;
+}
+
+export interface EgTrackingSession {
+  ref_code: string;
+  attribution: Record<string, string>;
+  landing_page: string | null;
+  button: string | null;
+  created_at: string;
+  matched_lead_id: number | null;
+  matched_at: string | null;
+}
+
+export interface EgTrackingOverview {
+  kommo_subdomain: string | null;
+  total_lead_fields: number;
+  fields: EgTrackingField[];
+  fields_error: string | null;
+  counters: Record<string, number>;
+  attributions: EgTrackingAttribution[];
+  sessions: EgTrackingSession[];
+}
+
+export interface EgTrackingReprocessResult {
+  processed: number;
+  fields_written: number;
+  by_method: Partial<Record<EgTrackingMethod, number>>;
+}
