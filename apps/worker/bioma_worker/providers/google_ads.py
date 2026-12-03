@@ -2,9 +2,16 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
+import logging
+from datetime import date, timedelta
+from typing import Any
+from uuid import UUID
+
 from bioma_worker.config import WorkerSettings
 from bioma_worker.google_client import GoogleApiClient
-from bioma_worker.storage import upsert_rows
+from bioma_worker.storage import resolve_workspace_id, upsert_rows
+
+logger = logging.getLogger(__name__)
 
 
 SCOPE = ("https://www.googleapis.com/auth/adwords",)
@@ -170,7 +177,122 @@ def sync(
         ("client_id", "date", "conversion_action_id"),
         conversions,
     )
+    _sync_ad_creatives(conn, client, endpoint, client_id, date_from, date_to)
     return total
+
+
+def _google_creative_format(ad_type: str | None) -> str:
+    upper = (ad_type or "").upper()
+    if "VIDEO" in upper:
+        return "video"
+    if "SEARCH" in upper or "TEXT" in upper:
+        return "search"
+    return "imagem"
+
+
+def _sync_ad_creatives(
+    conn,
+    client: GoogleApiClient,
+    endpoint: str,
+    client_id: UUID,
+    date_from: date,
+    date_to: date,
+) -> None:
+    """Sincroniza anúncios do Google Ads (RSA/Search/Display) com métricas agregadas de 90 dias."""
+    creative_since = min(date_from, date_to - timedelta(days=90))
+    query = f"""
+        SELECT
+            ad_group_ad.ad.id,
+            ad_group_ad.ad.name,
+            ad_group_ad.ad.type,
+            ad_group_ad.status,
+            ad_group_ad.ad.responsive_search_ad.headlines,
+            ad_group_ad.ad.responsive_search_ad.descriptions,
+            campaign.id,
+            campaign.name,
+            metrics.impressions,
+            metrics.clicks,
+            metrics.cost_micros,
+            metrics.conversions,
+            metrics.conversions_value
+        FROM ad_group_ad
+        WHERE segments.date BETWEEN '{creative_since.isoformat()}' AND '{date_to.isoformat()}'
+          AND metrics.impressions > 0
+    """
+    try:
+        workspace_id = resolve_workspace_id(conn, client_id)
+        rows_raw = _search(client, endpoint, query)
+    except Exception as exc:
+        logger.warning("Falha ao sincronizar criativos Google Ads client %s: %s", client_id, exc)
+        return
+
+    by_ad: dict[str, dict[str, Any]] = {}
+    for row in rows_raw:
+        aga = row.get("adGroupAd") or {}
+        ad = aga.get("ad") or {}
+        campaign = row.get("campaign") or {}
+        metrics = row.get("metrics") or {}
+        ad_id = str(ad.get("id") or "")
+        if not ad_id:
+            continue
+
+        rsa = ad.get("responsiveSearchAd") or {}
+        headlines = [h.get("text", "").strip() for h in (rsa.get("headlines") or []) if h.get("text")]
+        descriptions = [d.get("text", "").strip() for d in (rsa.get("descriptions") or []) if d.get("text")]
+        ad_name = ad.get("name") or (headlines[0] if headlines else None) or f"Anúncio #{ad_id}"
+        headline = " | ".join(headlines[:2]) if headlines else ad_name
+        body = descriptions[0] if descriptions else None
+
+        impressions = _number(metrics.get("impressions"), int, 0)
+        clicks = _number(metrics.get("clicks"), int, 0)
+        spend_cents = round(_number(metrics.get("costMicros"), int, 0) / 10_000)
+        conversions = round(_number(metrics.get("conversions"), float, 0.0))
+        revenue_cents = round(_conversion_value(metrics) * 100)
+
+        existing = by_ad.get(ad_id)
+        if existing:
+            existing["impressions"] += impressions
+            existing["clicks"] += clicks
+            existing["spend_cents"] += spend_cents
+            existing["conversions"] += conversions
+            existing["leads"] += conversions
+            existing["revenue_cents"] += revenue_cents
+        else:
+            by_ad[ad_id] = {
+                "workspace_id": workspace_id,
+                "client_id": client_id,
+                "platform": "google_ads",
+                "ad_id": ad_id,
+                "ad_name": ad_name,
+                "campaign_id": str(campaign.get("id") or "") or None,
+                "campaign_name": campaign.get("name"),
+                "format": _google_creative_format(ad.get("type")),
+                "status": aga.get("status"),
+                "headline": headline[:200] if headline else None,
+                "body": body[:500] if body else None,
+                "thumbnail_url": None,
+                "impressions": impressions,
+                "clicks": clicks,
+                "spend_cents": spend_cents,
+                "conversions": conversions,
+                "leads": conversions,
+                "revenue_cents": revenue_cents,
+                "date_from": creative_since,
+                "date_to": date_to,
+            }
+
+    upsert_rows(
+        conn,
+        "workspace_ad_creatives",
+        (
+            "workspace_id", "client_id", "platform", "ad_id", "ad_name", "campaign_id",
+            "campaign_name", "format", "status", "headline", "body", "thumbnail_url",
+            "impressions", "clicks", "spend_cents", "conversions", "leads", "revenue_cents",
+            "date_from", "date_to",
+        ),
+        ("workspace_id", "platform", "ad_id"),
+        list(by_ad.values()),
+    )
 
 
 def _search(

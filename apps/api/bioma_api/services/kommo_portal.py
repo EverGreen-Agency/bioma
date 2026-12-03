@@ -17,7 +17,7 @@ Regras de escrita, para o CRM do cliente nunca piorar:
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import asyncio
 import hmac
 import json
@@ -169,8 +169,22 @@ def _is_live_lead_internal(
     return univet_internal_contacts.match_internal_contact(phones, extra_contacts=extra_contacts) is not None
 
 
-def public_dashboard(slug: str, days: int) -> dict:
+ALLOWED_SEGMENTS = ("todos", "odonto", "medicina")
+
+
+def _validate_segment(segment: str) -> str:
+    value = (segment or "todos").strip().lower()
+    if value not in ALLOWED_SEGMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Segmento inválido. Use todos, odonto ou medicina.",
+        )
+    return value
+
+
+def public_dashboard(slug: str, days: int, segment: str = "todos") -> dict:
     days = kommo_crm._validate_days(days)
+    segment = _validate_segment(segment)
     with connect() as conn:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
@@ -183,23 +197,356 @@ def public_dashboard(slug: str, days: int) -> dict:
         config["subdomain"] if config else None,
         days,
         extra_contacts=extra_contacts,
+        segment=segment,
     )
     if response.get("dashboard"):
+        nomus_data: dict[str, Any] | None = None
         if media_data is not None:
             response["dashboard"]["media"] = media_data
+        raw_leads = snapshot.get("leads", []) if snapshot else []
+        external_leads = [
+            lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+        ]
         if slug == "univet":
             try:
                 from bioma_api.services import nomus_service
 
-                raw_leads = snapshot.get("leads", []) if snapshot else []
-                external_leads = [
-                    lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
-                ]
-                nomus_data = nomus_service.compute_nomus_analytics(days, external_leads, extra_contacts=extra_contacts)
+                nomus_data = nomus_service.compute_nomus_analytics(
+                    days, external_leads, extra_contacts=extra_contacts, segment=segment
+                )
                 response["dashboard"]["nomus"] = nomus_data
             except Exception as exc:
                 logger.warning("Falha ao injetar métricas do Nomus no dashboard da Univet: %s", exc)
+        _enrich_executive_dashboard(
+            response["dashboard"],
+            external_leads=external_leads,
+            days=days,
+            segment=segment,
+            nomus_data=nomus_data,
+            media_data=media_data,
+        )
     return response
+
+
+def _classify_channel_bucket(lead: dict[str, Any]) -> tuple[str, str, str]:
+    """Classifica um lead em canal consolidado para tabela executiva."""
+    utm = lead.get("utm") or {}
+    source = (utm.get("source") or "").lower()
+    origem = " ".join((lead.get("dims") or {}).get("origem") or []).lower()
+    if any(k in source for k in ("google", "adwords")) or "google" in origem:
+        return ("google_ads", "Google Ads", "paga")
+    if any(k in source for k in ("facebook", "instagram", "meta", "fb", "ig")) or any(
+        k in origem for k in ("meta", "insta", "face")
+    ):
+        return ("meta_ads", "Meta Ads", "paga")
+    if any(k in source for k in ("whatsapp", "whats", "indic")) or any(
+        k in origem for k in ("whatsapp", "whats", "indic", "represent")
+    ):
+        return ("relacionamento", "WhatsApp / Indicação / Rep", "relacionamento")
+    if any(k in source for k in ("organ", "seo", "site")) or any(k in origem for k in ("organ", "seo", "site")):
+        return ("organica", "Site / Orgânico", "organica")
+    return ("outras_origens", "Outras origens (CRM)", "organica")
+
+
+def _bucket_index_for_ts(ts: float, start: float, size: float, buckets: int) -> int:
+    return max(0, min(buckets - 1, int((ts - start) / size)))
+
+
+def _build_executive_insights(
+    dashboard: dict[str, Any],
+    nomus_data: dict[str, Any] | None,
+    media_data: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    """Gera leituras executivas estritamente a partir dos dados reais do recorte."""
+    insights: list[dict[str, str]] = []
+    totals = dashboard.get("totals") or {}
+
+    campaigns = (media_data or {}).get("campaigns") or []
+    zero_lead_high = max(
+        (c for c in campaigns if c.get("spend", 0) > 100 and (c.get("leads") or 0) == 0),
+        key=lambda c: c.get("spend", 0),
+        default=None,
+    )
+    best_cpl = min(
+        (c for c in campaigns if c.get("cpl") is not None and (c.get("leads") or 0) >= 3),
+        key=lambda c: c["cpl"],
+        default=None,
+    )
+    if zero_lead_high and best_cpl and best_cpl["campaign_id"] != zero_lead_high["campaign_id"]:
+        insights.append(
+            {
+                "id": "media-reallocate",
+                "tone": "oportunidade",
+                "title": "Verba para realocar na mídia",
+                "body": (
+                    f'"{zero_lead_high["campaign_name"]}" consumiu R$ {round(zero_lead_high["spend"]):,} sem conversão '
+                    f'reportada; "{best_cpl["campaign_name"]}" capta leads a R$ {round(best_cpl["cpl"]):,}.'
+                ).replace(",", "."),
+                "metric": f'R$ {round(zero_lead_high["spend"]):,}'.replace(",", "."),
+                "metric_label": "sem lead captado",
+            }
+        )
+    elif best_cpl:
+        insights.append(
+            {
+                "id": "media-top-campaign",
+                "tone": "destaque",
+                "title": "Campanha com menor CPL",
+                "body": f'"{best_cpl["campaign_name"]}" lidera em eficiência na plataforma com {best_cpl["leads"]} conversões.',
+                "metric": f'R$ {round(best_cpl["cpl"]):,}'.replace(",", "."),
+                "metric_label": "custo por lead",
+            }
+        )
+
+    without_rep = int(totals.get("without_rep") or 0)
+    leads_total = int(totals.get("leads") or 0)
+    stale_open = int(totals.get("stale_open") or 0)
+    if without_rep > 0 and leads_total > 0:
+        pct = round((without_rep / leads_total) * 100)
+        insights.append(
+            {
+                "id": "crm-without-rep",
+                "tone": "risco",
+                "title": "Leads sem consultor atribuído",
+                "body": f"{without_rep} leads ({pct}% do recorte) ainda estão sem consultor responsável no Kommo CRM.",
+                "metric": f"{without_rep}",
+                "metric_label": "leads sem dono",
+            }
+        )
+    elif stale_open > 0:
+        insights.append(
+            {
+                "id": "crm-stale-open",
+                "tone": "risco",
+                "title": "Oportunidades paradas no funil",
+                "body": f"{stale_open} negociações abertas estão há mais de {dashboard.get('stale_after_days', 7)} dias sem atualização.",
+                "metric": f"{stale_open}",
+                "metric_label": "em aberto paradas",
+            }
+        )
+
+    top_products = (nomus_data or {}).get("top_products") or []
+    fat_total = float((nomus_data or {}).get("faturamento_total") or 0)
+    if top_products and fat_total > 0:
+        top = top_products[0]
+        share_pct = round((float(top["valor_estimado"]) / fat_total) * 100)
+        insights.append(
+            {
+                "id": "nomus-top-product",
+                "tone": "destaque",
+                "title": "Produto que lidera o faturamento",
+                "body": f'{top["label"]} soma {top["quantidade"]} unidades faturadas no Nomus ERP neste período.',
+                "metric": f"{share_pct}%",
+                "metric_label": "da receita do período",
+            }
+        )
+
+    loss_reasons = dashboard.get("loss_reasons") or []
+    if loss_reasons:
+        top_loss = loss_reasons[0]
+        loss_pct = round(float(top_loss["share"]) * 100)
+        insights.append(
+            {
+                "id": "crm-top-loss",
+                "tone": "risco",
+                "title": "Principal motivo de perda",
+                "body": f'"{top_loss["label"]}" concentra {loss_pct}% das perdas registradas no Kommo ({top_loss["count"]} oportunidades).',
+                "metric": f"{loss_pct}%",
+                "metric_label": "das perdas do CRM",
+            }
+        )
+
+    return insights[:4]
+
+
+def _enrich_executive_dashboard(
+    dashboard: dict[str, Any],
+    external_leads: list[dict[str, Any]],
+    days: int,
+    segment: str,
+    nomus_data: dict[str, Any] | None,
+    media_data: dict[str, Any] | None,
+) -> None:
+    """Cruza timeline, canais de aquisição, atribuição de campanhas e leituras reais."""
+    now_ts = time.time()
+    scoped_leads = [
+        lead
+        for lead in external_leads
+        if kommo_insights._lead_matches_segment(lead, segment)
+        and (days == 0 or lead["created_at"] >= now_ts - days * 86400)
+    ]
+    leads_by_id = {lead["id"]: lead for lead in scoped_leads if lead.get("id") is not None}
+
+    order_points = nomus_data.pop("_order_points", []) if nomus_data else []
+    daily_spend = media_data.pop("_daily_spend", []) if media_data else []
+    ig_post_dates = (media_data or {}).get("instagram", {}).pop("_post_points", [])
+
+    # Garante timeline de 12 janelas para cruzar Leads, Receita Nomus e Gasto em Mídia
+    buckets = 12
+    start = now_ts - days * 86400 if days > 0 else min(
+        [*(lead["created_at"] for lead in scoped_leads), *(p["ts"] for p in order_points if p.get("ts"))],
+        default=now_ts - 90 * 86400,
+    )
+    span = max(now_ts - start, 86400.0)
+    size = span / buckets
+
+    timeline = dashboard.get("timeline") or []
+    if len(timeline) != buckets:
+        timeline = [
+            {
+                "label": kommo_insights._day_label(start + i * size),
+                "range_label": f"{kommo_insights._day_label(start + i * size)} a {kommo_insights._day_label(start + (i + 1) * size - 1)}",
+                "leads": 0,
+            }
+            for i in range(buckets)
+        ]
+
+    for row in timeline:
+        row.setdefault("orders", 0)
+        row.setdefault("revenue", 0.0)
+        row.setdefault("conciliated_revenue", 0.0)
+        row.setdefault("direct_revenue", 0.0)
+        row.setdefault("spend", 0.0)
+        row.setdefault("google_spend", 0.0)
+        row.setdefault("meta_spend", 0.0)
+
+    for pt in order_points:
+        ts = pt.get("ts")
+        if ts is None or ts < start:
+            continue
+        idx = _bucket_index_for_ts(ts, start, size, buckets)
+        val = float(pt.get("valor") or 0.0)
+        timeline[idx]["orders"] += 1
+        timeline[idx]["revenue"] = round(timeline[idx]["revenue"] + val, 2)
+        if pt.get("conciliated"):
+            timeline[idx]["conciliated_revenue"] = round(timeline[idx]["conciliated_revenue"] + val, 2)
+        else:
+            timeline[idx]["direct_revenue"] = round(timeline[idx]["direct_revenue"] + val, 2)
+
+    for ds in daily_spend:
+        dt_val = ds.get("date")
+        if not dt_val:
+            continue
+        ts = datetime(dt_val.year, dt_val.month, dt_val.day, 12, 0, tzinfo=timezone.utc).timestamp()
+        if ts < start:
+            continue
+        idx = _bucket_index_for_ts(ts, start, size, buckets)
+        g = float(ds.get("google_spend") or 0.0)
+        m = float(ds.get("meta_spend") or 0.0)
+        timeline[idx]["google_spend"] = round(timeline[idx]["google_spend"] + g, 2)
+        timeline[idx]["meta_spend"] = round(timeline[idx]["meta_spend"] + m, 2)
+        timeline[idx]["spend"] = round(timeline[idx]["spend"] + g + m, 2)
+
+    dashboard["timeline"] = timeline
+
+    if media_data and media_data.get("instagram"):
+        reach_series = [0] * buckets
+        for ip in ig_post_dates:
+            posted_at = ip.get("posted_at")
+            if not posted_at:
+                continue
+            ts = posted_at.timestamp() if hasattr(posted_at, "timestamp") else None
+            if ts is None or ts < start:
+                continue
+            idx = _bucket_index_for_ts(ts, start, size, buckets)
+            reach_series[idx] += int(ip.get("reach") or 0)
+        media_data["instagram"]["reach_series"] = reach_series
+
+    # Cruzamento de campanhas por UTM do Kommo + pedidos Nomus atribuídos
+    if media_data and media_data.get("campaigns"):
+        orders_by_lead: dict[int, list[float]] = {}
+        for pt in order_points:
+            lid = pt.get("lead_id")
+            if lid is not None:
+                orders_by_lead.setdefault(lid, []).append(float(pt.get("valor") or 0.0))
+
+        camp_crm: dict[str, dict[str, Any]] = {}
+        for lead in scoped_leads:
+            utm_camp = (lead.get("utm") or {}).get("campaign")
+            if not utm_camp:
+                continue
+            key = utm_camp.strip().lower()
+            entry = camp_crm.setdefault(key, {"leads": 0, "orders": 0, "revenue": 0.0})
+            entry["leads"] += 1
+            for oval in orders_by_lead.get(lead["id"], []):
+                entry["orders"] += 1
+                entry["revenue"] += oval
+
+        for camp in media_data["campaigns"]:
+            cname = (camp.get("campaign_name") or "").strip().lower()
+            cid = str(camp.get("campaign_id") or "").strip().lower()
+            matched_keys = [
+                k for k in camp_crm if k == cname or k == cid or (len(k) >= 4 and (k in cname or cname in k))
+            ]
+            camp["crm_leads"] = sum(camp_crm[k]["leads"] for k in matched_keys)
+            camp["crm_orders"] = sum(camp_crm[k]["orders"] for k in matched_keys)
+            camp["crm_revenue"] = round(sum(camp_crm[k]["revenue"] for k in matched_keys), 2)
+
+    # Canais de aquisição reais (Kommo + Nomus + Mídia)
+    channel_acc: dict[str, dict[str, Any]] = {}
+    for lead in scoped_leads:
+        cid, label, group = _classify_channel_bucket(lead)
+        row = channel_acc.setdefault(cid, {"id": cid, "label": label, "group": group, "leads": 0, "orders": 0, "revenue": 0.0, "spend": 0.0})
+        row["leads"] += 1
+
+    direct_orders = 0
+    direct_rev = 0.0
+    for pt in order_points:
+        val = float(pt.get("valor") or 0.0)
+        lid = pt.get("lead_id")
+        if pt.get("conciliated") and lid in leads_by_id:
+            cid, label, group = _classify_channel_bucket(leads_by_id[lid])
+            row = channel_acc.setdefault(cid, {"id": cid, "label": label, "group": group, "leads": 0, "orders": 0, "revenue": 0.0, "spend": 0.0})
+            row["orders"] += 1
+            row["revenue"] += val
+        elif pt.get("conciliated"):
+            row = channel_acc.setdefault("outras_origens", {"id": "outras_origens", "label": "Outras origens (CRM)", "group": "organica", "leads": 0, "orders": 0, "revenue": 0.0, "spend": 0.0})
+            row["orders"] += 1
+            row["revenue"] += val
+        else:
+            direct_orders += 1
+            direct_rev += val
+
+    if direct_orders > 0:
+        channel_acc["venda_direta"] = {
+            "id": "venda_direta",
+            "label": "Venda Direta / Sem vínculo CRM",
+            "group": "relacionamento",
+            "leads": 0,
+            "orders": direct_orders,
+            "revenue": direct_rev,
+            "spend": 0.0,
+        }
+
+    if media_data:
+        g_spend = float((media_data.get("google_ads") or {}).get("spend") or 0.0)
+        m_spend = float((media_data.get("meta_ads") or {}).get("spend") or 0.0)
+        if g_spend > 0:
+            row = channel_acc.setdefault("google_ads", {"id": "google_ads", "label": "Google Ads", "group": "paga", "leads": 0, "orders": 0, "revenue": 0.0, "spend": 0.0})
+            row["spend"] = g_spend
+        if m_spend > 0:
+            row = channel_acc.setdefault("meta_ads", {"id": "meta_ads", "label": "Meta Ads", "group": "paga", "leads": 0, "orders": 0, "revenue": 0.0, "spend": 0.0})
+            row["spend"] = m_spend
+
+    total_rev = sum(r["revenue"] for r in channel_acc.values()) or 0.0
+    channels = []
+    for row in sorted(channel_acc.values(), key=lambda item: (-item["revenue"], -item["leads"])):
+        orders = row["orders"]
+        spend = row["spend"]
+        leads = row["leads"]
+        channels.append(
+            {
+                **row,
+                "revenue": round(row["revenue"], 2),
+                "spend": round(spend, 2),
+                "cac": round(spend / orders, 2) if spend > 0 and orders > 0 else None,
+                "roas": round(row["revenue"] / spend, 2) if spend > 0 and row["revenue"] > 0 else None,
+                "conv_rate": round(orders / leads, 4) if leads > 0 else None,
+                "revenue_share": round(row["revenue"] / total_rev, 4) if total_rev > 0 else 0.0,
+            }
+        )
+    dashboard["channels"] = channels
+    dashboard["insights"] = _build_executive_insights(dashboard, nomus_data, media_data)
 
 
 def _engine_info() -> dict:
@@ -2151,6 +2498,10 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
 
     date_to = date.today()
     date_from = date_to - timedelta(days=days) if days > 0 else None
+    prev_from = date_from - timedelta(days=days) if date_from is not None else None
+
+    daily_spend_by_date: dict[date, dict[str, float]] = {}
+    previous_spend: float | None = 0.0 if date_from is not None else None
 
     campaigns: list[dict[str, Any]] = []
     g_spend = g_imp = g_clicks = g_conv = 0
@@ -2204,6 +2555,29 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                     "cpl": round(spend / conv, 2) if conv > 0 else None,
                 }
             )
+        g_daily = conn.execute(
+            f"""
+            select date, coalesce(sum(cost_micros), 0)::bigint as cost_micros
+            from ads_campaign_daily
+            where client_id = any(%s){g_date_clause}
+            group by date
+            order by date asc
+            """,
+            g_params,
+        ).fetchall()
+        for drow in g_daily:
+            slot = daily_spend_by_date.setdefault(drow["date"], {"google_spend": 0.0, "meta_spend": 0.0})
+            slot["google_spend"] += float(drow["cost_micros"] or 0) / 1_000_000.0
+        if date_from is not None and prev_from is not None:
+            g_prev = conn.execute(
+                """
+                select coalesce(sum(cost_micros), 0)::bigint as cost_micros
+                from ads_campaign_daily
+                where client_id = any(%s) and date >= %s and date < %s
+                """,
+                (client_ids, prev_from, date_from),
+            ).fetchone()
+            previous_spend = (previous_spend or 0.0) + float((g_prev or {}).get("cost_micros") or 0) / 1_000_000.0
 
     m_spend = m_imp = m_clicks = m_leads = m_conv = 0
     m_rev = 0.0
@@ -2259,10 +2633,79 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                     "cpl": round(spend / leads, 2) if leads > 0 else None,
                 }
             )
+        m_daily = conn.execute(
+            f"""
+            select date, coalesce(sum(spend_cents), 0)::bigint as spend_cents
+            from workspace_meta_ads_daily_metrics
+            where workspace_id = any(%s){m_date_clause}
+            group by date
+            order by date asc
+            """,
+            m_params,
+        ).fetchall()
+        for drow in m_daily:
+            slot = daily_spend_by_date.setdefault(drow["date"], {"google_spend": 0.0, "meta_spend": 0.0})
+            slot["meta_spend"] += float(drow["spend_cents"] or 0) / 100.0
+        if date_from is not None and prev_from is not None:
+            m_prev = conn.execute(
+                """
+                select coalesce(sum(spend_cents), 0)::bigint as spend_cents
+                from workspace_meta_ads_daily_metrics
+                where workspace_id = any(%s) and date >= %s and date < %s
+                """,
+                (workspace_ids, prev_from, date_from),
+            ).fetchone()
+            previous_spend = (previous_spend or 0.0) + float((m_prev or {}).get("spend_cents") or 0) / 100.0
 
     campaigns.sort(key=lambda item: item["spend"], reverse=True)
 
+    creatives: list[dict[str, Any]] = []
+    if workspace_ids:
+        creative_rows = conn.execute(
+            """
+            select platform, ad_id, ad_name, campaign_id, campaign_name, format, status,
+                   headline, body, thumbnail_url, impressions, clicks, spend_cents,
+                   leads, conversions, revenue_cents
+            from workspace_ad_creatives
+            where workspace_id = any(%s)
+            order by spend_cents desc, impressions desc
+            limit 32
+            """,
+            (workspace_ids,),
+        ).fetchall()
+        for crow in creative_rows:
+            spend = float(crow["spend_cents"] or 0) / 100.0
+            imp = int(crow["impressions"] or 0)
+            clicks = int(crow["clicks"] or 0)
+            leads = int(crow["leads"] or 0)
+            creatives.append(
+                {
+                    "platform": crow["platform"],
+                    "ad_id": crow["ad_id"],
+                    "ad_name": crow["ad_name"],
+                    "campaign_id": crow["campaign_id"],
+                    "campaign_name": crow["campaign_name"],
+                    "format": crow["format"],
+                    "status": crow["status"],
+                    "headline": crow["headline"],
+                    "body": crow["body"],
+                    "thumbnail_url": crow["thumbnail_url"],
+                    "impressions": imp,
+                    "clicks": clicks,
+                    "spend": round(spend, 2),
+                    "leads": leads,
+                    "conversions": int(crow["conversions"] or 0),
+                    "revenue": round(float(crow["revenue_cents"] or 0) / 100.0, 2),
+                    "ctr": round(clicks / imp, 4) if imp > 0 else 0.0,
+                    "cpl": round(spend / leads, 2) if leads > 0 else None,
+                }
+            )
+
     ig_summary: dict[str, Any] = {
+        "username": None,
+        "followers_count": None,
+        "profile_views": None,
+        "website_clicks": None,
         "posts_count": 0,
         "reach": 0,
         "views": 0,
@@ -2271,9 +2714,21 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "shares": 0,
         "saved": 0,
         "engagement_total": 0,
+        "reach_series": [],
         "top_posts": [],
+        "_post_points": [],
     }
     if workspace_ids:
+        ig_acc = conn.execute(
+            """
+            select username, followers_count, profile_views_30d, website_clicks_30d
+            from workspace_instagram_account_snapshots
+            where workspace_id = any(%s)
+            order by fetched_at desc
+            limit 1
+            """,
+            (workspace_ids,),
+        ).fetchone()
         ig_params: list[Any] = [workspace_ids]
         ig_date_clause = ""
         if date_from is not None:
@@ -2305,20 +2760,35 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
             """,
             ig_params,
         ).fetchall()
-        if ig_tot:
-            likes = int(ig_tot["likes"] or 0)
-            comments = int(ig_tot["comments"] or 0)
-            shares = int(ig_tot["shares"] or 0)
-            saved = int(ig_tot["saved"] or 0)
+        ig_post_points = conn.execute(
+            f"""
+            select posted_at, reach
+            from workspace_instagram_posts
+            where workspace_id = any(%s){ig_date_clause}
+            order by posted_at asc
+            """,
+            ig_params,
+        ).fetchall()
+        if ig_tot or ig_acc:
+            likes = int((ig_tot or {}).get("likes") or 0)
+            comments = int((ig_tot or {}).get("comments") or 0)
+            shares = int((ig_tot or {}).get("shares") or 0)
+            saved = int((ig_tot or {}).get("saved") or 0)
             ig_summary = {
-                "posts_count": int(ig_tot["posts_count"] or 0),
-                "reach": int(ig_tot["reach"] or 0),
-                "views": int(ig_tot["views"] or 0),
+                "username": ig_acc["username"] if ig_acc else None,
+                "followers_count": ig_acc["followers_count"] if ig_acc else None,
+                "profile_views": ig_acc["profile_views_30d"] if ig_acc else None,
+                "website_clicks": ig_acc["website_clicks_30d"] if ig_acc else None,
+                "posts_count": int((ig_tot or {}).get("posts_count") or 0),
+                "reach": int((ig_tot or {}).get("reach") or 0),
+                "views": int((ig_tot or {}).get("views") or 0),
                 "likes": likes,
                 "comments": comments,
                 "shares": shares,
                 "saved": saved,
                 "engagement_total": likes + comments + shares + saved,
+                "reach_series": [],
+                "_post_points": [{"posted_at": r["posted_at"], "reach": int(r["reach"] or 0)} for r in ig_post_points],
                 "top_posts": [
                     {
                         "ig_media_id": post["ig_media_id"],
@@ -2342,11 +2812,14 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "google_ads": _channel_totals(float(g_spend), g_imp, g_clicks, g_conv, g_conv, g_rev),
         "meta_ads": _channel_totals(float(m_spend), m_imp, m_clicks, m_leads, m_conv, m_rev),
         "total_spend": round(float(g_spend) + float(m_spend), 2),
+        "previous_spend": round(previous_spend, 2) if previous_spend is not None and previous_spend > 0 else None,
         "total_impressions": g_imp + m_imp,
         "total_clicks": g_clicks + m_clicks,
         "total_leads": g_conv + m_leads,
         "campaigns": campaigns[:20],
+        "creatives": creatives,
         "instagram": ig_summary,
+        "_daily_spend": [{"date": dt, **vals} for dt, vals in sorted(daily_spend_by_date.items())],
     }
 
 
