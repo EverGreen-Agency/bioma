@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.12.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.11.0...bioma-web-v1.12.0) (2026-12-03)
+
+
+### Features
+
+* **api:** add bilateral classifier guard and GA4/GSC summaries ([e42ae77](https://github.com/EverGreen-Agency/bioma/commit/e42ae7735fea97da0244fcbc49e64ac2ddd79fef))
+* **api:** expose executive BI aggregates and segment filter ([9055b0e](https://github.com/EverGreen-Agency/bioma/commit/9055b0eaae27880d9855a833e5199197292ea6e2))
+* **univet:** Etapa 2 BI - GA4, Search Console, GTM, triangulation and bilateral guard ([a493291](https://github.com/EverGreen-Agency/bioma/commit/a493291c9bfc3f7d1e19cb8be4e234ae9dbae95f))
+* **univet:** executive BI upgrade on Dados Reais + creatives and IG profile sync ([958dadb](https://github.com/EverGreen-Agency/bioma/commit/958dadb663b554b9d114f83a0689913662eb3c35))
+* **web:** expose GA4, Search Console, GTM config and triangulation BI ([8e0b4a4](https://github.com/EverGreen-Agency/bioma/commit/8e0b4a4c117d427a2fc025c4073a753686865759))
+* **web:** redesign real-data portal with executive BI layout ([ec5d65d](https://github.com/EverGreen-Agency/bioma/commit/ec5d65d389a7590580f39db1ec436b1cdffc4ddb))
+
+
+### Bug Fixes
+
+* **univet:** corrigir header fixo, vega em standby sob demanda e tags TESTE ([#62](https://github.com/EverGreen-Agency/bioma/issues/62)) ([826e5e9](https://github.com/EverGreen-Agency/bioma/commit/826e5e9634d58402a5b3d015919b5f74f7396504))
+
 ## [1.11.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.10.0...bioma-web-v1.11.0) (2026-12-02)
 
 
