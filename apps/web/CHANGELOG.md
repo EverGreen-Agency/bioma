@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.13.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.12.0...bioma-web-v1.13.0) (2026-12-03)
+
+
+### Features
+
+* **api:** move triangulated leads to Kommo won stage with ERP value ([b45bccf](https://github.com/EverGreen-Agency/bioma/commit/b45bccf195e87679917d680dcfa573a2a655eb69))
+* **univet:** confirm Nomus triangulation to Kommo Venda Ganha + real price ([83679ac](https://github.com/EverGreen-Agency/bioma/commit/83679ac1732dda7b03167766ebac4f1f37d530cd))
+* **web:** add validate-to-won buttons in triangulation audit table ([c1d3cb3](https://github.com/EverGreen-Agency/bioma/commit/c1d3cb36e9d1cc9cdf713a73253538884e4c45ef))
+
 ## [1.12.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.11.0...bioma-web-v1.12.0) (2026-12-03)
 
 
