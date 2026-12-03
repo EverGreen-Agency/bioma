@@ -72,6 +72,7 @@ def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
         _CACHE["pedidos"] = pedidos
 
         # Cache de clientes em lote para enriquecimento de pedidos na triangulação
+        clients_just_loaded = False
         if not _CACHE.get("clients_cache"):
             clients_list = []
             for p in range(1, 5):
@@ -82,20 +83,52 @@ def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
                 if len(batch) < 50:
                     break
             _CACHE["clients_cache"] = {c["id"]: c for c in clients_list if isinstance(c, dict) and "id" in c}
+            clients_just_loaded = True
 
         products_cache: dict[int, str] = _CACHE.get("products_cache") or {}
-        needed_pids = {
-            int(it["idProduto"])
-            for p in pedidos
-            for it in (p.get("itensPedido") or [])
-            if it.get("idProduto") and not (it.get("observacoes") or "").strip() and int(it["idProduto"]) not in products_cache
-        }
-        for pid in list(needed_pids)[:60]:
+        reps_map = {r.get("id"): r.get("nome") for r in reps if isinstance(r, dict) and r.get("id")}
+        for v in vends:
+            if isinstance(v, dict) and v.get("id") and v.get("id") not in reps_map:
+                reps_map[v["id"]] = v.get("nome")
+
+        # Prioriza os produtos de maior quantidade e faturamento da linha Loupes (excluindo Safety)
+        # para não estourar o rate limit (429) da API do Nomus (~25-30 req/janela).
+        pid_counts: Counter[int] = Counter()
+        pid_revenue: Counter[int] = Counter()
+        for p in pedidos:
+            vid = p.get("idPessoaVendedor")
+            if is_safety_representative(vid, reps_map.get(vid, "")):
+                continue
+            for it in p.get("itensPedido") or []:
+                raw_pid = it.get("idProduto")
+                if not raw_pid or (it.get("observacoes") or "").strip():
+                    continue
+                pid = int(raw_pid)
+                if pid in products_cache:
+                    continue
+                qty = float(it.get("quantidade") or 1)
+                pid_counts[pid] += max(int(qty), 1)
+                pid_revenue[pid] += parse_ptbr_float(it.get("valorUnitario")) * qty
+
+        prioritized_pids: list[int] = []
+        seen_pids: set[int] = set()
+        for pid, _ in pid_counts.most_common(10) + pid_revenue.most_common(15):
+            if pid not in seen_pids:
+                seen_pids.add(pid)
+                prioritized_pids.append(pid)
+
+        batch_limit = 10 if clients_just_loaded else 16
+        for pid in prioritized_pids[:batch_limit]:
             try:
                 prod = client.get_produto(pid)
                 label = (prod.get("descricao") or "").strip() or (prod.get("nome") or "").strip()
                 if label:
                     products_cache[pid] = label
+            except NomusError as exc:
+                if exc.status_code == 429:
+                    logger.warning("Nomus 429 ao buscar produto #%s; mantendo cache parcial (%d itens).", pid, len(products_cache))
+                    break
+                continue
             except Exception:
                 continue
         _CACHE["products_cache"] = products_cache
