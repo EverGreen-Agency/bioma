@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { KommoDashboardBody, PeriodSegmented, formatDateTime } from "../../components/KommoRealDashboard";
+import { Download, MapPin, X } from "lucide-react";
+import {
+  KommoDashboardBody,
+  PeriodSegmented,
+  SegmentId,
+  SegmentSegmented,
+  formatDateTime,
+} from "../../components/KommoRealDashboard";
 import { isEgAuthorized, portalApi } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import "./univet-portal.css";
@@ -133,22 +140,61 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
   );
 }
 
+const SEGMENT_LABEL: Record<SegmentId, string> = {
+  todos: "Brasil",
+  odonto: "Brasil · Odontologia",
+  medicina: "Brasil · Medicina",
+};
+
+const PERIOD_LABEL: Record<number, string> = {
+  30: "últimos 30 dias",
+  90: "últimos 90 dias",
+  180: "últimos 6 meses",
+  0: "todo o histórico",
+};
+
 export function UnivetRealPortal() {
   const [days, setDays] = useState(0);
-  const query = useQuery({ queryKey: ["portal-dashboard", SLUG, days], queryFn: () => portalApi.dashboard(SLUG, days) });
+  const [segment, setSegment] = useState<SegmentId>("todos");
+  const [selectedUf, setSelectedUf] = useState<string | null>(null);
+  const query = useQuery({
+    queryKey: ["portal-dashboard", SLUG, days, segment],
+    queryFn: () => portalApi.dashboard(SLUG, days, segment),
+  });
   const response = query.data;
 
+  const actions = response?.dashboard ? (
+    <>
+      {selectedUf && (
+        <button
+          type="button"
+          className="uvFilterChip"
+          onClick={() => setSelectedUf(null)}
+          aria-label={`Remover filtro de estado ${selectedUf}`}
+        >
+          <MapPin size={13} />
+          {selectedUf}
+          <X size={13} />
+        </button>
+      )}
+      <SegmentSegmented value={segment} onChange={setSegment} />
+      <PeriodSegmented value={days} onChange={setDays} />
+      <button type="button" className="uvBtnSecondary" onClick={() => window.print()} title="Exportar o painel em PDF">
+        <Download size={14} />
+        <span>PDF</span>
+      </button>
+    </>
+  ) : undefined;
+
   return (
-    <UnivetPortalChrome
-      subtitle="Painel de dados reais · Brasil"
-      actions={response?.dashboard ? <PeriodSegmented value={days} onChange={setDays} /> : undefined}
-    >
+    <UnivetPortalChrome subtitle="Painel executivo · Dados reais" actions={actions}>
       <section className="uvHero">
-        <h2 className="uvHeroHeadline">O que o CRM mostra hoje</h2>
+        <h2 className="uvHeroHeadline">Da campanha ao pedido faturado</h2>
         <p className="uvHeroSubtitle">
+          {SEGMENT_LABEL[segment]}, {PERIOD_LABEL[days] ?? "recorte selecionado"}.{" "}
           {response?.fetched_at
-            ? `Lido do Kommo em ${formatDateTime(response.fetched_at)}. Nenhum número aqui é estimado; o que ainda não tem fonte conectada aparece como ausente.`
-            : "Números lidos diretamente do Kommo CRM, sem dados demonstrativos."}
+            ? `Lido em ${formatDateTime(response.fetched_at)}. Dados 100% reais de Mídia (Google Ads e Meta Ads), Kommo CRM e Nomus ERP — métricas sem origem aparecem como n/d.`
+            : "Números reais lidos diretamente de Mídia, Kommo CRM e Nomus ERP, sem dados simulados."}
         </p>
       </section>
 
@@ -171,7 +217,12 @@ export function UnivetRealPortal() {
           </p>
         </div>
       ) : (
-        <KommoDashboardBody data={response.dashboard} subdomain={response.subdomain} />
+        <KommoDashboardBody
+          data={response.dashboard}
+          subdomain={response.subdomain}
+          selectedUf={selectedUf}
+          onSelectUf={setSelectedUf}
+        />
       )}
     </UnivetPortalChrome>
   );

@@ -756,6 +756,8 @@ export type NomusAnalyticsSummary = {
   faturamento_total: number;
   pedidos_count: number;
   ticket_medio: number;
+  previous_faturamento_total?: number | null;
+  previous_pedidos_count?: number | null;
   representantes_count: number;
   reps: NomusRepSales[];
   top_products: NomusTopProduct[];
@@ -798,6 +800,30 @@ export type MediaCampaignItem = {
   revenue: number;
   ctr: number;
   cpl: number | null;
+  crm_leads?: number;
+  crm_orders?: number;
+  crm_revenue?: number;
+};
+
+export type MediaCreativeItem = {
+  platform: string;
+  ad_id: string;
+  ad_name: string;
+  campaign_id: string | null;
+  campaign_name: string | null;
+  format: string;
+  status: string | null;
+  headline: string | null;
+  body: string | null;
+  thumbnail_url: string | null;
+  impressions: number;
+  clicks: number;
+  spend: number;
+  leads: number;
+  conversions: number;
+  revenue: number;
+  ctr: number;
+  cpl: number | null;
 };
 
 export type InstagramPostItem = {
@@ -815,6 +841,10 @@ export type InstagramPostItem = {
 };
 
 export type InstagramOrganicSummary = {
+  username?: string | null;
+  followers_count?: number | null;
+  profile_views?: number | null;
+  website_clicks?: number | null;
   posts_count: number;
   reach: number;
   views: number;
@@ -823,6 +853,7 @@ export type InstagramOrganicSummary = {
   shares: number;
   saved: number;
   engagement_total: number;
+  reach_series?: number[];
   top_posts: InstagramPostItem[];
 };
 
@@ -831,15 +862,54 @@ export type MediaAnalyticsSummary = {
   google_ads: MediaChannelTotals;
   meta_ads: MediaChannelTotals;
   total_spend: number;
+  previous_spend?: number | null;
   total_impressions: number;
   total_clicks: number;
   total_leads: number;
   campaigns: MediaCampaignItem[];
+  creatives?: MediaCreativeItem[];
   instagram: InstagramOrganicSummary;
+};
+
+export type AcquisitionChannelItem = {
+  id: string;
+  label: string;
+  group: string;
+  leads: number;
+  orders: number;
+  revenue: number;
+  spend: number;
+  cac: number | null;
+  roas: number | null;
+  conv_rate: number | null;
+  revenue_share: number;
+};
+
+export type DashboardInsightItem = {
+  id: string;
+  tone: string;
+  title: string;
+  body: string;
+  metric: string;
+  metric_label: string;
+};
+
+export type KommoTimelineBucket = {
+  label: string;
+  range_label: string;
+  leads: number;
+  orders?: number;
+  revenue?: number;
+  conciliated_revenue?: number;
+  direct_revenue?: number;
+  spend?: number;
+  google_spend?: number;
+  meta_spend?: number;
 };
 
 export type KommoDashboard = {
   period_days: number;
+  segment?: string;
   totals: {
     leads_all_time: number;
     leads: number;
@@ -854,6 +924,8 @@ export type KommoDashboard = {
     last_activity_at: number | null;
     stale_open: number;
     without_rep: number;
+    excluded_internal?: number;
+    avg_cycle_days?: number | null;
   };
   stale_after_days: number;
   reps: KommoRepSummary[];
@@ -865,11 +937,13 @@ export type KommoDashboard = {
     leads: number;
     stages: { id: number; name: string; kind: "open" | "won" | "lost"; count: number }[];
   }[];
-  timeline: { label: string; range_label: string; leads: number }[];
+  timeline: KommoTimelineBucket[];
   dimensions: { key: string; label: string; filled: number; total: number; items: KommoRankedItem[] }[];
   quality: { key: string; label: string; filled: number; total: number }[];
   loss_reasons: KommoRankedItem[];
   campaigns: KommoRankedItem[];
+  channels?: AcquisitionChannelItem[];
+  insights?: DashboardInsightItem[];
 };
 
 export type KommoDashboardResponse = {

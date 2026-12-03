@@ -353,8 +353,10 @@ export type EgClassifyTestResult = {
 };
 
 export const portalApi = {
-  dashboard: (slug: string, days: number) =>
-    portalRequest<KommoDashboardResponse>(`/portal-api/${slug}/kommo/dashboard?days=${days}`),
+  dashboard: (slug: string, days: number, segment = "todos") =>
+    portalRequest<KommoDashboardResponse>(
+      `/portal-api/${slug}/kommo/dashboard?days=${days}&segment=${encodeURIComponent(segment)}`,
+    ),
 
   status: (slug: string, key: string) => portalRequest<EgStatus>(`/portal-api/${slug}/eg/status`, { key }),
   connect: (slug: string, key: string, subdomain: string, accessToken: string) =>

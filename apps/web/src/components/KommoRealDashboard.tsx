@@ -1,37 +1,145 @@
-import { useMemo, useState } from "react";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2, CircleDashed, RefreshCw } from "lucide-react";
-import type { KommoDashboard, KommoRankedItem, MediaAnalyticsSummary } from "../lib/api";
-import { useKommoDashboard, useSyncKommoDashboard } from "../hooks/api";
-import { fmtBRL, fmtInt, fmtPct } from "../data/univet/univetPortalData";
+import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Instagram,
+  Minus,
+  Play,
+  RefreshCw,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
+import { api, KommoDashboard, MediaCampaignItem, MediaCreativeItem } from "../lib/api";
 import { BRAZIL_STATES } from "../data/univet/brazilStatesGeo";
-import { BrazilMap, StackedColumns, TERRITORY_COLORS, toUfCode } from "../views/univet/UnivetCharts";
-import "../views/univet/univet-portal.css";
+import { BrazilMap, ScatterPlot, Sparkline, StackedColumns, TERRITORY_COLORS, toUfCode } from "../views/univet/UnivetCharts";
 
-// Painel de dados reais: tudo aqui vem da última sincronização do Kommo guardada na API.
-// Nenhum número é estimado. O que ainda não tem fonte conectada aparece como ausente.
+export type SegmentId = "todos" | "odonto" | "medicina";
 
 const PERIODS = [
-  { id: 0, label: "Todo o histórico" },
   { id: 30, label: "30 dias" },
   { id: 90, label: "90 dias" },
   { id: 180, label: "6 meses" },
+  { id: 0, label: "Todo o histórico" },
 ];
 
-// Campos mostrados como ranking. UF vai para o mapa; motivo de perda tem bloco próprio.
-// Representante tem tabela própria junto do mapa.
-const RANKED_DIMENSIONS = ["origem", "segmento", "produto", "solicitacao", "tipo_atendimento"];
+const SEGMENTS: { id: SegmentId; label: string }[] = [
+  { id: "todos", label: "Geral" },
+  { id: "odonto", label: "Odonto" },
+  { id: "medicina", label: "Medicina" },
+];
+
+type MapMetric = "revenue" | "orders" | "leads" | "convRate";
+type PlatformFilter = "todas" | "google_ads" | "meta_ads";
+type CreativeSort = "spend" | "leads" | "cpl";
+
+const MAP_METRICS: { id: MapMetric; label: string; format: (v: number) => string }[] = [
+  { id: "revenue", label: "Faturamento", format: (v) => fmtCompactBRL(v) },
+  { id: "orders", label: "Pedidos", format: (v) => fmtInt(v) },
+  { id: "leads", label: "Leads", format: (v) => fmtInt(v) },
+  { id: "convRate", label: "Conversão", format: (v) => fmtPct(v) },
+];
+
+const PLATFORM_OPTIONS: { id: PlatformFilter; label: string }[] = [
+  { id: "todas", label: "Todas" },
+  { id: "google_ads", label: "Google Ads" },
+  { id: "meta_ads", label: "Meta Ads" },
+];
+
+const CREATIVE_SORTS: { id: CreativeSort; label: string }[] = [
+  { id: "spend", label: "Maior investimento" },
+  { id: "leads", label: "Mais conversões" },
+  { id: "cpl", label: "Menor CPL" },
+];
+
+const RANKED_DIMENSIONS = ["origem", "produto", "solicitacao", "tipo_atendimento", "tipo_comprador"] as const;
+const CREATIVES_COLLAPSED = 8;
+
+const PLATFORM_META: Record<string, { label: string; color: string }> = {
+  google_ads: { label: "Google Ads", color: "var(--uv-series-1)" },
+  meta_ads: { label: "Meta Ads", color: "var(--uv-series-2)" },
+};
+
+const CHANNEL_COLOR: Record<string, string> = {
+  paga: "var(--uv-series-1)",
+  organica: "var(--uv-series-3)",
+  relacionamento: "var(--uv-series-2)",
+};
+
+const FORMAT_LABEL: Record<string, string> = {
+  search: "Anúncio de pesquisa",
+  imagem: "Imagem",
+  video: "Vídeo",
+  carrossel: "Carrossel",
+};
+
+const INSIGHT_TONE: Record<string, { label: string; icon: React.ReactNode }> = {
+  oportunidade: { label: "Oportunidade", icon: <TrendingUp size={13} /> },
+  risco: { label: "Atenção", icon: <AlertTriangle size={13} /> },
+  destaque: { label: "Destaque", icon: <Sparkles size={13} /> },
+};
+
+const PROVIDER_LABELS: Record<string, string> = {
+  google_ads: "Google Ads",
+  meta_ads: "Meta Ads",
+  instagram_organic: "Instagram Orgânico",
+};
 
 export function formatDateTime(value: string | number | null) {
-  if (value === null) return "sem registro";
+  if (!value) return "n/d";
   const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
-  return date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function fmtInt(value: number) {
+  return Math.round(value).toLocaleString("pt-BR");
+}
+
+function fmtBRL(value: number) {
+  return `R$ ${Math.round(value).toLocaleString("pt-BR")}`;
+}
+
+function fmtCompactBRL(value: number) {
+  if (value >= 1_000_000) return `R$ ${(value / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} mi`;
+  if (value >= 10_000) return `R$ ${(value / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 0 })} mil`;
+  if (value >= 1000) return `R$ ${(value / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  return fmtBRL(value);
+}
+
+function fmtPct(value: number, digits = 1) {
+  return `${(value * 100).toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
+}
+
+function fmtRoas(value: number) {
+  return `${value.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}x`;
+}
+
+function fmtDelta(current: number | null | undefined, previous: number | null | undefined, goodWhen: "up" | "down" = "up") {
+  if (current == null || previous == null || previous <= 0) return null;
+  const pct = ((current - previous) / previous) * 100;
+  if (!Number.isFinite(pct) || Math.abs(pct) < 0.05) return null;
+  const up = pct > 0;
+  const good = goodWhen === "up" ? up : !up;
+  return (
+    <span className={`uvDelta ${good ? "uvDeltaGood" : "uvDeltaBad"}`}>
+      {up ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
+      {Math.abs(pct).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%
+    </span>
+  );
 }
 
 export function PeriodSegmented({ value, onChange }: { value: number; onChange: (id: number) => void }) {
   return (
     <div className="uvSegmented" role="group" aria-label="Período">
       {PERIODS.map((period) => (
-        <button key={period.id} type="button" className="uvSegmentedBtn" aria-pressed={value === period.id} onClick={() => onChange(period.id)}>
+        <button
+          key={period.id}
+          type="button"
+          className="uvSegmentedBtn"
+          aria-pressed={value === period.id}
+          onClick={() => onChange(period.id)}
+        >
           {period.label}
         </button>
       ))}
@@ -39,737 +147,1220 @@ export function PeriodSegmented({ value, onChange }: { value: number; onChange: 
   );
 }
 
-function Tile({ label, value, caption, delta }: { label: string; value: string; caption: string; delta?: number | null }) {
+export function SegmentSegmented({ value, onChange }: { value: SegmentId; onChange: (id: SegmentId) => void }) {
   return (
-    <div className="uvTile">
-      <div className="uvTileLabel">{label}</div>
-      <div className="uvTileValue">{value}</div>
-      <div className="uvTileFoot">
-        {delta !== undefined && delta !== null && (
-          <span className={`uvDelta ${delta >= 0 ? "uvDeltaGood" : "uvDeltaBad"}`}>
-            {delta >= 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
-            {fmtPct(Math.abs(delta))}
-          </span>
-        )}
-        <span>{caption}</span>
-      </div>
+    <div className="uvSegmented" role="group" aria-label="Segmento">
+      {SEGMENTS.map((seg) => (
+        <button
+          key={seg.id}
+          type="button"
+          className="uvSegmentedBtn"
+          aria-pressed={value === seg.id}
+          onClick={() => onChange(seg.id)}
+        >
+          {seg.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-function RankedList({ items, emptyText, color }: { items: KommoRankedItem[]; emptyText: string; color?: string }) {
-  if (items.length === 0) return <p className="uvEmpty">{emptyText}</p>;
-  const max = items[0].count || 1;
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+}) {
   return (
-    <ul className="uvBarList uvBarListStatic">
-      {items.slice(0, 8).map((item) => (
-        <li key={item.label} className="uvBarListRow">
-          <span className="uvBarListName">{item.label}</span>
-          <span className="uvBarListTrack">
-            <span className="uvInlineBar" style={{ width: `${Math.max((item.count / max) * 100, 2)}%`, background: color ?? "var(--uv-accent)" }} />
-          </span>
-          <span className="uvBarListValue">
-            {fmtInt(item.count)} · {fmtPct(item.share, 0)}
-          </span>
-        </li>
+    <div className="uvSegmented" role="group" aria-label={label}>
+      {options.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          className="uvSegmentedBtn"
+          aria-pressed={value === opt.id}
+          onClick={() => onChange(opt.id)}
+        >
+          {opt.label}
+        </button>
       ))}
-    </ul>
+    </div>
   );
 }
 
-function Sources({
-  subdomain,
-  nomusConfigured,
-  media,
-}: {
-  subdomain: string | null;
-  nomusConfigured?: boolean;
-  media?: MediaAnalyticsSummary | null;
-}) {
-  const sourceOf = (provider: string) => media?.sources.find((s) => s.provider === provider);
-  const google = sourceOf("google_ads");
-  const meta = sourceOf("meta_ads");
-  const ig = sourceOf("instagram_organic");
+function CardHeader({ title, subtitle, children }: { title: string; subtitle?: string; children?: React.ReactNode }) {
+  return (
+    <header className="uvCardHeader">
+      <div>
+        <h3 className="uvCardTitle">{title}</h3>
+        {subtitle && <p className="uvCardSubtitle">{subtitle}</p>}
+      </div>
+      {children}
+    </header>
+  );
+}
 
-  const mediaDetail = (src: ReturnType<typeof sourceOf>) => {
-    if (!src || !src.connected) return "Não conectado";
-    if (src.last_error) return `Erro no sync (${src.account_id ?? ""})`;
-    if (src.last_synced_at) return `Ativo · ${src.account_id ?? ""}`;
-    return `Vinculado (${src.account_id ?? ""}) · aguardando sync`;
-  };
+function InlineBar({ share, color = "var(--uv-accent)" }: { share: number; color?: string }) {
+  const width = Math.max(0, Math.min(100, share * 100));
+  return (
+    <span className="uvInlineBar" aria-hidden="true">
+      <span style={{ width: `${width}%`, background: color }} />
+    </span>
+  );
+}
+
+function Sources({ data, subdomain }: { data: KommoDashboard; subdomain: string | null }) {
+  const mediaSources = data.media?.sources ?? [];
+  const nomus = data.nomus;
+  const g = mediaSources.find((s) => s.provider === "google_ads");
+  const m = mediaSources.find((s) => s.provider === "meta_ads");
+  const ig = mediaSources.find((s) => s.provider === "instagram_organic");
 
   const sources = [
-    { name: "Kommo CRM", on: true, detail: subdomain ? `${subdomain}.kommo.com` : "Conectado", feeds: "Leads, funil, origem, segmento e perdas" },
+    {
+      name: "Kommo CRM",
+      detail: subdomain ? `${subdomain}.kommo.com` : "Subdomínio conectado",
+      on: true,
+      state: `${fmtInt(data.totals.leads_all_time)} leads no histórico`,
+    },
     {
       name: "Nomus ERP",
-      on: Boolean(nomusConfigured),
-      detail: nomusConfigured ? "Conectado via REST" : "Não conectado",
-      feeds: "Faturamento, pedidos, ticket e produtos vendidos",
+      detail: nomus?.configured ? `${fmtInt(nomus.pedidos_count)} pedidos no recorte` : "Faturamento e pedidos",
+      on: Boolean(nomus?.configured && nomus.pedidos_count > 0),
+      state: nomus?.configured ? (nomus.pedidos_count > 0 ? "Sincronizado" : "Sem pedidos no recorte") : "Desconectado",
     },
     {
       name: "Google Ads",
-      on: Boolean(google?.connected && !google?.last_error),
-      detail: mediaDetail(google),
-      feeds: "Investimento, cliques, campanhas e CPL",
+      detail: g?.account_id ? `Conta ${g.account_id}` : "Mídia paga de pesquisa",
+      on: Boolean(g?.connected && g.status !== "error"),
+      state: g?.status === "error" ? "Erro na coleta" : g?.last_synced_at ? `Lido ${formatDateTime(g.last_synced_at)}` : g?.connected ? "Aguardando worker" : "Pendente",
     },
     {
       name: "Meta Ads",
-      on: Boolean(meta?.connected && !meta?.last_error),
-      detail: mediaDetail(meta),
-      feeds: "Investimento, criativos, leads e CPM",
+      detail: m?.account_id ? `Conta ${m.account_id}` : "Campanhas Instagram/Facebook",
+      on: Boolean(m?.connected && m.status !== "error"),
+      state: m?.status === "error" ? "Erro na coleta" : m?.last_synced_at ? `Lido ${formatDateTime(m.last_synced_at)}` : m?.connected ? "Aguardando worker" : "Pendente",
     },
     {
-      name: "Instagram Orgânico",
-      on: Boolean(ig?.connected && !ig?.last_error),
-      detail: mediaDetail(ig),
-      feeds: "Alcance, views, salvamentos e posts",
+      name: "Instagram",
+      detail: data.media?.instagram?.username ? `@${data.media.instagram.username}` : ig?.account_id ? `Conta ${ig.account_id}` : "Alcance orgânico",
+      on: Boolean(ig?.connected && ig.status !== "error"),
+      state: ig?.status === "error" ? "Erro na coleta" : ig?.last_synced_at ? `Lido ${formatDateTime(ig.last_synced_at)}` : ig?.connected ? "Aguardando worker" : "Pendente",
     },
   ];
+
   return (
-    <div className="uvSources" aria-label="Fontes de dados">
-      {sources.map((source) => (
-        <div key={source.name} className={`uvSource ${source.on ? "uvSourceOn" : ""}`}>
-          <span className="uvSourceState">
-            {source.on ? <CheckCircle2 size={14} /> : <CircleDashed size={14} />}
-            {source.detail}
-          </span>
-          <strong>{source.name}</strong>
-          <span>{source.feeds}</span>
+    <div className="uvSources" role="region" aria-label="Fontes de dados conectadas">
+      {sources.map((src) => (
+        <div key={src.name} className={`uvSource ${src.on ? "uvSourceOn" : ""}`}>
+          <div>
+            <strong>{src.name}</strong>
+            <span>{src.detail}</span>
+          </div>
+          <span className="uvSourceState">{src.state}</span>
         </div>
       ))}
     </div>
   );
 }
 
-type GeoLayer = "leads" | "reps";
+function CreativeCard({ creative }: { creative: MediaCreativeItem }) {
+  const isSearch = creative.format === "search";
+  const isVideo = creative.format === "video";
+  const isPaused = (creative.status || "").toUpperCase() === "PAUSED";
+  const platform = PLATFORM_META[creative.platform] ?? { label: creative.platform, color: "var(--uv-series-neutral)" };
+  const ctr = creative.impressions > 0 ? creative.clicks / creative.impressions : creative.ctr;
 
-const GEO_LAYERS: { id: GeoLayer; label: string }[] = [
-  { id: "leads", label: "Leads" },
-  { id: "reps", label: "Representantes" },
-];
-
-function CardTitle({ title, subtitle, children }: { title: string; subtitle: string; children?: React.ReactNode }) {
   return (
-    <div className="uvCardHeader">
-      <div>
-        <h3 className="uvCardTitle">{title}</h3>
-        <p className="uvCardSubtitle">{subtitle}</p>
+    <article className={`uvCreative ${isPaused ? "uvCreativePaused" : ""}`}>
+      <div className="uvCreativeCover">
+        {isSearch || !creative.thumbnail_url ? (
+          <div className="uvSearchPreview">
+            <span>{isSearch ? "Anúncio · Google Pesquisa" : `${platform.label} · ${FORMAT_LABEL[creative.format] ?? creative.format}`}</span>
+            <strong>{creative.headline || creative.ad_name}</strong>
+            {creative.body && <p>{creative.body}</p>}
+          </div>
+        ) : (
+          <img src={creative.thumbnail_url} alt={creative.ad_name} loading="lazy" />
+        )}
+        {isVideo && creative.thumbnail_url && (
+          <span className="uvCreativePlay" aria-hidden="true">
+            <Play size={18} fill="currentColor" />
+          </span>
+        )}
       </div>
-      {children}
-    </div>
+
+      <div className="uvCreativeBody">
+        <div className="uvCreativeHead">
+          <strong>{creative.ad_name}</strong>
+          <span className="uvTag">{FORMAT_LABEL[creative.format] ?? creative.format}</span>
+        </div>
+        <span className="uvCellSub">
+          <span className="uvSwatch uvSwatchDot" style={{ background: platform.color }} />
+          {platform.label}
+          {creative.campaign_name ? ` · ${creative.campaign_name}` : ""}
+          {isPaused ? " · Pausado" : ""}
+        </span>
+        {!isSearch && creative.body && <p className="uvCreativeCopy">{creative.body}</p>}
+        <dl className="uvCreativeStats">
+          <div><dt>Investimento</dt><dd>{fmtBRL(creative.spend)}</dd></div>
+          <div><dt>Cliques</dt><dd>{fmtInt(creative.clicks)}</dd></div>
+          <div><dt>CTR</dt><dd>{fmtPct(ctr, 2)}</dd></div>
+          <div><dt>Conversões</dt><dd>{fmtInt(creative.leads > 0 ? creative.leads : creative.conversions)}</dd></div>
+          <div><dt>CPL</dt><dd>{creative.cpl != null ? fmtBRL(creative.cpl) : "n/d"}</dd></div>
+          <div><dt>Impressões</dt><dd>{fmtInt(creative.impressions)}</dd></div>
+        </dl>
+      </div>
+    </article>
   );
 }
 
-/** Soma por sigla de UF, aceitando o campo do Kommo em qualquer formato ("SP", "São Paulo"...). */
-function countByUf(items: { label: string; count: number }[]) {
-  const result = new Map<string, number>();
-  items.forEach((item) => {
-    const code = toUfCode(item.label);
-    if (code) result.set(code, (result.get(code) ?? 0) + item.count);
-  });
-  return result;
+function campaignVerdict(c: MediaCampaignItem, avgCpl: number | null) {
+  if (c.spend > 150 && c.leads === 0 && (c.crm_orders ?? 0) === 0) {
+    return { label: "Revisar", icon: <AlertTriangle size={13} />, className: "uvVerdictWarn" };
+  }
+  if ((c.crm_orders ?? 0) > 0 || (c.leads > 0 && c.cpl != null && avgCpl != null && c.cpl <= avgCpl * 0.85)) {
+    return { label: "Escalar", icon: <ArrowUpRight size={13} />, className: "uvVerdictGood" };
+  }
+  return { label: "Manter", icon: <Minus size={13} />, className: "uvVerdictNeutral" };
 }
 
-function GeographyCard({ data }: { data: KommoDashboard }) {
-  const [layer, setLayer] = useState<GeoLayer>("leads");
-  const [selected, setSelected] = useState<string | null>(null);
-  const { totals } = data;
-  const uf = data.dimensions.find((d) => d.key === "uf");
-  const leadsByUf = useMemo(() => countByUf(uf?.items ?? []), [uf]);
+function normalizeRepKey(name: string) {
+  return name.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+}
 
-  // Território de cada representante: os estados dos leads atribuídos a ele no Kommo.
-  // Quando dois disputam a mesma UF, fica com quem tem mais leads lá.
-  const reps = useMemo(
+export function KommoDashboardBody({
+  data,
+  subdomain,
+  selectedUf: controlledUf,
+  onSelectUf,
+}: {
+  data: KommoDashboard;
+  subdomain: string | null;
+  selectedUf?: string | null;
+  onSelectUf?: (uf: string | null) => void;
+}) {
+  const [internalUf, setInternalUf] = useState<string | null>(null);
+  const selectedUf = controlledUf !== undefined ? controlledUf : internalUf;
+  const handleSelectUf = onSelectUf ?? setInternalUf;
+
+  const [mapMetric, setMapMetric] = useState<MapMetric>("revenue");
+  const [hoverBucket, setHoverBucket] = useState<number | null>(null);
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("todas");
+  const [creativeSort, setCreativeSort] = useState<CreativeSort>("spend");
+  const [showAllCreatives, setShowAllCreatives] = useState(false);
+  const [activeDim, setActiveDim] = useState<string>("origem");
+
+  const media = data.media;
+  const nomus = data.nomus;
+  const hasNomus = Boolean(nomus?.configured && (nomus.pedidos_count > 0 || nomus.faturamento_total > 0));
+  const totalRevenue = nomus?.faturamento_total ?? 0;
+  const totalOrders = nomus?.pedidos_count ?? 0;
+  const totalSpend = media?.total_spend ?? 0;
+  const totalLeads = data.totals.leads;
+
+  const periodLabel = PERIODS.find((p) => p.id === data.period_days)?.label ?? "histórico";
+  const cacReal = totalSpend > 0 && totalOrders > 0 ? totalSpend / totalOrders : null;
+  const roasReal = totalSpend > 0 && totalRevenue > 0 ? totalRevenue / totalSpend : null;
+  const cplReal = totalSpend > 0 && totalLeads > 0 ? totalSpend / totalLeads : null;
+  const leadToOrderRate = totalLeads > 0 && totalOrders > 0 ? totalOrders / totalLeads : totalLeads > 0 && data.totals.won > 0 ? data.totals.won / totalLeads : null;
+  const conciliatedPct = nomus?.triangulation?.conciliated_pct ?? null;
+
+  const mediaErrors = (media?.sources ?? []).filter((s) => s.status === "error" && s.last_error);
+
+  // Série temporal cruzando Nomus ERP + Mídia Paga
+  const timeline = data.timeline ?? [];
+  const hasAnyRevenueSeries = timeline.some((b) => (b.revenue ?? 0) > 0);
+  const hasAnySpendSeries = timeline.some((b) => (b.spend ?? 0) > 0);
+
+  // Mapa por estado (Kommo UF + Nomus orders_by_uf)
+  const ufStateRows = useMemo(() => {
+    const ufDim = data.dimensions.find((d) => d.key === "uf");
+    const leadsByUf = new Map<string, number>();
+    ufDim?.items.forEach((item) => {
+      const code = toUfCode(item.label);
+      if (code) leadsByUf.set(code, (leadsByUf.get(code) ?? 0) + item.count);
+    });
+    const nomusByUf = nomus?.orders_by_uf ?? {};
+
+    const repByUf = new Map<string, string>();
+    data.reps.forEach((r) => {
+      r.ufs.forEach((u) => {
+        const code = toUfCode(u.label);
+        if (code && !repByUf.has(code)) repByUf.set(code, r.label);
+      });
+    });
+
+    return BRAZIL_STATES.map((st) => {
+      const leads = leadsByUf.get(st.uf) ?? 0;
+      const erp = nomusByUf[st.uf];
+      const orders = erp?.orders ?? 0;
+      const revenue = erp?.revenue ?? 0;
+      return {
+        uf: st.uf,
+        name: st.name,
+        rep: repByUf.get(st.uf) ?? null,
+        leads,
+        orders,
+        revenue,
+        convRate: leads > 0 && orders > 0 ? orders / leads : null,
+        ticket: orders > 0 ? revenue / orders : null,
+      };
+    });
+  }, [data.dimensions, data.reps, nomus?.orders_by_uf]);
+
+  const stateByCode = useMemo(() => new Map(ufStateRows.map((s) => [s.uf, s])), [ufStateRows]);
+  const activeMapMetric = MAP_METRICS.find((m) => m.id === mapMetric) ?? MAP_METRICS[0];
+  const mapValues = useMemo(() => {
+    const m = new Map<string, number>();
+    ufStateRows.forEach((st) => {
+      const val =
+        mapMetric === "revenue"
+          ? st.revenue
+          : mapMetric === "orders"
+            ? st.orders
+            : mapMetric === "leads"
+              ? st.leads
+              : st.convRate ?? 0;
+      m.set(st.uf, val);
+    });
+    return m;
+  }, [ufStateRows, mapMetric]);
+
+  const topStates = useMemo(
     () =>
-      data.reps.map((rep, index) => ({
-        ...rep,
-        color: TERRITORY_COLORS[index % TERRITORY_COLORS.length],
-        byUf: countByUf(rep.ufs),
-      })),
-    [data.reps],
+      [...ufStateRows]
+        .filter((s) => s.revenue > 0 || s.leads > 0 || s.orders > 0)
+        .sort((a, b) => b.revenue - a.revenue || b.leads - a.leads)
+        .slice(0, 6),
+    [ufStateRows],
   );
-  const territories = useMemo(() => {
-    const owner = new Map<string, { color: string; count: number; label: string }>();
-    reps.forEach((rep) =>
-      rep.byUf.forEach((count, code) => {
-        const current = owner.get(code);
-        if (!current || count > current.count) owner.set(code, { color: rep.color, count, label: rep.label });
-      }),
-    );
-    return {
-      owner,
-      colorOf: new Map(Array.from(owner, ([code, item]) => [code, item.color])),
-      legend: reps.map((rep) => ({ label: rep.label, color: rep.color })),
-    };
-  }, [reps]);
+  const selectedState = selectedUf ? stateByCode.get(selectedUf) ?? null : null;
 
-  const ranking = useMemo(() => Array.from(leadsByUf).sort((a, b) => b[1] - a[1]).slice(0, 8), [leadsByUf]);
-  const rankingMax = ranking[0]?.[1] ?? 1;
-  const stateName = (code: string) => BRAZIL_STATES.find((s) => s.uf === code)?.name ?? code;
-  const repsInSelected = selected ? reps.filter((rep) => rep.byUf.has(selected)) : [];
+  // Unifica representantes Kommo + Nomus sem duplicar tabelas
+  const unifiedReps = useMemo(() => {
+    const byKey = new Map<
+      string,
+      {
+        name: string;
+        territory: string;
+        ufs: string[];
+        leads: number;
+        open: number;
+        wonCrm: number;
+        staleOpen: number;
+        orders: number;
+        revenue: number;
+        color: string;
+      }
+    >();
+    data.reps.forEach((rep, idx) => {
+      const k = normalizeRepKey(rep.label);
+      byKey.set(k, {
+        name: rep.label,
+        territory: rep.ufs.slice(0, 3).map((u) => toUfCode(u.label) ?? u.label).join(", ") || "Carteira CRM",
+        ufs: rep.ufs.map((u) => toUfCode(u.label) ?? u.label),
+        leads: rep.leads,
+        open: rep.open,
+        wonCrm: rep.won,
+        staleOpen: rep.stale_open,
+        orders: 0,
+        revenue: 0,
+        color: TERRITORY_COLORS[idx % TERRITORY_COLORS.length],
+      });
+    });
+
+    (nomus?.reps ?? []).forEach((nr, idx) => {
+      const k = normalizeRepKey(nr.label);
+      const matchKey =
+        byKey.has(k)
+          ? k
+          : Array.from(byKey.keys()).find((ek) => ek.includes(k) || k.includes(ek));
+      if (matchKey) {
+        const entry = byKey.get(matchKey)!;
+        entry.orders += nr.pedidos;
+        entry.revenue += nr.faturamento;
+        if (nr.territorio && entry.territory === "Carteira CRM") entry.territory = nr.territorio;
+      } else {
+        byKey.set(k, {
+          name: nr.label,
+          territory: nr.territorio || "Nomus ERP",
+          ufs: [],
+          leads: 0,
+          open: 0,
+          wonCrm: 0,
+          staleOpen: 0,
+          orders: nr.pedidos,
+          revenue: nr.faturamento,
+          color: TERRITORY_COLORS[(data.reps.length + idx) % TERRITORY_COLORS.length],
+        });
+      }
+    });
+
+    return Array.from(byKey.values()).sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
+  }, [data.reps, nomus?.reps]);
+
+  // Funil real (Kommo -> Nomus)
+  const funnelStages = useMemo(() => {
+    const active = data.totals.open + data.totals.won;
+    const rows = [
+      { id: "leads", label: "Leads captados", source: "Kommo CRM", count: totalLeads },
+      { id: "active", label: "Ativos ou ganhos", source: "Kommo CRM", count: active },
+      { id: "visits", label: "Com visita / demonstração", source: "Kommo CRM", count: data.totals.with_visit },
+      { id: "won", label: "Negócios ganhos", source: "Kommo CRM", count: data.totals.won },
+    ];
+    if (hasNomus) {
+      rows.push({ id: "orders", label: "Pedidos faturados", source: "Nomus ERP", count: totalOrders });
+    }
+    return rows.map((row, idx) => ({
+      ...row,
+      stepRate: idx === 0 ? null : rows[idx - 1].count > 0 ? row.count / rows[idx - 1].count : null,
+      costPer: totalSpend > 0 && row.count > 0 ? totalSpend / row.count : null,
+    }));
+  }, [data.totals, hasNomus, totalLeads, totalOrders, totalSpend]);
+
+  const maxFunnel = funnelStages[0]?.count || 1;
+  const maxChannelRev = Math.max(...(data.channels ?? []).map((c) => c.revenue), 1);
+
+  const allCampaigns = media?.campaigns ?? [];
+  const filteredCampaigns =
+    platformFilter === "todas" ? allCampaigns : allCampaigns.filter((c) => c.platform === platformFilter);
+  const maxCampSpend = Math.max(...filteredCampaigns.map((c) => c.spend), 1);
+  const avgPaidCpl = cplReal;
+
+  const scatterPoints = useMemo(
+    () =>
+      filteredCampaigns
+        .filter((c) => c.cpl !== null && c.impressions > 0)
+        .map((c) => {
+          const yVal = c.crm_orders && c.crm_leads ? c.crm_orders / c.crm_leads : c.ctr;
+          return {
+            id: c.campaign_id,
+            label: c.campaign_name.split("|").pop()?.trim() || c.campaign_name,
+            x: c.cpl as number,
+            y: yVal,
+            size: Math.max(c.spend, 1),
+            color: PLATFORM_META[c.platform]?.color ?? "var(--uv-series-neutral)",
+            tooltip: (
+              <>
+                <div className="uvTooltipTitle">{c.campaign_name}</div>
+                <div className="uvTooltipRow"><span /><span>Investimento</span><strong>{fmtBRL(c.spend)}</strong></div>
+                <div className="uvTooltipRow"><span /><span>CPL</span><strong>{fmtBRL(c.cpl as number)}</strong></div>
+                <div className="uvTooltipRow"><span /><span>Cliques / CTR</span><strong>{fmtInt(c.clicks)} · {fmtPct(c.ctr, 2)}</strong></div>
+                <div className="uvTooltipRow"><span /><span>Conversões</span><strong>{fmtInt(c.leads)}</strong></div>
+              </>
+            ),
+          };
+        }),
+    [filteredCampaigns],
+  );
+
+  const creatives = useMemo(() => {
+    const raw = media?.creatives ?? [];
+    const list = platformFilter === "todas" ? raw : raw.filter((c) => c.platform === platformFilter);
+    return [...list].sort((a, b) => {
+      if (creativeSort === "cpl") return (a.cpl ?? Infinity) - (b.cpl ?? Infinity);
+      if (creativeSort === "leads") return b.leads - a.leads || b.clicks - a.clicks;
+      return b.spend - a.spend;
+    });
+  }, [media?.creatives, platformFilter, creativeSort]);
+  const visibleCreatives = showAllCreatives ? creatives : creatives.slice(0, CREATIVES_COLLAPSED);
+
+  const topProducts = nomus?.top_products ?? [];
+  const maxProdRev = Math.max(...topProducts.map((p) => p.valor_estimado), 1);
+  const segDim = data.dimensions.find((d) => d.key === "segmento");
+  const prodDim = data.dimensions.find((d) => d.key === "produto");
+  const secondaryDim = segDim && segDim.items.length > 0 ? segDim : prodDim;
+  const maxSecondaryCount = Math.max(...(secondaryDim?.items.map((i) => i.count) ?? [0]), 1);
+
+  const ig = media?.instagram;
+  const igEngagementRate = ig && ig.reach > 0 ? ig.engagement_total / ig.reach : null;
+  const rankedDimTabs = RANKED_DIMENSIONS.map((key) => data.dimensions.find((d) => d.key === key)).filter(Boolean) as NonNullable<
+    typeof data.dimensions[number]
+  >[];
+  const currentDim = rankedDimTabs.find((d) => d.key === activeDim) ?? rankedDimTabs[0];
 
   return (
-    <section className="uvCard">
-      <CardTitle
-        title="Brasil por estado"
-        subtitle={
-          layer === "leads"
-            ? `Campo UF preenchido em ${fmtInt(uf?.filled ?? 0)} de ${fmtInt(totals.leads)} leads`
-            : `Campo de representante preenchido em ${fmtInt(totals.leads - totals.without_rep)} de ${fmtInt(totals.leads)} leads`
-        }
-      >
-        <div className="uvSegmented" role="group" aria-label="Camada do mapa">
-          {GEO_LAYERS.map((option) => (
-            <button key={option.id} type="button" className="uvSegmentedBtn" aria-pressed={layer === option.id} onClick={() => setLayer(option.id)}>
-              {option.label}
-            </button>
+    <div className="uvScope" style={{ display: "flex", flexDirection: "column", gap: "var(--uv-gap)" }}>
+      {/* Fontes conectadas */}
+      <Sources data={data} subdomain={subdomain} />
+
+      {mediaErrors.length > 0 && (
+        <div className="uvNotice uvNoticeError" role="alert">
+          <h4><AlertTriangle size={15} /> Falha recente na sincronização de mídia</h4>
+          {mediaErrors.map((err) => (
+            <p key={err.provider}>
+              <strong>{PROVIDER_LABELS[err.provider] ?? err.provider}:</strong> {err.last_error}
+            </p>
           ))}
         </div>
-      </CardTitle>
+      )}
 
-      <div className="uvGeo">
-        <BrazilMap
-          values={leadsByUf}
-          selected={selected}
-          onSelect={setSelected}
-          legendFormat={fmtInt}
-          territories={layer === "reps" && reps.length > 0 ? territories : undefined}
-          ariaLabel={layer === "leads" ? "Mapa do Brasil por leads com UF informada" : "Mapa do Brasil por território de representante"}
-          renderTooltip={(code) => {
-            const owner = territories.owner.get(code);
-            return (
-              <>
-                <div className="uvTooltipTitle">{stateName(code)}</div>
-                <div className="uvTooltipRow"><span /><span>Leads</span><strong>{fmtInt(leadsByUf.get(code) ?? 0)}</strong></div>
-                <div className="uvTooltipRow"><span /><span>Representante</span><strong>{owner?.label ?? "Sem representante"}</strong></div>
-              </>
-            );
-          }}
-        />
+      {/* Indicadores principais */}
+      <section className="uvKpiBand" aria-label="Indicadores principais">
+        <div className="uvHeroTile">
+          <div className="uvTileLabel">{hasNomus ? "Faturamento (Nomus ERP)" : "Valor ganho (Kommo CRM)"}</div>
+          <div className="uvHeroValue">{fmtBRL(hasNomus ? totalRevenue : data.totals.won_value)}</div>
+          <div className="uvTileFoot">
+            {fmtDelta(hasNomus ? totalRevenue : null, nomus?.previous_faturamento_total, "up")}
+            <span>{data.period_days > 0 ? `vs. ${periodLabel} anteriores` : "em todo o histórico"}</span>
+          </div>
+          <dl className="uvHeroFacts">
+            <div>
+              <dt>Pedidos faturados</dt>
+              <dd>{hasNomus ? fmtInt(totalOrders) : fmtInt(data.totals.won)}</dd>
+            </div>
+            <div>
+              <dt>Ticket médio</dt>
+              <dd>{hasNomus && nomus?.ticket_medio ? fmtBRL(nomus.ticket_medio) : "n/d"}</dd>
+            </div>
+            <div>
+              <dt>Conciliação CRM</dt>
+              <dd>{conciliatedPct != null && hasNomus ? fmtPct(conciliatedPct, 0) : "n/d"}</dd>
+            </div>
+          </dl>
+          <Sparkline
+            values={hasAnyRevenueSeries ? timeline.map((b) => b.revenue ?? 0) : timeline.map((b) => b.leads)}
+            label="Evolução no período"
+          />
+        </div>
 
-        <div className="uvGeoSide">
-          {selected ? (
-            <div className="uvStateDetail">
-              <div className="uvStateDetailHead">
-                <div>
-                  <h4>{stateName(selected)}</h4>
-                  <span className={repsInSelected.length ? "" : "uvTextWarn"}>
-                    {repsInSelected.length ? `Representante: ${repsInSelected.map((rep) => rep.label).join(", ")}` : "Nenhum lead daqui com representante"}
+        <div className="uvTile">
+          <div className="uvTileLabel">Investimento em mídia</div>
+          <div className="uvTileValue">{media ? fmtBRL(totalSpend) : "n/d"}</div>
+          <div className="uvTileFoot">
+            {fmtDelta(totalSpend, media?.previous_spend, "up")}
+            <span>
+              Google {fmtBRL(media?.google_ads.spend ?? 0)} · Meta {fmtBRL(media?.meta_ads.spend ?? 0)}
+            </span>
+          </div>
+        </div>
+
+        <div className="uvTile">
+          <div className="uvTileLabel">CAC real</div>
+          <div className="uvTileValue">{cacReal != null ? fmtBRL(cacReal) : "n/d"}</div>
+          <div className="uvTileFoot">
+            <span>{totalOrders > 0 ? `Mídia ÷ ${fmtInt(totalOrders)} pedidos Nomus` : "Aguardando pedidos e mídia"}</span>
+          </div>
+        </div>
+
+        <div className="uvTile">
+          <div className="uvTileLabel">ROAS real</div>
+          <div className="uvTileValue">{roasReal != null ? fmtRoas(roasReal) : "n/d"}</div>
+          <div className="uvTileFoot">
+            <span>{totalSpend > 0 ? "Faturamento Nomus ÷ investimento" : "Sem investimento sincronizado"}</span>
+          </div>
+        </div>
+
+        <div className="uvTile">
+          <div className="uvTileLabel">Leads (Kommo CRM)</div>
+          <div className="uvTileValue">{fmtInt(totalLeads)}</div>
+          <div className="uvTileFoot">
+            {fmtDelta(totalLeads, data.totals.leads_previous, "up")}
+            <span>{cplReal != null ? `CPL real: ${fmtBRL(cplReal)}` : `${fmtInt(data.totals.leads_all_time)} no histórico`}</span>
+          </div>
+        </div>
+
+        <div className="uvTile">
+          <div className="uvTileLabel">Lead em pedido</div>
+          <div className="uvTileValue">{leadToOrderRate != null ? fmtPct(leadToOrderRate) : "n/d"}</div>
+          <div className="uvTileFoot">
+            <span>
+              {data.totals.avg_cycle_days != null
+                ? `Ciclo médio CRM: ${data.totals.avg_cycle_days.toLocaleString("pt-BR")} dias`
+                : `${fmtInt(data.totals.with_visit)} com visita`}
+            </span>
+          </div>
+        </div>
+
+        <div className="uvTile">
+          <div className="uvTileLabel">Propostas em aberto</div>
+          <div className="uvTileValue">{data.totals.open_value > 0 ? fmtCompactBRL(data.totals.open_value) : fmtInt(data.totals.open)}</div>
+          <div className="uvTileFoot">
+            <span>
+              {fmtInt(data.totals.open)} em aberto · {fmtInt(data.totals.with_visit)} visitas
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Leituras do período (geradas exclusivamente sobre os dados reais) */}
+      {(data.insights?.length ?? 0) > 0 && (
+        <section className="uvInsights" aria-label="Leituras do período">
+          <h3 className="uvInsightsTitle">Leituras do período</h3>
+          <div className="uvInsightsGrid">
+            {data.insights!.map((insight) => {
+              const tone = INSIGHT_TONE[insight.tone] ?? INSIGHT_TONE.destaque;
+              return (
+                <article key={insight.id} className={`uvInsight uvInsight-${insight.tone}`}>
+                  <span className="uvInsightTone">
+                    {tone.icon}
+                    {tone.label}
                   </span>
-                </div>
-                <button type="button" className="uvBtnGhost" onClick={() => setSelected(null)}>Ver Brasil</button>
-              </div>
-              <dl className="uvStatGrid">
-                <div><dt>Leads no período</dt><dd>{fmtInt(leadsByUf.get(selected) ?? 0)}</dd></div>
-                <div><dt>Participação</dt><dd>{uf?.filled ? fmtPct((leadsByUf.get(selected) ?? 0) / uf.filled, 0) : "n/d"}</dd></div>
-              </dl>
-            </div>
-          ) : layer === "leads" ? (
-            ranking.length === 0 ? (
-              <div className="uvGeoEmpty">
-                <strong>Mapa pronto, sem lead com estado ainda</strong>
-                <p>Cada estado se pinta conforme os leads chegam com o campo UF preenchido no Kommo. O formulário do site e o atendimento devem gravar a UF já na entrada.</p>
-              </div>
-            ) : (
-              <>
-                <div className="uvSideTitle">Estados com mais leads</div>
-                <ul className="uvBarList">
-                  {ranking.map(([code, count]) => (
-                    <li key={code}>
-                      <button type="button" className="uvBarListRow" onClick={() => setSelected(code)}>
-                        <span className="uvBarListName">{stateName(code)}</span>
-                        <span className="uvBarListTrack">
-                          <span className="uvInlineBar" style={{ width: `${Math.max((count / rankingMax) * 100, 2)}%`, background: "var(--uv-accent)" }} />
-                        </span>
-                        <span className="uvBarListValue">{fmtInt(count)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )
-          ) : reps.length === 0 ? (
-            <div className="uvGeoEmpty">
-              <strong>Território dos representantes ainda vazio</strong>
-              <p>
-                O território sai dos próprios leads: cada lead com "Região/Representante indicado" e UF preenchidos pinta o estado com a cor do
-                representante. A lista oficial de representantes ainda está sendo confirmada com a Univet.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="uvSideTitle">Estados atendidos por representante</div>
-              <ul className="uvRepKeys">
-                {reps.map((rep) => (
-                  <li key={rep.label}>
-                    <i style={{ background: rep.color }} aria-hidden="true" />
-                    <strong>{rep.label}</strong>
-                    <span>{Array.from(rep.byUf.keys()).join(", ") || "sem UF nos leads"}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      </div>
-
-      {reps.length > 0 && (
-        <div className="uvTableWrap">
-          <table className="uvTable">
-            <thead>
-              <tr>
-                <th>Representante</th>
-                <th>Estados</th>
-                <th className="uvNum">Leads</th>
-                <th className="uvNum">Em aberto</th>
-                <th className="uvNum">Parados +{data.stale_after_days}d</th>
-                <th className="uvNum">Ganhos</th>
-                <th className="uvNum">Valor ganho</th>
-                <th className="uvNum">Perdidos</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reps.map((rep) => (
-                <tr key={rep.label} className={selected && rep.byUf.has(selected) ? "uvRowActive" : ""}>
-                  <td><strong>{rep.label}</strong></td>
-                  <td>{Array.from(rep.byUf.keys()).join(", ") || "n/d"}</td>
-                  <td className="uvNum">{fmtInt(rep.leads)}</td>
-                  <td className="uvNum">{fmtInt(rep.open)}</td>
-                  <td className={`uvNum ${rep.stale_open > 0 ? "uvTextWarn" : ""}`}>{fmtInt(rep.stale_open)}</td>
-                  <td className="uvNum">{fmtInt(rep.won)}</td>
-                  <td className="uvNum"><strong>{rep.won_value > 0 ? fmtBRL(rep.won_value) : "n/d"}</strong></td>
-                  <td className="uvNum">{fmtInt(rep.lost)}</td>
-                </tr>
-              ))}
-              <tr className="uvRowMuted">
-                <td><strong>Sem representante</strong></td>
-                <td>Campo vazio no Kommo</td>
-                <td className="uvNum">{fmtInt(totals.without_rep)}</td>
-                <td className="uvNum" colSpan={5} />
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-export function KommoDashboardBody({ data, subdomain }: { data: KommoDashboard; subdomain: string | null }) {
-  const [hoverBucket, setHoverBucket] = useState<number | null>(null);
-  const { totals } = data;
-  const nomus = data.nomus;
-  const media = data.media;
-  const delta = totals.leads_previous ? (totals.leads - totals.leads_previous) / totals.leads_previous : null;
-  const dimension = (key: string) => data.dimensions.find((d) => d.key === key);
-  const lossField = dimension("motivo_perda");
-  // Motivo de perda nativo do Kommo quando existir; senão, o campo personalizado.
-  const losses = data.loss_reasons.length > 0 ? data.loss_reasons : lossField?.items ?? [];
-  const mainPipeline = data.pipelines[0];
-  const stageMax = Math.max(...(mainPipeline?.stages.map((s) => s.count) ?? [0]), 1);
-  const periodCaption = data.period_days === 0 ? "em todo o histórico" : `nos últimos ${data.period_days} dias`;
-  const noLeads = totals.leads === 0;
-
-  return (
-    <>
-      <Sources subdomain={subdomain} nomusConfigured={Boolean(nomus?.configured)} media={media} />
-
-      <div className="uvKpiRow">
-        <Tile label="Leads criados" value={fmtInt(totals.leads)} delta={delta} caption={data.period_days === 0 ? `${fmtInt(totals.leads_all_time)} na conta` : "vs. período anterior"} />
-        <Tile
-          label="Em atendimento"
-          value={fmtInt(totals.open)}
-          caption={
-            totals.stale_open > 0
-              ? `${fmtInt(totals.stale_open)} sem movimento há mais de ${data.stale_after_days} dias`
-              : totals.open_value > 0
-                ? `${fmtBRL(totals.open_value)} em valor informado`
-                : "nenhum parado no momento"
-          }
-        />
-        <Tile label="Vendas ganhas (CRM)" value={fmtInt(totals.won)} caption={totals.won > 0 ? fmtBRL(totals.won_value) : "nenhum negócio marcado como ganho"} />
-        <Tile label="Vendas perdidas" value={fmtInt(totals.lost)} caption={totals.leads > 0 ? `${fmtPct(totals.lost / totals.leads)} dos leads do período` : "sem leads no período"} />
-        <Tile label="Com visita agendada" value={fmtInt(totals.with_visit)} caption="campo de data de visita preenchido" />
-      </div>
-
-      {nomus && nomus.configured && (
-        <div className="uvKpiRow" style={{ marginTop: 12 }}>
-          <Tile
-            label="Faturamento Real (Nomus ERP)"
-            value={fmtBRL(nomus.faturamento_total)}
-            caption={`${fmtInt(nomus.pedidos_count)} pedidos faturados emitidos`}
-          />
-          <Tile
-            label="Ticket Médio Faturado"
-            value={fmtBRL(nomus.ticket_medio)}
-            caption="Média real por pedido no Nomus"
-          />
-          <Tile
-            label="Consultores Ativos (ERP)"
-            value={fmtInt(nomus.representantes_count)}
-            caption="Vendedores e representantes com faturamento"
-          />
-          <Tile
-            label="Conversão Global ERP"
-            value={totals.leads > 0 ? fmtPct(nomus.pedidos_count / totals.leads, 1) : "n/d"}
-            caption="Pedidos Nomus / Leads Kommo"
-          />
-        </div>
-      )}
-
-      {noLeads && (
-        <div className="uvNotice">
-          {totals.leads_all_time === 0 ? (
-            <>
-              <h4>Pronto para receber os primeiros leads</h4>
-              <p>A base do Kommo foi zerada para recomeçar com a captação nova. Funil, mapa e rankings abaixo se preenchem sozinhos conforme os leads entram.</p>
-            </>
-          ) : (
-            <>
-              <h4>Nenhum lead criado {periodCaption}</h4>
-              <p>O último lead da conta entrou em {formatDateTime(totals.last_lead_at)}. Escolha "Todo o histórico" para ver a base completa.</p>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="uvRow uvRow-7-5">
-        <section className="uvCard">
-          <CardTitle title="Leads criados no tempo" subtitle={`Data de criação do negócio no Kommo, ${periodCaption}`} />
-          {noLeads ? (
-            <p className="uvEmpty uvEmptyFill">A linha do tempo começa no primeiro lead criado.</p>
-          ) : (
-            <StackedColumns
-              data={data.timeline.map((bucket) => ({ label: bucket.label, rangeLabel: bucket.range_label, values: [bucket.leads] }))}
-              series={[{ label: "Leads criados", color: "var(--uv-accent)" }]}
-              height={240}
-              format={fmtInt}
-              axisFormat={fmtInt}
-              hoverIndex={hoverBucket}
-              onHover={setHoverBucket}
-              ariaLabel="Leads criados por intervalo"
-            />
-          )}
-        </section>
-
-        <section className="uvCard">
-          <CardTitle title={mainPipeline ? mainPipeline.name : "Funil"} subtitle="Etapa em que cada lead do período está agora" />
-          {mainPipeline ? (
-            <ol className="uvFunnel">
-              {mainPipeline.stages.map((stage) => (
-                <li key={stage.id} className="uvFunnelRow">
-                  <div className="uvFunnelLabel">
-                    <strong>{stage.name}</strong>
-                    <span>{stage.kind === "won" ? "ganho" : stage.kind === "lost" ? "perdido" : "em aberto"}</span>
+                  <h4>{insight.title}</h4>
+                  <p>{insight.body}</p>
+                  <div className="uvInsightMetric">
+                    <strong>{insight.metric}</strong>
+                    <span>{insight.metric_label}</span>
                   </div>
-                  <div className="uvFunnelBarCell">
-                    <span
-                      className="uvInlineBar"
-                      style={{
-                        width: `${stage.count > 0 ? Math.max((stage.count / stageMax) * 100, 2) : 0}%`,
-                        background: stage.kind === "lost" ? "var(--uv-critical)" : "var(--uv-accent)",
-                      }}
-                    />
-                    <span className="uvFunnelCount">{fmtInt(stage.count)}</span>
-                  </div>
-                  <div className="uvFunnelCost">{totals.leads > 0 ? fmtPct(stage.count / totals.leads, 0) : "n/d"}</div>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="uvEmpty">Nenhum funil encontrado na conta.</p>
-          )}
-          {data.pipelines.length > 1 && (
-            <p className="uvChartNote">
-              Outros funis com leads: {data.pipelines.slice(1).map((p) => `${p.name} (${fmtInt(p.leads)})`).join(", ")}.
-            </p>
-          )}
-        </section>
-      </div>
-
-      <GeographyCard data={data} />
-
-      {nomus && nomus.reps && nomus.reps.length > 0 && (
-        <section className="uvCard" style={{ marginTop: 16 }}>
-          <CardTitle
-            title="Vendas por Consultor & Representante (Nomus ERP)"
-            subtitle="Faturamento e pedidos oficiais emitidos na Univet"
-          />
-          <div className="uvTableWrap">
-            <table className="uvTable">
-              <thead>
-                <tr>
-                  <th>Consultor / Representante</th>
-                  <th>Praça / Território Oficial</th>
-                  <th className="uvNum">Pedidos</th>
-                  <th className="uvNum">Faturamento Faturado</th>
-                  <th className="uvNum">Participação</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nomus.reps.map((rep) => (
-                  <tr key={rep.label}>
-                    <td><strong>{rep.label}</strong></td>
-                    <td>
-                      <span className="uvChip" style={{ fontSize: 11, background: "rgba(39, 174, 130, 0.12)", color: "var(--uv-accent-ink)", border: "1px solid rgba(39, 174, 130, 0.25)" }}>
-                        {rep.territorio || "Território Nacional / Matriz"}
-                      </span>
-                    </td>
-                    <td className="uvNum">{fmtInt(rep.pedidos)}</td>
-                    <td className="uvNum"><strong>{fmtBRL(rep.faturamento)}</strong></td>
-                    <td className="uvNum">{fmtPct(rep.share, 1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </article>
+              );
+            })}
           </div>
         </section>
       )}
 
-      {nomus && nomus.top_products && nomus.top_products.length > 0 && (
-        <section className="uvCard" style={{ marginTop: 16 }}>
-          <CardTitle
-            title="Mix de Faturamento & Produtos (Nomus ERP)"
-            subtitle="Itens e produtos mais faturados no sistema de gestão"
-          />
-          <ul className="uvBarList uvBarListStatic">
-            {nomus.top_products.slice(0, 8).map((item) => {
-              const maxUnits = nomus.top_products[0]?.quantidade || 1;
+      {/* Evolução + Funil */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader title="Receita faturada + investimento em mídia" subtitle="Evolução cruzada de faturamento Nomus e investimento pago no período">
+            <ul className="uvLegend">
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-1)" }} />Receita conciliada CRM</li>
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-2)" }} />Venda direta Nomus</li>
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-3)" }} />Investimento em mídia</li>
+            </ul>
+          </CardHeader>
+          {timeline.length === 0 ? (
+            <div className="uvEmpty">Sem registros na linha do tempo para este recorte.</div>
+          ) : (
+            <>
+              {hasAnyRevenueSeries ? (
+                <StackedColumns
+                  data={timeline.map((b) => ({
+                    label: b.label,
+                    rangeLabel: b.range_label,
+                    values: [b.conciliated_revenue ?? 0, b.direct_revenue ?? 0],
+                  }))}
+                  series={[
+                    { label: "Receita conciliada CRM", color: "var(--uv-series-1)" },
+                    { label: "Venda direta Nomus ERP", color: "var(--uv-series-2)" },
+                  ]}
+                  height={210}
+                  format={fmtBRL}
+                  axisFormat={fmtCompactBRL}
+                  hoverIndex={hoverBucket}
+                  onHover={setHoverBucket}
+                  showXAxis={!hasAnySpendSeries}
+                  ariaLabel="Receita faturada por período"
+                />
+              ) : (
+                <StackedColumns
+                  data={timeline.map((b) => ({
+                    label: b.label,
+                    rangeLabel: b.range_label,
+                    values: [b.leads],
+                  }))}
+                  series={[{ label: "Leads no Kommo", color: "var(--uv-series-3)" }]}
+                  height={210}
+                  format={fmtInt}
+                  axisFormat={fmtInt}
+                  hoverIndex={hoverBucket}
+                  onHover={setHoverBucket}
+                  showXAxis={!hasAnySpendSeries}
+                  ariaLabel="Leads captados por período"
+                />
+              )}
+
+              {hasAnySpendSeries && (
+                <>
+                  <div className="uvSubChartTitle">Investimento em mídia (Google Ads + Meta Ads)</div>
+                  <StackedColumns
+                    data={timeline.map((b) => ({
+                      label: b.label,
+                      rangeLabel: b.range_label,
+                      values: [b.google_spend ?? 0, b.meta_spend ?? 0],
+                    }))}
+                    series={[
+                      { label: "Google Ads", color: "var(--uv-series-1)" },
+                      { label: "Meta Ads", color: "var(--uv-series-2)" },
+                    ]}
+                    height={120}
+                    format={fmtBRL}
+                    axisFormat={fmtCompactBRL}
+                    hoverIndex={hoverBucket}
+                    onHover={setHoverBucket}
+                    ariaLabel="Investimento em mídia por período"
+                  />
+                </>
+              )}
+            </>
+          )}
+        </section>
+
+        <section className="uvCard">
+          <CardHeader title="Funil comercial" subtitle="Kommo CRM cruzado com pedidos emitidos no Nomus ERP" />
+          <div className="uvFunnel">
+            {funnelStages.map((stage) => (
+              <div key={stage.id} className="uvFunnelRow">
+                <div className="uvFunnelHead">
+                  <div className="uvFunnelLabel">
+                    <strong>{stage.label}</strong>
+                    <span>{stage.source}</span>
+                  </div>
+                  <span>{stage.stepRate !== null ? `${fmtPct(stage.stepRate)} da etapa anterior` : ""}</span>
+                </div>
+                <div className="uvFunnelBarCell">
+                  <InlineBar
+                    share={stage.count / maxFunnel}
+                    color={stage.id === "orders" ? "var(--uv-series-3)" : "var(--uv-series-1)"}
+                  />
+                  <span className="uvFunnelCount">{fmtInt(stage.count)}</span>
+                  <span className="uvFunnelCost">{stage.costPer != null ? fmtBRL(stage.costPer) : "n/d"}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <dl className="uvFactRow">
+            <div><dt>Parados &gt; {data.stale_after_days}d</dt><dd>{fmtInt(data.totals.stale_open)}</dd></div>
+            <div><dt>Sem consultor</dt><dd>{fmtInt(data.totals.without_rep)}</dd></div>
+            <div><dt>Ganhos CRM</dt><dd>{fmtInt(data.totals.won)}</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      {/* Geografia + Consultores */}
+      <section className="uvCard">
+        <CardHeader
+          title="Onde vendemos e quem atende"
+          subtitle="Mapa geográfico em tempo real (Nomus + Kommo) e carteira unificada de consultores"
+        >
+          <Segmented options={MAP_METRICS} value={mapMetric} onChange={setMapMetric} label="Métrica do mapa" />
+        </CardHeader>
+
+        <div className="uvGeo">
+          <BrazilMap
+            values={mapValues}
+            selected={selectedUf}
+            onSelect={handleSelectUf}
+            legendFormat={activeMapMetric.format}
+            ariaLabel={`Mapa do Brasil por ${activeMapMetric.label}`}
+            renderTooltip={(code) => {
+              const st = stateByCode.get(code);
+              if (!st) return null;
               return (
+                <>
+                  <div className="uvTooltipTitle">{st.name} ({st.uf})</div>
+                  <div className="uvTooltipRow"><span /><span>Faturamento</span><strong>{fmtBRL(st.revenue)}</strong></div>
+                  <div className="uvTooltipRow"><span /><span>Pedidos</span><strong>{fmtInt(st.orders)}</strong></div>
+                  <div className="uvTooltipRow"><span /><span>Leads CRM</span><strong>{fmtInt(st.leads)}</strong></div>
+                  <div className="uvTooltipRow"><span /><span>Consultor</span><strong>{st.rep ?? "Sem consultor no CRM"}</strong></div>
+                </>
+              );
+            }}
+          />
+
+          <div className="uvGeoSide">
+            {selectedState ? (
+              <div className="uvStateDetail">
+                <div className="uvStateDetailHead">
+                  <div>
+                    <h4>{selectedState.name}</h4>
+                    <span>{selectedState.rep ?? "Sem consultor atribuído no CRM"}</span>
+                  </div>
+                  <button type="button" className="uvBtnGhost" onClick={() => handleSelectUf(null)}>
+                    Limpar
+                  </button>
+                </div>
+                <dl className="uvStatGrid">
+                  <div><dt>Faturamento</dt><dd>{fmtBRL(selectedState.revenue)}</dd></div>
+                  <div><dt>Pedidos</dt><dd>{fmtInt(selectedState.orders)}</dd></div>
+                  <div><dt>Leads CRM</dt><dd>{fmtInt(selectedState.leads)}</dd></div>
+                  <div><dt>Conversão</dt><dd>{selectedState.convRate != null ? fmtPct(selectedState.convRate) : "n/d"}</dd></div>
+                  <div><dt>Ticket médio</dt><dd>{selectedState.ticket != null ? fmtBRL(selectedState.ticket) : "n/d"}</dd></div>
+                </dl>
+              </div>
+            ) : (
+              <>
+                <div className="uvSideTitle">Estados com maior volume</div>
+                {topStates.length === 0 ? (
+                  <div className="uvGeoEmpty">
+                    <strong>Sem movimentação por UF</strong>
+                    <p>Nenhum estado com leads ou pedidos neste recorte.</p>
+                  </div>
+                ) : (
+                  <ul className="uvBarList">
+                    {topStates.map((st) => {
+                      const val =
+                        mapMetric === "leads"
+                          ? st.leads
+                          : mapMetric === "orders"
+                            ? st.orders
+                            : mapMetric === "convRate"
+                              ? st.convRate ?? 0
+                              : st.revenue;
+                      const maxVal = Math.max(
+                        ...topStates.map((item) =>
+                          mapMetric === "leads"
+                            ? item.leads
+                            : mapMetric === "orders"
+                              ? item.orders
+                              : mapMetric === "convRate"
+                                ? item.convRate ?? 0
+                                : item.revenue,
+                        ),
+                        1,
+                      );
+                      return (
+                        <li key={st.uf}>
+                          <button
+                            type="button"
+                            className="uvBarListRow"
+                            onClick={() => handleSelectUf(st.uf)}
+                            aria-pressed={selectedUf === st.uf}
+                          >
+                            <span className="uvBarListName">
+                              {st.uf} · {st.name}
+                              <em>{st.orders} pedidos · {st.leads} leads</em>
+                            </span>
+                            <span className="uvBarListTrack"><InlineBar share={val / maxVal} /></span>
+                            <span className="uvBarListValue">{activeMapMetric.format(val)}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="uvTableWrap">
+          <table className="uvTable">
+            <thead>
+              <tr>
+                <th>Consultor / representante</th>
+                <th className="uvNum">Leads CRM</th>
+                <th className="uvNum">Pedidos Nomus</th>
+                <th className="uvNum">Faturamento</th>
+                <th className="uvNum">Conversão</th>
+                <th className="uvNum">Parados &gt; {data.stale_after_days}d</th>
+              </tr>
+            </thead>
+            <tbody>
+              {unifiedReps.map((rep) => {
+                const conv = rep.leads > 0 && rep.orders > 0 ? rep.orders / rep.leads : rep.leads > 0 && rep.wonCrm > 0 ? rep.wonCrm / rep.leads : null;
+                return (
+                  <tr key={rep.name}>
+                    <td>
+                      <span className="uvSwatch uvSwatchDot" style={{ background: rep.color }} />
+                      <strong>{rep.name}</strong>
+                      <span className="uvCellSub">{rep.territory}</span>
+                    </td>
+                    <td className="uvNum">{fmtInt(rep.leads)}</td>
+                    <td className="uvNum">{fmtInt(rep.orders)}</td>
+                    <td className="uvNum"><strong>{rep.revenue > 0 ? fmtBRL(rep.revenue) : "n/d"}</strong></td>
+                    <td className="uvNum">{conv != null ? fmtPct(conv) : "n/d"}</td>
+                    <td className="uvNum">
+                      <span className={rep.staleOpen > 5 ? "uvTextWarn" : ""}>{fmtInt(rep.staleOpen)}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {unifiedReps.length === 0 && (
+                <tr>
+                  <td colSpan={6}>Nenhum consultor atribuído neste recorte.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Canais de aquisição + Dispersão de campanhas */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader title="Canais de aquisição" subtitle="Origem real no Kommo CRM triangulada com pedidos do Nomus e mídia" />
+          <div className="uvTableWrap">
+            <table className="uvTable">
+              <thead>
+                <tr>
+                  <th>Canal</th>
+                  <th className="uvNum">Leads</th>
+                  <th className="uvNum">Pedidos</th>
+                  <th>Receita</th>
+                  <th className="uvNum">CAC</th>
+                  <th className="uvNum">ROAS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(data.channels ?? []).map((ch) => (
+                  <tr key={ch.id}>
+                    <td>
+                      <span className="uvSwatch" style={{ background: CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)" }} />
+                      {ch.label}
+                    </td>
+                    <td className="uvNum">{fmtInt(ch.leads)}</td>
+                    <td className="uvNum">{fmtInt(ch.orders)}</td>
+                    <td>
+                      <span className="uvBarCell">
+                        <span className="uvBarCellTrack">
+                          <InlineBar share={ch.revenue / maxChannelRev} color={CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)"} />
+                        </span>
+                        <strong>{fmtBRL(ch.revenue)}</strong>
+                      </span>
+                    </td>
+                    <td className="uvNum">{ch.spend > 0 ? (ch.cac != null ? fmtBRL(ch.cac) : "sem pedido") : "sem mídia"}</td>
+                    <td className="uvNum">{ch.spend > 0 && ch.roas != null ? fmtRoas(ch.roas) : "n/d"}</td>
+                  </tr>
+                ))}
+                {(data.channels?.length ?? 0) === 0 && (
+                  <tr>
+                    <td colSpan={6}>Sem dados de canais para este recorte.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="uvCard">
+          <CardHeader title="Dispersão das campanhas" subtitle="Custo por lead vs. CTR ou taxa de conversão real por campanha">
+            <ul className="uvLegend">
+              {(Object.keys(PLATFORM_META) as ("google_ads" | "meta_ads")[]).map((id) => (
+                <li key={id}>
+                  <span className="uvSwatch uvSwatchDot" style={{ background: PLATFORM_META[id].color }} />
+                  {PLATFORM_META[id].label}
+                </li>
+              ))}
+            </ul>
+          </CardHeader>
+          {scatterPoints.length > 0 ? (
+            <ScatterPlot
+              points={scatterPoints}
+              height={300}
+              xLabel="Custo por lead (CPL)"
+              yLabel="Eficiência (CTR / Conv.)"
+              xFormat={(v) => (v === 0 ? "0" : fmtBRL(v))}
+              yFormat={(v) => fmtPct(v, 1)}
+              xRef={avgPaidCpl}
+              yRef={media && media.total_impressions > 0 ? media.total_clicks / media.total_impressions : null}
+              ariaLabel="Dispersão de campanhas por CPL e eficiência"
+            />
+          ) : (
+            <div className="uvEmpty">Sem campanhas com leads reportados para plotar neste recorte.</div>
+          )}
+          <p className="uvChartNote">Tamanho do círculo proporcional ao investimento da campanha.</p>
+        </section>
+      </div>
+
+      {/* Campanhas e segmentações */}
+      <section className="uvCard">
+        <CardHeader title="Campanhas e segmentações" subtitle="Dados sincronizados de Google Ads e Meta Ads cruzados com UTMs no Kommo">
+          <Segmented options={PLATFORM_OPTIONS} value={platformFilter} onChange={setPlatformFilter} label="Plataforma" />
+        </CardHeader>
+        <div className="uvTableWrap">
+          <table className="uvTable">
+            <thead>
+              <tr>
+                <th>Campanha</th>
+                <th>Investimento</th>
+                <th className="uvNum">Cliques · CTR</th>
+                <th className="uvNum">Leads (Plat.)</th>
+                <th className="uvNum">CPL</th>
+                <th className="uvNum">Pedidos Nomus (UTM)</th>
+                <th className="uvNum">Receita (UTM)</th>
+                <th>Leitura</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredCampaigns.map((c) => {
+                const pMeta = PLATFORM_META[c.platform] ?? { label: c.platform, color: "var(--uv-series-neutral)" };
+                const verdict = campaignVerdict(c, avgPaidCpl);
+                const crmOrders = c.crm_orders ?? 0;
+                const crmRev = c.crm_revenue ?? 0;
+                return (
+                  <tr key={`${c.platform}-${c.campaign_id}`}>
+                    <td>
+                      <strong>{c.campaign_name}</strong>
+                      <span className="uvCellSub">
+                        <span className="uvSwatch uvSwatchDot" style={{ background: pMeta.color }} />
+                        {pMeta.label}
+                        {(c.crm_leads ?? 0) > 0 ? ` · ${c.crm_leads} no CRM` : ""}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="uvBarCell">
+                        <span className="uvBarCellTrack"><InlineBar share={c.spend / maxCampSpend} color="var(--uv-series-neutral)" /></span>
+                        <strong>{fmtBRL(c.spend)}</strong>
+                      </span>
+                    </td>
+                    <td className="uvNum">{fmtInt(c.clicks)} · {fmtPct(c.ctr, 2)}</td>
+                    <td className="uvNum">{fmtInt(c.leads)}</td>
+                    <td className="uvNum">{c.cpl != null ? fmtBRL(c.cpl) : "n/d"}</td>
+                    <td className="uvNum">{crmOrders > 0 ? fmtInt(crmOrders) : "n/d"}</td>
+                    <td className="uvNum">{crmRev > 0 ? fmtBRL(crmRev) : "n/d"}</td>
+                    <td>
+                      <span className={`uvVerdict ${verdict.className}`}>
+                        {verdict.icon}
+                        {verdict.label}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredCampaigns.length === 0 && (
+                <tr>
+                  <td colSpan={8}>Nenhuma campanha sincronizada para este filtro neste período.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Criativos em veiculação */}
+      <section className="uvCard">
+        <CardHeader title="Criativos em veiculação" subtitle="Anúncios individuais do Meta Ads e Google Ads sincronizados pelo Bioma Worker (últimos 90d)">
+          <div className="uvControlGroup">
+            <Segmented options={PLATFORM_OPTIONS} value={platformFilter} onChange={setPlatformFilter} label="Plataforma dos criativos" />
+            <Segmented options={CREATIVE_SORTS} value={creativeSort} onChange={setCreativeSort} label="Ordenação dos criativos" />
+          </div>
+        </CardHeader>
+        {visibleCreatives.length > 0 ? (
+          <>
+            <div className="uvCreativeGrid">
+              {visibleCreatives.map((creative) => (
+                <CreativeCard key={`${creative.platform}-${creative.ad_id}`} creative={creative} />
+              ))}
+            </div>
+            {creatives.length > CREATIVES_COLLAPSED && (
+              <button
+                type="button"
+                className="uvBtnGhost uvShowMore"
+                aria-expanded={showAllCreatives}
+                onClick={() => setShowAllCreatives((open) => !open)}
+              >
+                {showAllCreatives ? "Mostrar menos" : `Ver todos os ${creatives.length} criativos`}
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="uvEmpty">
+            Criativos ainda não sincronizados. Eles aparecem automaticamente após a próxima rodada do worker de mídia.
+          </div>
+        )}
+      </section>
+
+      {/* Produtos e Segmentos */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader title="Produtos mais vendidos" subtitle="Pedidos faturados no Nomus ERP por receita" />
+          {topProducts.length > 0 ? (
+            <ul className="uvProductList">
+              {topProducts.map((product) => {
+                const share = totalRevenue > 0 ? product.valor_estimado / totalRevenue : 0;
+                const avgUnit = product.quantidade > 0 ? product.valor_estimado / product.quantidade : 0;
+                return (
+                  <li key={product.label}>
+                    <div className="uvProductHead">
+                      <span><strong>{product.label}</strong></span>
+                      <strong>{fmtBRL(product.valor_estimado)}</strong>
+                    </div>
+                    <div className="uvProductBar"><InlineBar share={product.valor_estimado / maxProdRev} /></div>
+                    <div className="uvProductMeta">
+                      <span>{fmtInt(product.quantidade)} unid.</span>
+                      <span>Valor médio {fmtBRL(avgUnit)}</span>
+                      <span>{fmtPct(share, 0)} da receita</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="uvEmpty">Nenhum produto faturado registrado no Nomus ERP para este período.</div>
+          )}
+        </section>
+
+        <section className="uvCard">
+          <CardHeader title={secondaryDim?.label ?? "Segmentos no CRM"} subtitle="Informação preenchida no Kommo CRM neste recorte" />
+          {(secondaryDim?.items.length ?? 0) > 0 ? (
+            <ul className="uvBarList uvBarListStatic">
+              {secondaryDim!.items.slice(0, 7).map((item) => (
                 <li key={item.label} className="uvBarListRow">
-                  <span className="uvBarListName">{item.label}</span>
-                  <span className="uvBarListTrack">
-                    <span
-                      className="uvInlineBar"
-                      style={{
-                        width: `${Math.max((item.quantidade / maxUnits) * 100, 3)}%`,
-                        background: "var(--uv-series-2)",
-                      }}
-                    />
+                  <span className="uvBarListName">
+                    {item.label}
+                    <em>{fmtPct(item.share, 0)} do preenchido</em>
                   </span>
-                  <span className="uvBarListValue">
-                    {fmtInt(item.quantidade)} un. {item.valor_estimado > 0 ? `· ${fmtBRL(item.valor_estimado)}` : ""}
+                  <span className="uvBarListTrack"><InlineBar share={item.count / maxSecondaryCount} /></span>
+                  <span className="uvBarListValue">{fmtInt(item.count)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="uvEmpty">Sem registros preenchidos para este campo no Kommo CRM.</div>
+          )}
+        </section>
+      </div>
+
+      {/* Perdas e Instagram */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader title="Por que perdemos oportunidades" subtitle={`${fmtInt(data.totals.lost)} negociações perdidas no Kommo neste recorte`} />
+          {data.loss_reasons.length > 0 ? (
+            <ul className="uvLossList">
+              {data.loss_reasons.slice(0, 6).map((loss) => (
+                <li key={loss.label}>
+                  <div className="uvLossHead">
+                    <strong>{loss.label}</strong>
+                    <span>{fmtPct(loss.share, 0)} · {fmtInt(loss.count)} perdas</span>
+                  </div>
+                  <div className="uvLossBar">
+                    <InlineBar share={loss.share / (data.loss_reasons[0]?.share || 1)} color="var(--uv-critical)" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="uvEmpty">Nenhuma perda com motivo preenchido neste recorte.</div>
+          )}
+        </section>
+
+        <section className="uvCard">
+          <CardHeader title="Instagram Orgânico" subtitle={ig?.username ? `@${ig.username} · métricas da Graph API` : "Monitoramento orgânico do perfil"}>
+            <span className="uvTag"><Instagram size={13} /> {fmtInt(ig?.posts_count ?? 0)} posts</span>
+          </CardHeader>
+          <dl className="uvStatGrid">
+            <div><dt>Seguidores</dt><dd>{ig?.followers_count != null ? fmtInt(ig.followers_count) : "n/d"}</dd></div>
+            <div><dt>Alcance (posts)</dt><dd>{fmtInt(ig?.reach ?? 0)}</dd></div>
+            <div><dt>Engajamento</dt><dd>{igEngagementRate != null ? fmtPct(igEngagementRate) : "n/d"}</dd></div>
+            <div><dt>Visitas ao perfil (28d)</dt><dd>{ig?.profile_views != null ? fmtInt(ig.profile_views) : "n/d"}</dd></div>
+            <div><dt>Cliques no link (28d)</dt><dd>{ig?.website_clicks != null ? fmtInt(ig.website_clicks) : "n/d"}</dd></div>
+          </dl>
+          {(ig?.reach_series?.length ?? 0) >= 2 && (
+            <Sparkline values={ig!.reach_series!} label="Evolução do alcance orgânico no período" />
+          )}
+          <div className="uvSideTitle">Conteúdos de maior alcance</div>
+          {(ig?.top_posts.length ?? 0) > 0 ? (
+            <ul className="uvPostList">
+              {ig!.top_posts.slice(0, 4).map((post) => (
+                <li key={post.ig_media_id}>
+                  <span>
+                    <strong>
+                      {post.permalink ? (
+                        <a href={post.permalink} target="_blank" rel="noreferrer" className="uvLink">
+                          {post.caption || `Post ${post.ig_media_id}`}
+                        </a>
+                      ) : (
+                        post.caption || `Post ${post.ig_media_id}`
+                      )}
+                    </strong>
+                    <em>{post.media_type}</em>
+                  </span>
+                  <span className="uvPostStats">{fmtInt(post.reach)} alcance · {fmtInt(post.saved)} salvos</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="uvEmpty">Nenhuma publicação sincronizada para este recorte.</div>
+          )}
+        </section>
+      </div>
+
+      {/* Governança CRM: Qualidade do cadastro + Rankings detalhados */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader title="Qualidade do cadastro" subtitle="Quanto dos campos obrigatórios está preenchido nos leads do período" />
+          <ul style={{ display: "flex", flexDirection: "column" }}>
+            {data.quality.map((row) => {
+              const rate = row.total > 0 ? row.filled / row.total : 0;
+              const low = rate < 0.5;
+              return (
+                <li key={row.key} className="uvQualityRow">
+                  <span>{row.label}</span>
+                  <InlineBar share={rate} color={low ? "var(--uv-warning)" : "var(--uv-accent)"} />
+                  <span>
+                    <strong>{fmtPct(rate, 0)}</strong> · {fmtInt(row.filled)}/{fmtInt(row.total)}
                   </span>
                 </li>
               );
             })}
           </ul>
         </section>
-      )}
 
-      {media && (
-        <section className="uvCard" style={{ marginTop: 16 }}>
-          <CardTitle
-            title="Mídia Paga & Instagram Orgânico"
-            subtitle={`Google Ads, Meta Ads e Instagram sincronizados pelo Bioma Worker (${periodCaption})`}
-          />
-
-          {media.sources.some((s) => s.connected && s.last_error) && (
-            <div className="uvNotice uvNoticeError" role="alert" style={{ marginBottom: 14 }}>
-              <h4><AlertTriangle size={15} /> Falha recente na sincronização de mídia</h4>
-              <p>
-                {media.sources
-                  .filter((s) => s.connected && s.last_error)
-                  .map((s) => `${s.provider}: ${s.last_error}`)
-                  .join(" | ")}
-              </p>
-            </div>
-          )}
-
-          <div className="uvKpiRow">
-            <Tile
-              label="Investimento em Mídia"
-              value={fmtBRL(media.total_spend)}
-              caption={`Google ${fmtBRL(media.google_ads.spend)} · Meta ${fmtBRL(media.meta_ads.spend)}`}
-            />
-            <Tile
-              label="Cliques & CTR"
-              value={fmtInt(media.total_clicks)}
-              caption={media.total_impressions > 0 ? `${fmtPct(media.total_clicks / media.total_impressions, 2)} · ${fmtInt(media.total_impressions)} imp.` : "aguardando dados"}
-            />
-            <Tile
-              label="CPL (Mídia ÷ Leads CRM)"
-              value={media.total_spend > 0 && totals.leads > 0 ? fmtBRL(media.total_spend / totals.leads) : "n/d"}
-              caption={`${fmtInt(media.total_leads)} conversões reportadas nas plataformas`}
-            />
-            <Tile
-              label="ROAS Real (Nomus ÷ Mídia)"
-              value={media.total_spend > 0 && nomus && nomus.faturamento_total > 0 ? `${(nomus.faturamento_total / media.total_spend).toFixed(2)}x` : "n/d"}
-              caption={media.total_spend > 0 && nomus && nomus.pedidos_count > 0 ? `CAC: ${fmtBRL(media.total_spend / nomus.pedidos_count)}` : "cruza mídia com faturamento ERP"}
-            />
-          </div>
-
-          {media.campaigns.length > 0 && (
-            <div className="uvTableWrap" style={{ marginTop: 16 }}>
-              <table className="uvTable">
-                <thead>
-                  <tr>
-                    <th>Campanha</th>
-                    <th>Plataforma</th>
-                    <th className="uvNum">Investimento</th>
-                    <th className="uvNum">Impressões</th>
-                    <th className="uvNum">Cliques</th>
-                    <th className="uvNum">CTR</th>
-                    <th className="uvNum">Leads / Conv.</th>
-                    <th className="uvNum">CPL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {media.campaigns.map((camp) => (
-                    <tr key={`${camp.platform}-${camp.campaign_id}`}>
-                      <td><strong>{camp.campaign_name}</strong></td>
-                      <td>
-                        <span className="uvChip" style={{ fontSize: 11 }}>
-                          {camp.platform === "google_ads" ? "Google Ads" : "Meta Ads"}
-                        </span>
-                      </td>
-                      <td className="uvNum"><strong>{fmtBRL(camp.spend)}</strong></td>
-                      <td className="uvNum">{fmtInt(camp.impressions)}</td>
-                      <td className="uvNum">{fmtInt(camp.clicks)}</td>
-                      <td className="uvNum">{fmtPct(camp.ctr, 2)}</td>
-                      <td className="uvNum">{fmtInt(camp.leads)}</td>
-                      <td className="uvNum">{camp.cpl !== null ? fmtBRL(camp.cpl) : "n/d"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {(media.instagram.posts_count > 0 || media.sources.some((s) => s.provider === "instagram_organic" && s.connected)) && (
-            <div style={{ marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--uv-line)" }}>
-              <div className="uvSideTitle">Instagram Orgânico · {fmtInt(media.instagram.posts_count)} publicações no período</div>
-              <div className="uvKpiRow" style={{ marginTop: 10 }}>
-                <Tile label="Alcance Orgânico" value={fmtInt(media.instagram.reach)} caption="Contas alcançadas" />
-                <Tile label="Views / Impressões" value={fmtInt(media.instagram.views)} caption="Visualizações totais" />
-                <Tile
-                  label="Engajamento Total"
-                  value={fmtInt(media.instagram.engagement_total)}
-                  caption={`${fmtInt(media.instagram.likes)} curtidas · ${fmtInt(media.instagram.comments)} coment.`}
-                />
-                <Tile
-                  label="Salvamentos & Shares"
-                  value={fmtInt(media.instagram.saved + media.instagram.shares)}
-                  caption={`${fmtInt(media.instagram.saved)} salvos · ${fmtInt(media.instagram.shares)} compart.`}
-                />
-              </div>
-              {media.instagram.top_posts.length > 0 && (
-                <div className="uvTableWrap" style={{ marginTop: 12 }}>
-                  <table className="uvTable">
-                    <thead>
-                      <tr>
-                        <th>Publicação</th>
-                        <th>Formato</th>
-                        <th className="uvNum">Alcance</th>
-                        <th className="uvNum">Views</th>
-                        <th className="uvNum">Curtidas</th>
-                        <th className="uvNum">Salvos</th>
-                        <th className="uvNum">Shares</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {media.instagram.top_posts.map((post) => (
-                        <tr key={post.ig_media_id}>
-                          <td>
-                            {post.permalink ? (
-                              <a href={post.permalink} target="_blank" rel="noreferrer" style={{ color: "var(--uv-accent-ink)", textDecoration: "none" }}>
-                                {post.caption || post.ig_media_id}
-                              </a>
-                            ) : (
-                              post.caption || post.ig_media_id
-                            )}
-                          </td>
-                          <td><span className="uvChip" style={{ fontSize: 11 }}>{post.media_type}</span></td>
-                          <td className="uvNum">{fmtInt(post.reach)}</td>
-                          <td className="uvNum">{fmtInt(post.views)}</td>
-                          <td className="uvNum">{fmtInt(post.likes)}</td>
-                          <td className="uvNum">{fmtInt(post.saved)}</td>
-                          <td className="uvNum">{fmtInt(post.shares)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      <div className="uvRow uvRow-7-5">
         <section className="uvCard">
-          <CardTitle title="Qualidade do cadastro" subtitle="Quanto de cada campo está preenchido nos leads do período" />
-          <div>
-            {data.quality.map((field) => {
-              const rate = field.total > 0 ? field.filled / field.total : 0;
-              return (
-                <div key={field.key} className="uvQualityRow">
-                  <strong>{field.label}</strong>
+          <CardHeader title="Rankings do Kommo" subtitle="Distribuição nos campos preenchidos do CRM">
+            {rankedDimTabs.length > 0 && (
+              <Segmented
+                options={rankedDimTabs.map((d) => ({ id: d.key, label: d.label.split(" ")[0] }))}
+                value={currentDim?.key ?? "origem"}
+                onChange={setActiveDim}
+                label="Dimensão do CRM"
+              />
+            )}
+          </CardHeader>
+          {currentDim && currentDim.items.length > 0 ? (
+            <ul className="uvBarList uvBarListStatic">
+              {currentDim.items.slice(0, 7).map((item) => (
+                <li key={item.label} className="uvBarListRow">
+                  <span className="uvBarListName">{item.label}</span>
                   <span className="uvBarListTrack">
-                    <span
-                      className="uvInlineBar"
-                      style={{ width: `${field.filled > 0 ? Math.max(rate * 100, 2) : 0}%`, background: rate < 0.25 ? "var(--uv-warning)" : "var(--uv-accent)" }}
-                    />
+                    <InlineBar share={item.share / (currentDim.items[0]?.share || 1)} />
                   </span>
-                  <span>{field.total > 0 ? `${fmtPct(rate, 0)} · ${fmtInt(field.filled)}` : "n/d"}</span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="uvCard">
-          <CardTitle title="Motivos de perda" subtitle={`${fmtInt(totals.lost)} negócios perdidos no período`} />
-          <RankedList items={losses} color="var(--uv-critical)" emptyText="Nenhuma perda com motivo registrado no período." />
+                  <span className="uvBarListValue">{fmtInt(item.count)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="uvEmpty">Nenhum dado preenchido nesta dimensão.</div>
+          )}
         </section>
       </div>
-
-      <div className="uvCreativeGrid">
-        {RANKED_DIMENSIONS.map((key) => {
-          const dim = dimension(key);
-          if (!dim) return null;
-          return (
-            <section key={key} className="uvCard">
-              <CardTitle title={dim.label} subtitle={`Preenchido em ${fmtInt(dim.filled)} de ${fmtInt(dim.total)} leads`} />
-              <RankedList items={dim.items} emptyText={noLeads ? "Aparece com os primeiros leads." : "Campo vazio em todos os leads do período."} />
-            </section>
-          );
-        })}
-      </div>
-    </>
+    </div>
   );
 }
 
 export function KommoRealDashboard({ organizationId, canSync }: { organizationId: string; canSync: boolean }) {
   const [days, setDays] = useState(0);
-  const query = useKommoDashboard(organizationId, days);
-  const sync = useSyncKommoDashboard();
-  const response = query.data;
-  const syncError = sync.error instanceof Error ? sync.error.message : null;
+  const queryClient = useQueryClient();
 
-  const syncButton = canSync && response?.configured && (
-    <button type="button" className="uvBtnPrimary" disabled={sync.isPending} onClick={() => sync.mutate({ organizationId, days })}>
-      <RefreshCw size={14} className={sync.isPending ? "uvSpin" : undefined} />
-      {sync.isPending ? "Lendo o Kommo..." : "Sincronizar agora"}
-    </button>
-  );
+  const query = useQuery({
+    queryKey: ["kommo-dashboard", organizationId, days],
+    queryFn: () => api.getKommoDashboard(organizationId, days),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: () => api.syncKommoDashboard(organizationId, days),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["kommo-dashboard", organizationId, days], updated);
+      queryClient.invalidateQueries({ queryKey: ["kommo-dashboard", organizationId] });
+    },
+  });
+
+  const response = query.data;
+  const syncError = syncMutation.error instanceof Error ? syncMutation.error.message : null;
 
   return (
-    <div className="uvScope">
-      <div className="uvPanelHeader">
+    <div className="uvScope" style={{ padding: "8px 0 32px", display: "flex", flexDirection: "column", gap: "var(--uv-gap)" }}>
+      <header className="uvPanelHeader">
         <div>
-          <h2 className="uvPanelTitle">Painel de dados reais</h2>
+          <h2 className="uvPanelTitle">Painel executivo · Dados reais</h2>
           <p className="uvPanelSubtitle">
             {response?.fetched_at
-              ? `Lido do Kommo em ${formatDateTime(response.fetched_at)}. Sem estimativa: o que não tem fonte conectada aparece como ausente.`
-              : "Números lidos diretamente do Kommo CRM, sem dados demonstrativos."}
+              ? `Lido do Kommo em ${formatDateTime(response.fetched_at)}. Números diretamente do CRM, ERP e plataformas conectadas.`
+              : "Leitura direta dos dados reais conectados no projeto."}
           </p>
         </div>
-        <div className="uvControlGroup">
+        <div className="uvHeaderActions">
           {response?.dashboard && <PeriodSegmented value={days} onChange={setDays} />}
-          {syncButton}
+          {canSync && response?.configured && (
+            <button
+              type="button"
+              className="uvBtnPrimary"
+              onClick={() => syncMutation.mutate()}
+              disabled={syncMutation.isPending}
+            >
+              <RefreshCw size={14} className={syncMutation.isPending ? "uvSpin" : undefined} />
+              <span>{syncMutation.isPending ? "Lendo Kommo..." : "Sincronizar agora"}</span>
+            </button>
+          )}
         </div>
-      </div>
+      </header>
 
       {syncError && (
         <div className="uvNotice uvNoticeError" role="alert">
