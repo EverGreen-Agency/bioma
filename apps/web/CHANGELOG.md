@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.1](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.13.0...bioma-web-v1.13.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **univet:** spacing, sources layout, Kommo stages and Nomus product names ([bc62de5](https://github.com/EverGreen-Agency/bioma/commit/bc62de5a27edb7b4f843b4b031b824aa38e9a833))
+* **web:** restore Kommo pipeline stages and fix portal CSS spacing ([1fd127f](https://github.com/EverGreen-Agency/bioma/commit/1fd127f1e833ce095f22135f8605a179ea97fd24))
+
 ## [1.13.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.12.0...bioma-web-v1.13.0) (2026-12-03)
 
 
