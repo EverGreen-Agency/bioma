@@ -833,6 +833,8 @@ export type InstagramPostItem = {
   permalink: string | null;
   media_type: string;
   caption: string | null;
+  media_url?: string | null;
+  thumbnail_url?: string | null;
   posted_at: string | null;
   reach: number;
   views: number;

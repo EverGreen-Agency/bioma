@@ -4314,6 +4314,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/bi-ai-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Generate Bi Ai Analysis
+         * @description Analisa todos os conjuntos de dados reais do painel com IA e gera relatório + leituras sugeridas.
+         */
+        post: operations["portal_eg_generate_bi_ai_analysis_portal_api__slug__eg_bi_ai_analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/bi-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Get Bi Settings
+         * @description Retorna funis disponíveis, funis ocultos, leituras manuais e última análise de IA.
+         */
+        get: operations["portal_eg_get_bi_settings_portal_api__slug__eg_bi_settings_get"];
+        /**
+         * Portal Eg Save Bi Settings
+         * @description Salva configurações de exibição (funis ocultos e leituras do período curadas).
+         */
+        put: operations["portal_eg_save_bi_settings_portal_api__slug__eg_bi_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/apply-batch": {
         parameters: {
             query?: never;
@@ -11779,6 +11823,8 @@ export interface components {
             likes: number;
             /** Media Type */
             media_type: string;
+            /** Media Url */
+            media_url?: string | null;
             /** Permalink */
             permalink?: string | null;
             /** Posted At */
@@ -11798,6 +11844,8 @@ export interface components {
              * @default 0
              */
             shares: number;
+            /** Thumbnail Url */
+            thumbnail_url?: string | null;
             /**
              * Views
              * @default 0
@@ -12999,6 +13047,36 @@ export interface components {
             workspace_id: string;
             /** Workspace Name */
             workspace_name: string;
+        };
+        /** ManualInsightItem */
+        ManualInsightItem: {
+            /** Body */
+            body: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Id */
+            id?: string | null;
+            /**
+             * Metric
+             * @default
+             */
+            metric: string;
+            /**
+             * Metric Label
+             * @default
+             */
+            metric_label: string;
+            /** Title */
+            title: string;
+            /**
+             * Tone
+             * @default destaque
+             * @enum {string}
+             */
+            tone: "oportunidade" | "risco" | "destaque";
         };
         /** MarketResearchCreate */
         MarketResearchCreate: {
@@ -14895,6 +14973,32 @@ export interface components {
              * @default 15
              */
             limit: number;
+        };
+        /** PortalBiAiAnalysisIn */
+        PortalBiAiAnalysisIn: {
+            /**
+             * Days
+             * @default 0
+             */
+            days: number;
+            /**
+             * Segment
+             * @default todos
+             */
+            segment: string;
+        };
+        /** PortalBiSettingsIn */
+        PortalBiSettingsIn: {
+            /** Hidden Pipeline Ids */
+            hidden_pipeline_ids?: number[];
+            /**
+             * Insights Mode
+             * @default hybrid
+             * @enum {string}
+             */
+            insights_mode: "hybrid" | "manual_only" | "auto_only";
+            /** Manual Insights */
+            manual_insights?: components["schemas"]["ManualInsightItem"][];
         };
         /** PortalClassificationFeedbackInput */
         PortalClassificationFeedbackInput: {
@@ -29837,6 +29941,119 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_generate_bi_ai_analysis_portal_api__slug__eg_bi_ai_analysis_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBiAiAnalysisIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_get_bi_settings_portal_api__slug__eg_bi_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_save_bi_settings_portal_api__slug__eg_bi_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBiSettingsIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

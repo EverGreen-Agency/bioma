@@ -39,6 +39,13 @@ DIMENSIONS: list[tuple[str, str, tuple[str, ...]]] = [
 
 _VISIT_FIELDS = ("data da visita/agendamento", "data da visita")
 _UTM_FIELDS = {"utm_source": "source", "utm_medium": "medium", "utm_campaign": "campaign"}
+_UTM_CODES = {
+    "UTM_SOURCE": "source",
+    "UTM_MEDIUM": "medium",
+    "UTM_CAMPAIGN": "campaign",
+    "UTM_CONTENT": "content",
+    "UTM_TERM": "term",
+}
 _TIMELINE_BUCKETS = 12
 # Lead em aberto sem nenhuma atualização há mais que isso conta como parado.
 STALE_AFTER_DAYS = 7
@@ -128,6 +135,8 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
             dims.setdefault(_FIELD_TO_DIMENSION[name], []).extend(values)
         elif name in _VISIT_FIELDS:
             has_visit = True
+        elif code in _UTM_CODES:
+            utm[_UTM_CODES[code]] = values[0]
         elif name in _UTM_FIELDS:
             utm[_UTM_FIELDS[name]] = values[0]
         else:

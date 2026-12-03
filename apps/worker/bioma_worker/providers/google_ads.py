@@ -177,7 +177,7 @@ def sync(
         ("client_id", "date", "conversion_action_id"),
         conversions,
     )
-    _sync_ad_creatives(conn, client, endpoint, client_id, date_from, date_to)
+    _sync_ad_creatives(conn, client, endpoint, headers, client_id, date_from, date_to)
     return total
 
 
@@ -194,6 +194,7 @@ def _sync_ad_creatives(
     conn,
     client: GoogleApiClient,
     endpoint: str,
+    headers: dict[str, str],
     client_id: UUID,
     date_from: date,
     date_to: date,
@@ -210,6 +211,7 @@ def _sync_ad_creatives(
             ad_group_ad.ad.responsive_search_ad.descriptions,
             campaign.id,
             campaign.name,
+            campaign.status,
             metrics.impressions,
             metrics.clicks,
             metrics.cost_micros,
@@ -221,7 +223,7 @@ def _sync_ad_creatives(
     """
     try:
         workspace_id = resolve_workspace_id(conn, client_id)
-        rows_raw = _search(client, endpoint, query)
+        rows_raw = _search(client, endpoint, headers, query)
     except Exception as exc:
         logger.warning("Falha ao sincronizar criativos Google Ads client %s: %s", client_id, exc)
         return
@@ -249,6 +251,15 @@ def _sync_ad_creatives(
         conversions = round(_number(metrics.get("conversions"), float, 0.0))
         revenue_cents = round(_conversion_value(metrics) * 100)
 
+        camp_status = str(campaign.get("status") or "").upper()
+        ad_status = str(aga.get("status") or "").upper()
+        if camp_status == "PAUSED":
+            effective_status = "CAMPAIGN_PAUSED"
+        elif ad_status == "ENABLED":
+            effective_status = "ACTIVE"
+        else:
+            effective_status = ad_status or None
+
         existing = by_ad.get(ad_id)
         if existing:
             existing["impressions"] += impressions
@@ -267,7 +278,7 @@ def _sync_ad_creatives(
                 "campaign_id": str(campaign.get("id") or "") or None,
                 "campaign_name": campaign.get("name"),
                 "format": _google_creative_format(ad.get("type")),
-                "status": aga.get("status"),
+                "status": effective_status,
                 "headline": headline[:200] if headline else None,
                 "body": body[:500] if body else None,
                 "thumbnail_url": None,

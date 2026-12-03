@@ -255,6 +255,35 @@ export type EgVegaCalibrationResult = {
   };
 };
 
+export type EgBiInsightItem = {
+  id: string;
+  tone: "oportunidade" | "risco" | "destaque";
+  title: string;
+  body: string;
+  metric: string;
+  metric_label: string;
+  enabled: boolean;
+};
+
+export type EgBiAiReport = {
+  generated_at: string;
+  period_days: number;
+  segment: string;
+  model: string;
+  executive_summary: string;
+  markdown_report: string;
+  suggested_insights: EgBiInsightItem[];
+};
+
+export type EgBiSettings = {
+  available_pipelines: { id: number; name: string; leads: number; won: number; lost: number }[];
+  hidden_pipeline_ids: number[];
+  insights_mode: "hybrid" | "manual_only" | "auto_only";
+  manual_insights: EgBiInsightItem[];
+  latest_ai_report: EgBiAiReport | null;
+  updated_at?: string | null;
+};
+
 export type EgVegaBenchmarkResult = {
   tested_leads: number;
   agreement_rate: number;
@@ -556,5 +585,30 @@ export const portalApi = {
       method: "POST",
       key,
       body: { limit },
+    }),
+
+  biSettings: (slug: string, key: string) =>
+    portalRequest<EgBiSettings>(`/portal-api/${slug}/eg/bi-settings`, { key }),
+
+  saveBiSettings: (
+    slug: string,
+    key: string,
+    payload: {
+      hidden_pipeline_ids: number[];
+      insights_mode: "hybrid" | "manual_only" | "auto_only";
+      manual_insights: EgBiInsightItem[];
+    },
+  ) =>
+    portalRequest<EgBiSettings>(`/portal-api/${slug}/eg/bi-settings`, {
+      method: "PUT",
+      key,
+      body: payload,
+    }),
+
+  generateBiAiAnalysis: (slug: string, key: string, payload: { days: number; segment: string }) =>
+    portalRequest<EgBiAiReport>(`/portal-api/${slug}/eg/bi-ai-analysis`, {
+      method: "POST",
+      key,
+      body: payload,
     }),
 };
