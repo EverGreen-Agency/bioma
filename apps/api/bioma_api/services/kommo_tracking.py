@@ -77,7 +77,14 @@ TRACKING_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "referrer": (("REFERRER",), ("referrer", "utm_referrer")),
     "ctwa_clid": ((), ("ctwa_clid",)),
     "origem": ((), ("origem do lead", "origem")),
+    # Preenchidos pelo próprio Kommo quando o lead vem de anúncio Click-to-WhatsApp da Meta.
+    "meta_ad_id": (("META_AD_ID",), ("meta ads id do anuncio",)),
+    "meta_campaign_id": (("META_CAMPAIGN_ID",), ("meta ads id da campanha",)),
+    "meta_adset_id": (("META_ADSET_ID",), ("meta ads id do conjunto de anuncios",)),
+    "meta_source": (("META_SOURCE",), ("meta ads fonte",)),
 }
+# Campos que o Bioma só lê (o Kommo preenche); nunca entram no PATCH.
+READ_ONLY_KEYS = {"meta_ad_id", "meta_campaign_id", "meta_adset_id", "meta_source"}
 TRACKING_LABELS = {
     "utm_source": "utm_source",
     "utm_medium": "utm_medium",
@@ -94,6 +101,10 @@ TRACKING_LABELS = {
     "referrer": "referrer",
     "ctwa_clid": "ctwa_clid (Click-to-WhatsApp)",
     "origem": "Origem do lead",
+    "meta_ad_id": "Meta Ads · ID do anúncio (Kommo)",
+    "meta_campaign_id": "Meta Ads · ID da campanha (Kommo)",
+    "meta_adset_id": "Meta Ads · ID do conjunto (Kommo)",
+    "meta_source": "Meta Ads · fonte (Kommo)",
 }
 # Campos que, preenchidos, já dizem de onde o lead veio.
 _ATTRIBUTION_KEYS = ("utm_source", "utm_campaign", "gclid", "fbclid", "ctwa_clid")
@@ -194,6 +205,8 @@ def build_patch(
     for key, raw_value in values.items():
         value = str(raw_value or "").strip()
         meta = field_map.get(key)
+        if key in READ_ONLY_KEYS:
+            continue
         if not value or not meta or not isinstance(meta.get("id"), int) or meta["id"] in already:
             continue
         if meta.get("type") in ("select", "multiselect", "radiobutton"):
@@ -214,6 +227,17 @@ def infer_origin(attribution: dict[str, str]) -> str:
     if attribution.get("fbclid") or any(t in source for t in ("meta", "facebook", "instagram")) or source in ("ig", "fb"):
         return "Meta Ads"
     return "Site"
+
+
+def meta_ad_from_kommo_fields(field_map: dict[str, dict[str, Any]], lead: dict[str, Any]) -> dict[str, str]:
+    """Lê os campos nativos `META_*` que o Kommo preenche em leads de Click-to-WhatsApp."""
+    current = filled_values(lead)
+    out: dict[str, str] = {}
+    for key, target in (("meta_ad_id", "ad_id"), ("meta_campaign_id", "campaign_id"), ("meta_adset_id", "adset_id")):
+        fid = (field_map.get(key) or {}).get("id")
+        if isinstance(fid, int) and current.get(fid):
+            out[target] = current[fid]
+    return out
 
 
 def _message_text(message: dict[str, Any]) -> str:
@@ -292,7 +316,7 @@ def detect_meta_ad(lead: dict[str, Any], messages: list[dict[str, Any]]) -> tupl
 
 def values_from_meta(ad: dict[str, str], creative: dict[str, Any] | None) -> dict[str, str]:
     values = {"utm_source": "meta", "utm_medium": "ctwa", "origem": "Meta Ads"}
-    campaign = (creative or {}).get("campaign_name") or (creative or {}).get("campaign_id")
+    campaign = (creative or {}).get("campaign_name") or (creative or {}).get("campaign_id") or ad.get("campaign_id")
     content = (creative or {}).get("ad_name") or ad.get("ad_id") or ad.get("headline")
     if campaign:
         values["utm_campaign"] = str(campaign)
@@ -355,6 +379,18 @@ def _find_creative(conn, organization_id: UUID, ad: dict[str, str]) -> dict[str,
         ).fetchone()
         if row:
             return dict(row)
+    if ad.get("campaign_id"):
+        row = conn.execute(
+            """
+            select null as ad_id, null as ad_name, campaign_id, campaign_name, null as headline
+            from workspace_ad_creatives
+            where workspace_id = %s and platform = 'meta_ads' and campaign_id = %s and campaign_name is not null
+            limit 1
+            """,
+            (workspace_id, ad["campaign_id"]),
+        ).fetchone()
+        if row:
+            return dict(row)
     if ad.get("headline"):
         rows = conn.execute(
             """
@@ -404,8 +440,12 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
             signals.append("ref_sem_sessao")
 
     if method == "sem_sinal":
-        ad, ad_signals = detect_meta_ad(lead, messages)
-        signals.extend(ad_signals)
+        ad = meta_ad_from_kommo_fields(field_map, lead)
+        if ad:
+            signals.append("kommo_meta_fields")
+        else:
+            ad, ad_signals = detect_meta_ad(lead, messages)
+            signals.extend(ad_signals)
         if ad:
             with connect() as conn:
                 creative = _find_creative(conn, organization_id, ad)

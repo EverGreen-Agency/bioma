@@ -138,3 +138,34 @@ def test_infer_origin():
     assert kommo_tracking.infer_origin({"gclid": "1"}) == "Google Ads"
     assert kommo_tracking.infer_origin({"utm_source": "instagram"}) == "Meta Ads"
     assert kommo_tracking.infer_origin({}) == "Site"
+
+
+# Campos reais da conta Univet (lidos de produção em 2026-12-03).
+REAL_FIELDS = [
+    {"id": 1, "name": "Origem do lead", "type": "select", "enums": [
+        {"id": 21, "value": "Instagram orgânico"}, {"id": 22, "value": "Instagram Ads"},
+        {"id": 23, "value": "Google Ads"}, {"id": 24, "value": "Site"}, {"id": 25, "value": "Whatsapp direto"},
+    ]},
+    {"id": 477178, "name": "utm_campaign", "code": "UTM_CAMPAIGN", "type": "tracking_data", "group_id": "statistic"},
+    {"id": 477180, "name": "utm_source", "code": "UTM_SOURCE", "type": "tracking_data", "group_id": "statistic"},
+    {"id": 1153457, "name": "Meta Ads ID do anúncio", "code": "META_AD_ID", "type": "tracking_data", "group_id": "statistic"},
+    {"id": 1153461, "name": "Meta Ads ID da campanha", "code": "META_CAMPAIGN_ID", "type": "tracking_data", "group_id": "statistic"},
+]
+
+
+def test_meta_ad_from_kommo_fields_le_campos_nativos_e_grava_instagram_ads():
+    mapping = kommo_tracking.resolve_tracking_fields(REAL_FIELDS)
+    lead = {"custom_fields_values": [
+        {"field_id": 1153457, "values": [{"value": "120244"}]},
+        {"field_id": 1153461, "values": [{"value": "120233"}]},
+    ]}
+
+    ad = kommo_tracking.meta_ad_from_kommo_fields(mapping, lead)
+    assert ad == {"ad_id": "120244", "campaign_id": "120233"}
+
+    values = kommo_tracking.values_from_meta(ad, None)
+    payload, written = kommo_tracking.build_patch(mapping, lead, values)
+
+    assert values["utm_campaign"] == "120233"  # o BI casa campanha por ID também
+    assert {"field_id": 1, "values": [{"enum_id": 22}]} in payload  # "Meta Ads" -> opção "Instagram Ads"
+    assert "meta_ad_id" not in written and all(p["field_id"] != 1153457 for p in payload)
