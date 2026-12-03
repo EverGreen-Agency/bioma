@@ -41,6 +41,18 @@ logger = logging.getLogger(__name__)
 REF_CODE_RE = re.compile(r"^UV[0-9A-Z]{6}$")
 _REF_IN_TEXT_RE = re.compile(r"\bREF\W{0,3}(UV[0-9A-Z]{6})\b", re.IGNORECASE)
 
+# Código invisível: o site esconde o REF na mensagem inicial do WhatsApp em caracteres de
+# largura zero (U+200B = bit 0, U+200C = bit 1). São 7 símbolos de 5 bits: os 6 caracteres
+# do código + 1 dígito verificador (soma dos índices mod 31). Mesmo alfabeto do site.
+REF_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_ZW_BITS_RE = re.compile("[\u200b\u200c]{35}")
+_INVISIBLE_CHARS_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+# Casamento por horário: clique no site até 30 min antes (ou 2 min depois, relógio) da
+# primeira mensagem do cliente.
+TIME_WINDOW_BEFORE_SECONDS = 30 * 60
+TIME_WINDOW_AFTER_SECONDS = 2 * 60
+
 # Chaves aceitas do site (tudo o mais é descartado) e tamanho máximo de cada valor.
 SESSION_KEYS = (
     "utm_source",
@@ -116,7 +128,7 @@ _ORIGIN_ALIASES = {
     "Site": ("site", "site univet", "formulario site", "website"),
 }
 
-FINAL_METHODS = {"ref", "meta_ctwa", "kommo_nativo"}
+FINAL_METHODS = {"ref", "site_horario", "meta_ctwa", "kommo_nativo"}
 _MAX_ATTEMPTS = 6
 _FIELDS_CACHE: dict[UUID, tuple[float, dict[str, dict[str, Any]], list[dict[str, Any]]]] = {}
 _FIELDS_CACHE_TTL = 300.0
@@ -125,8 +137,8 @@ _FIELDS_CACHE_TTL = 300.0
 # --- Funções puras -------------------------------------------------------------
 
 
-def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str | None, str | None]:
-    """Valida o corpo enviado pelo site. Devolve (ref, atribuição, página, botão)."""
+def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str | None, str | None, str | None]:
+    """Valida o corpo enviado pelo site. Devolve (ref, atribuição, página, botão, texto inicial)."""
     ref = str(raw.get("ref") or "").strip().upper()
     if not REF_CODE_RE.match(ref):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Código REF inválido.")
@@ -138,7 +150,8 @@ def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str
             attribution[key] = str(value).strip()[:_MAX_VALUE]
     landing = str(raw.get("landing_page") or "").strip()[:_MAX_VALUE] or None
     button = str(raw.get("button") or "").strip()[:60] or None
-    return ref, attribution, landing, button
+    prefill = strip_invisible(str(raw.get("prefill") or "")).strip()[:300] or None
+    return ref, attribution, landing, button, prefill
 
 
 def resolve_tracking_fields(custom_fields: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -244,16 +257,83 @@ def _message_text(message: dict[str, Any]) -> str:
     return str(message.get("text") or "")
 
 
-def find_ref_code(messages: list[dict[str, Any]]) -> str | None:
-    """Procura `REF: UVxxxxxx` primeiro nas mensagens do cliente, depois em qualquer mensagem."""
+def strip_invisible(text: str) -> str:
+    return _INVISIBLE_CHARS_RE.sub("", text or "")
+
+
+def encode_invisible_ref(ref: str) -> str:
+    """Espelho do encoder do site (usado nos testes e para conferência)."""
+    idx = [REF_ALPHABET.index(ch) for ch in ref[2:]]
+    idx.append(sum(idx) % 31)
+    bits = "".join(format(i, "05b") for i in idx)
+    return "".join("\u200b" if b == "0" else "\u200c" for b in bits)
+
+
+def decode_invisible_ref(text: str) -> str | None:
+    """Acha o REF escondido em caracteres de largura zero; descarta se o verificador não bate."""
+    for match in _ZW_BITS_RE.finditer(text or ""):
+        bits = "".join("0" if ch == "\u200b" else "1" for ch in match.group(0))
+        idx = [int(bits[i : i + 5], 2) for i in range(0, 35, 5)]
+        if any(i >= len(REF_ALPHABET) for i in idx) or sum(idx[:6]) % 31 != idx[6]:
+            continue
+        return "UV" + "".join(REF_ALPHABET[i] for i in idx[:6])
+    return None
+
+
+def find_ref_code(messages: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+    """Procura o REF (invisível ou `REF: UVxxxxxx`) primeiro nas mensagens do cliente.
+
+    Devolve (código, forma) com forma `invisivel` ou `visivel`.
+    """
     ordered = sorted(messages, key=lambda m: m.get("created_at") or 0)
     customer = [m for m in ordered if lead_classifier.is_customer_message(m)]
     for group in (customer, ordered):
         for message in group:
-            match = _REF_IN_TEXT_RE.search(_message_text(message))
+            text = _message_text(message)
+            hidden = decode_invisible_ref(text)
+            if hidden:
+                return hidden, "invisivel"
+            match = _REF_IN_TEXT_RE.search(text)
             if match:
-                return match.group(1).upper()
-    return None
+                return match.group(1).upper(), "visivel"
+    return None, None
+
+
+def first_customer_message(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    customer = [m for m in messages if lead_classifier.is_customer_message(m) and m.get("created_at")]
+    return min(customer, key=lambda m: m["created_at"]) if customer else None
+
+
+def _session_ts(session: dict[str, Any]) -> float:
+    created = session.get("created_at")
+    return created.timestamp() if hasattr(created, "timestamp") else float(created or 0)
+
+
+def pick_session_by_time(
+    sessions: list[dict[str, Any]], first_ts: float, first_text: str
+) -> tuple[dict[str, Any] | None, str]:
+    """Escolhe o clique do site que antecedeu a primeira mensagem. Só casa se não houver dúvida.
+
+    Um único clique livre na janela -> casa. Vários -> desempata pelo texto inicial igual
+    ao que o site pré-preencheu. Continuou ambíguo -> não casa (melhor vazio que errado).
+    """
+    candidates = [
+        s
+        for s in sessions
+        if s.get("matched_lead_id") is None
+        and first_ts - TIME_WINDOW_BEFORE_SECONDS <= _session_ts(s) <= first_ts + TIME_WINDOW_AFTER_SECONDS
+    ]
+    if not candidates:
+        return None, "janela_vazia"
+    if len(candidates) == 1:
+        return candidates[0], "janela_unica"
+    target = kommo_insights.normalize(strip_invisible(first_text))
+    same_text = [
+        s for s in candidates if s.get("prefill_text") and kommo_insights.normalize(s["prefill_text"]) == target
+    ]
+    if len(same_text) == 1:
+        return same_text[0], "janela_texto"
+    return None, f"janela_ambigua_{len(candidates)}"
 
 
 _AD_KEYS = ("ad_id", "ctwa_clid", "source_url", "headline", "source_type")
@@ -339,10 +419,10 @@ def _organization(conn, slug: str) -> dict:
 
 def record_session(slug: str, raw: dict[str, Any]) -> dict:
     """Recebe do site o clique no WhatsApp com as UTMs da visita."""
-    ref, attribution, landing, button = clean_session_payload(raw)
+    ref, attribution, landing, button, prefill = clean_session_payload(raw)
     with connect() as conn:
         org = _organization(conn, slug)
-        created = tracking_repo.insert_session(conn, org["id"], ref, attribution, landing, button)
+        created = tracking_repo.insert_session(conn, org["id"], ref, attribution, landing, button, prefill)
     return {"ref": ref, "stored": created}
 
 
@@ -426,12 +506,12 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
     values: dict[str, str] = {}
     signals: list[str] = []
 
-    ref_code = find_ref_code(messages)
+    ref_code, ref_form = find_ref_code(messages)
     session = None
     if ref_code:
         with connect() as conn:
             session = tracking_repo.get_session(conn, organization_id, ref_code)
-        signals.append("ref")
+        signals.append(f"ref_{ref_form}")
         if session:
             method = "ref"
             values = {k: v for k, v in (session.get("attribution") or {}).items() if k in TRACKING_FIELDS}
@@ -459,6 +539,26 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
         if has_utm:
             method = "kommo_nativo"
 
+    if method == "sem_sinal":
+        # Código sumiu (cliente apagou/reescreveu a mensagem): casa pelo horário do clique no site.
+        first = first_customer_message(messages)
+        if first:
+            first_ts = float(first["created_at"])
+            with connect() as conn:
+                sessions = tracking_repo.sessions_in_window(
+                    conn,
+                    organization_id,
+                    first_ts - TIME_WINDOW_BEFORE_SECONDS,
+                    first_ts + TIME_WINDOW_AFTER_SECONDS,
+                )
+            session, window_signal = pick_session_by_time(sessions, first_ts, _message_text(first))
+            signals.append(window_signal)
+            if session:
+                method = "site_horario"
+                ref_code = session["ref_code"]
+                values = {k: v for k, v in (session.get("attribution") or {}).items() if k in TRACKING_FIELDS}
+                values["origem"] = infer_origin(session.get("attribution") or {})
+
     payload, written = build_patch(field_map, lead, values)
     error = None
     if payload:
@@ -472,7 +572,7 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
         tracking_repo.upsert_attribution(
             conn, organization_id, lead_id, method, ref_code, values, written, signals, error
         )
-        if method == "ref" and ref_code and not error:
+        if method in ("ref", "site_horario") and ref_code and not error:
             tracking_repo.mark_session_matched(conn, organization_id, ref_code, lead_id)
 
     return {

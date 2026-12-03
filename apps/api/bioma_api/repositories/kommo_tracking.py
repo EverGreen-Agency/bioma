@@ -15,16 +15,17 @@ def insert_session(
     attribution: dict[str, str],
     landing_page: str | None,
     button: str | None,
+    prefill: str | None = None,
 ) -> bool:
     """Grava a sessão do clique. Primeiro toque vence: um REF já gravado nunca é sobrescrito."""
     row = conn.execute(
         """
-        insert into kommo_tracking_sessions (organization_id, ref_code, attribution, landing_page, button)
-        values (%s, %s, %s, %s, %s)
+        insert into kommo_tracking_sessions (organization_id, ref_code, attribution, landing_page, button, prefill_text)
+        values (%s, %s, %s, %s, %s, %s)
         on conflict (organization_id, ref_code) do nothing
         returning ref_code
         """,
-        (organization_id, ref_code, Jsonb(attribution), landing_page, button),
+        (organization_id, ref_code, Jsonb(attribution), landing_page, button, prefill),
     ).fetchone()
     return row is not None
 
@@ -32,12 +33,27 @@ def insert_session(
 def get_session(conn, organization_id: UUID, ref_code: str) -> dict[str, Any] | None:
     return conn.execute(
         """
-        select ref_code, attribution, landing_page, button, created_at, matched_lead_id, matched_at
+        select ref_code, attribution, landing_page, button, prefill_text, created_at, matched_lead_id, matched_at
         from kommo_tracking_sessions
         where organization_id = %s and ref_code = %s
         """,
         (organization_id, ref_code),
     ).fetchone()
+
+
+def sessions_in_window(conn, organization_id: UUID, start_ts: float, end_ts: float) -> list[dict[str, Any]]:
+    """Cliques do site ainda sem lead entre dois instantes (epoch em segundos)."""
+    return conn.execute(
+        """
+        select ref_code, attribution, landing_page, button, prefill_text, created_at, matched_lead_id
+        from kommo_tracking_sessions
+        where organization_id = %s and matched_lead_id is null
+          and created_at between to_timestamp(%s) and to_timestamp(%s)
+        order by created_at
+        limit 50
+        """,
+        (organization_id, start_ts, end_ts),
+    ).fetchall()
 
 
 def mark_session_matched(conn, organization_id: UUID, ref_code: str, lead_id: int) -> None:
@@ -117,7 +133,7 @@ def recent_attributions(conn, organization_id: UUID, limit: int = 50) -> list[di
 def recent_sessions(conn, organization_id: UUID, limit: int = 30) -> list[dict[str, Any]]:
     return conn.execute(
         """
-        select ref_code, attribution, landing_page, button, created_at, matched_lead_id, matched_at
+        select ref_code, attribution, landing_page, button, prefill_text, created_at, matched_lead_id, matched_at
         from kommo_tracking_sessions
         where organization_id = %s
         order by created_at desc
