@@ -466,6 +466,24 @@ export const portalApi = {
       { method: "POST", key }
     ),
 
+  applyTriangulationWon: (
+    slug: string,
+    key: string,
+    items: { lead_id: number; codigo_pedido?: string | null; valor: number }[],
+  ) =>
+    portalRequest<{
+      status: string;
+      updated: { lead_id: number; price: number; orders: string[] }[];
+      already_won: { lead_id: number; price: number; orders: string[] }[];
+      errors: { lead_id: number; orders: string[]; error: string }[];
+      updated_count: number;
+      already_won_count: number;
+    }>(`/portal-api/${slug}/eg/triangulation/apply-won`, {
+      method: "POST",
+      key,
+      body: { items },
+    }),
+
   classificationFieldOptions: (slug: string, key: string) =>
     portalRequest<{ fields: EgFieldOptionSpec[] }>(`/portal-api/${slug}/eg/classification/field-options`, { key }),
 

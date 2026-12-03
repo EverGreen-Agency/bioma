@@ -735,6 +735,8 @@ export type NomusAuditedOrder = {
   vendedor_nome: string;
   territorio: string;
   lead_id?: number | null;
+  lead_status_id?: number | null;
+  lead_price?: number | null;
   origem_canal: string;
   status_triangulacao: "conciliado" | "direto_erp";
   produtos: string[];
