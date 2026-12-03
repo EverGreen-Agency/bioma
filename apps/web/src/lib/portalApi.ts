@@ -623,7 +623,7 @@ export const portalApi = {
     }),
 };
 
-export type EgTrackingMethod = "ref" | "meta_ctwa" | "kommo_nativo" | "sem_sinal";
+export type EgTrackingMethod = "ref" | "site_horario" | "meta_ctwa" | "kommo_nativo" | "sem_sinal";
 
 export interface EgTrackingField {
   key: string;

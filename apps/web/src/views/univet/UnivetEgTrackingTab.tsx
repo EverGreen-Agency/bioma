@@ -7,10 +7,16 @@ import { portalApi, type EgTrackingMethod } from "../../lib/portalApi";
 
 const METHOD_META: Record<EgTrackingMethod, { label: string; color: string; bg: string; border: string }> = {
   ref: {
-    label: "Site → WhatsApp (REF)",
+    label: "Site → WhatsApp (código)",
     color: "var(--uv-accent-ink)",
     bg: "rgba(39, 174, 130, 0.12)",
     border: "rgba(39, 174, 130, 0.3)",
+  },
+  site_horario: {
+    label: "Site → WhatsApp (por horário)",
+    color: "#d9c27a",
+    bg: "rgba(217, 194, 122, 0.1)",
+    border: "rgba(217, 194, 122, 0.3)",
   },
   meta_ctwa: {
     label: "Meta Click-to-WhatsApp",
@@ -127,8 +133,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           <div>
             <h3 className="uvCardTitle">Origem dos leads · UTMs no Kommo</h3>
             <p className="uvCardSubtitle">
-              A cada mensagem nova o Bioma procura o código REF do site ou o anúncio Click-to-WhatsApp da Meta e grava
-              utm_source, utm_campaign, gclid/fbclid e Origem do lead nos campos vazios do lead. Nada é sobrescrito.
+              A cada mensagem nova o Bioma procura o código invisível que o site coloca na mensagem do WhatsApp, os
+              campos de anúncio que o próprio Kommo preenche (Meta) ou, por último, o clique no site logo antes da
+              conversa. Grava utm_*, gclid/fbclid e Origem do lead só nos campos vazios. Nada é sobrescrito.
             </p>
           </div>
           <div className="uvControlGroup">
@@ -153,9 +160,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
             caption={`últimos 30 dias · ${fmtInt(c.sessions_total ?? 0)} no total`}
           />
           <Tile
-            label="REF vinculado a lead"
+            label="Clique do site → lead"
             value={fmtInt(c.sessions_matched ?? 0)}
-            caption="clique do site que virou lead"
+            caption={`${fmtInt(c.leads_ref ?? 0)} pelo código · ${fmtInt(c.leads_site_horario ?? 0)} por horário`}
           />
           <Tile
             label="Meta Click-to-WhatsApp"
@@ -320,8 +327,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           <div>
             <h3 className="uvCardTitle">Cliques no WhatsApp do site</h3>
             <p className="uvCardSubtitle">
-              Cada clique gera um código REF com as UTMs da visita. Quando a pessoa manda a primeira mensagem, o código
-              liga a conversa à campanha.
+              Cada clique guarda as UTMs da visita e esconde um código na mensagem do WhatsApp (o cliente não vê). Se o
+              código se perder, o Bioma liga pelo horário: clique até 30 min antes da primeira mensagem, sem
+              ambiguidade.
             </p>
           </div>
         </div>
@@ -334,7 +342,7 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
             <table className="uvTable">
               <thead>
                 <tr>
-                  <th>REF</th>
+                  <th>Código</th>
                   <th>Fonte / campanha</th>
                   <th>Página · botão</th>
                   <th>Clique</th>
