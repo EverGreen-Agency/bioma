@@ -44,7 +44,7 @@ from bioma_api.worker_bridge import _ensure_worker_in_path
 logger = logging.getLogger(__name__)
 
 DUPLICATE_TAG = "[DUPLICADO]"
-WEBHOOK_EVENTS = ["add_message", "add_lead"]
+WEBHOOK_EVENTS = ["add_message", "add_lead", "status_lead", "update_lead"]
 _THROTTLE_SECONDS = 0.16  # o Kommo aceita até 7 requisições por segundo por conta
 _RECLASSIFY_AFTER_SECONDS = 600
 
@@ -1508,6 +1508,22 @@ def _classify_and_store(
         return {**result, "error": None}
 
     with connect() as conn:
+        merged_fields = dict(result["fields"])
+        if hasattr(conn, "execute"):
+            prev_row = kommo_repo.get_lead_classification_detail(conn, org_id, lead_id)
+            prev_fields = prev_row.get("fields") if prev_row and isinstance(prev_row.get("fields"), dict) else {}
+            for key, prev_val in prev_fields.items():
+                if not isinstance(prev_val, dict):
+                    continue
+                if prev_val.get("source") == "humano" or prev_val.get("corrected"):
+                    live_val = merged_fields.get(key)
+                    # Preserva decisão humana do Bioma mesmo após nova mensagem no webhook,
+                    # apenas atualizando `already_filled` caso a equipe tenha preenchido no Kommo.
+                    if isinstance(live_val, dict) and live_val.get("already_filled"):
+                        merged_fields[key] = {**prev_val, "already_filled": True, "status": "mantido"}
+                    else:
+                        merged_fields[key] = prev_val
+
         kommo_repo.upsert_lead_classification(
             conn,
             org_id,
@@ -1515,12 +1531,12 @@ def _classify_and_store(
             result["status"],
             result["engine"],
             result["messages_count"],
-            result["fields"],
+            merged_fields,
             result["fields_written"],
             error,
             trigger,
         )
-    return {**result, "error": error}
+    return {**result, "fields": merged_fields, "error": error}
 
 
 def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
@@ -2311,7 +2327,7 @@ def webhook_lead_ids(form: dict[str, str]) -> set[int]:
     for key, value in form.items():
         if not str(value).isdigit():
             continue
-        if key.startswith("leads[add]") and key.endswith("[id]"):
+        if (key.startswith("leads[add]") or key.startswith("leads[status]") or key.startswith("leads[update]")) and key.endswith("[id]"):
             lead_ids.add(int(value))
         elif key.startswith("message[add]") and key.endswith(("[entity_id]", "[element_id]")):
             prefix = key.rsplit("[", 1)[0]
@@ -2371,7 +2387,15 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
 # --- Configuração de Mídia Paga (Google Ads, Meta Ads & Instagram) --------------
 
 _ADS_FALLBACK_CACHE: dict[str, dict[str, Any]] = {}
-_PORTAL_MEDIA_PROVIDERS = ("google_ads", "meta_ads", "instagram_organic")
+_PORTAL_MEDIA_PROVIDERS = ("google_ads", "meta_ads", "instagram_organic", "ga4", "search_console", "gtm")
+_PORTAL_PROVIDER_PREFIXES = {
+    "google_ads": ("google_ads", "google_ads_id", "Google Ads"),
+    "meta_ads": ("meta_ads", "meta_ads_id", "Meta Ads"),
+    "instagram_organic": ("instagram", "instagram_id", "Instagram"),
+    "ga4": ("ga4", "ga4_property_id", "GA4"),
+    "search_console": ("search_console", "search_console_site", "Search Console"),
+    "gtm": ("gtm", "gtm_container", "GTM"),
+}
 
 
 def _resolve_workspace_and_client(conn, org: dict, create_client_if_missing: bool = False) -> tuple[UUID, UUID | None]:
@@ -2453,6 +2477,174 @@ def _channel_totals(spend: float, impressions: int, clicks: int, leads: int, con
         "revenue": round(revenue, 2),
         "ctr": round(clicks / impressions, 4) if impressions > 0 else 0.0,
         "cpl": round(spend / leads, 2) if leads > 0 else None,
+    }
+
+
+def _query_ga4_summary(conn, client_ids: list[UUID], date_from: date | None) -> dict[str, Any] | None:
+    if not client_ids:
+        return None
+    params: list[Any] = [client_ids]
+    date_clause = ""
+    if date_from is not None:
+        date_clause = " and date >= %s"
+        params.append(date_from)
+    tot = conn.execute(
+        f"""
+        select coalesce(sum(sessions), 0)::bigint as sessions,
+               coalesce(sum(total_users), 0)::bigint as total_users,
+               coalesce(sum(new_users), 0)::bigint as new_users,
+               coalesce(sum(engaged_sessions), 0)::bigint as engaged_sessions,
+               coalesce(sum(key_events), 0)::numeric as key_events
+        from ga4_acquisition_daily
+        where client_id = any(%s){date_clause}
+        """,
+        params,
+    ).fetchone()
+    sessions = int((tot or {}).get("sessions") or 0)
+    engaged = int((tot or {}).get("engaged_sessions") or 0)
+    sources_rows = conn.execute(
+        f"""
+        select source, medium, campaign,
+               coalesce(sum(sessions), 0)::bigint as sessions,
+               coalesce(sum(total_users), 0)::bigint as total_users,
+               coalesce(sum(engaged_sessions), 0)::bigint as engaged_sessions,
+               coalesce(sum(key_events), 0)::numeric as key_events
+        from ga4_acquisition_daily
+        where client_id = any(%s){date_clause}
+        group by source, medium, campaign
+        order by sessions desc
+        limit 8
+        """,
+        params,
+    ).fetchall()
+    lp_rows = conn.execute(
+        f"""
+        select landing_page,
+               coalesce(sum(sessions), 0)::bigint as sessions,
+               coalesce(sum(engaged_sessions), 0)::bigint as engaged_sessions,
+               coalesce(sum(key_events), 0)::numeric as key_events
+        from ga4_landing_page_daily
+        where client_id = any(%s){date_clause}
+        group by landing_page
+        order by sessions desc
+        limit 8
+        """,
+        params,
+    ).fetchall()
+    if sessions == 0 and not sources_rows and not lp_rows:
+        return None
+    return {
+        "sessions": sessions,
+        "total_users": int((tot or {}).get("total_users") or 0),
+        "new_users": int((tot or {}).get("new_users") or 0),
+        "engaged_sessions": engaged,
+        "engagement_rate": round(engaged / sessions, 4) if sessions > 0 else 0.0,
+        "key_events": int(round(float((tot or {}).get("key_events") or 0))),
+        "top_sources": [
+            {
+                "source": r["source"] or "(direct)",
+                "medium": r["medium"] or "(none)",
+                "campaign": r["campaign"] if r.get("campaign") not in (None, "(not set)") else None,
+                "sessions": int(r["sessions"] or 0),
+                "total_users": int(r["total_users"] or 0),
+                "engagement_rate": round(int(r["engaged_sessions"] or 0) / int(r["sessions"] or 1), 4) if int(r["sessions"] or 0) > 0 else 0.0,
+                "key_events": int(round(float(r["key_events"] or 0))),
+            }
+            for r in sources_rows
+        ],
+        "top_landing_pages": [
+            {
+                "landing_page": r["landing_page"],
+                "sessions": int(r["sessions"] or 0),
+                "engagement_rate": round(int(r["engaged_sessions"] or 0) / int(r["sessions"] or 1), 4) if int(r["sessions"] or 0) > 0 else 0.0,
+                "key_events": int(round(float(r["key_events"] or 0))),
+            }
+            for r in lp_rows
+        ],
+    }
+
+
+def _query_gsc_summary(conn, client_ids: list[UUID], date_from: date | None) -> dict[str, Any] | None:
+    if not client_ids:
+        return None
+    params: list[Any] = [client_ids]
+    date_clause = ""
+    if date_from is not None:
+        date_clause = " and date >= %s"
+        params.append(date_from)
+    tot = conn.execute(
+        f"""
+        select coalesce(sum(clicks), 0)::numeric as clicks,
+               coalesce(sum(impressions), 0)::numeric as impressions,
+               case when coalesce(sum(impressions), 0) > 0
+                    then sum(position * impressions)::numeric / sum(impressions)
+                    else null end as avg_position
+        from gsc_query_daily
+        where client_id = any(%s){date_clause}
+        """,
+        params,
+    ).fetchone()
+    clicks = int(round(float((tot or {}).get("clicks") or 0)))
+    impressions = int(round(float((tot or {}).get("impressions") or 0)))
+    queries = conn.execute(
+        f"""
+        select query,
+               coalesce(sum(clicks), 0)::numeric as clicks,
+               coalesce(sum(impressions), 0)::numeric as impressions,
+               case when coalesce(sum(impressions), 0) > 0
+                    then sum(position * impressions)::numeric / sum(impressions)
+                    else 0 end as position
+        from gsc_query_daily
+        where client_id = any(%s){date_clause}
+        group by query
+        order by clicks desc, impressions desc
+        limit 10
+        """,
+        params,
+    ).fetchall()
+    pages = conn.execute(
+        f"""
+        select page,
+               coalesce(sum(clicks), 0)::numeric as clicks,
+               coalesce(sum(impressions), 0)::numeric as impressions,
+               case when coalesce(sum(impressions), 0) > 0
+                    then sum(position * impressions)::numeric / sum(impressions)
+                    else 0 end as position
+        from gsc_page_daily
+        where client_id = any(%s){date_clause}
+        group by page
+        order by clicks desc, impressions desc
+        limit 8
+        """,
+        params,
+    ).fetchall()
+    if clicks == 0 and impressions == 0 and not queries and not pages:
+        return None
+    return {
+        "clicks": clicks,
+        "impressions": impressions,
+        "ctr": round(clicks / impressions, 4) if impressions > 0 else 0.0,
+        "avg_position": round(float(tot["avg_position"]), 1) if tot and tot.get("avg_position") is not None else None,
+        "top_queries": [
+            {
+                "query": r["query"],
+                "clicks": int(round(float(r["clicks"] or 0))),
+                "impressions": int(round(float(r["impressions"] or 0))),
+                "ctr": round(float(r["clicks"] or 0) / float(r["impressions"] or 1), 4) if float(r["impressions"] or 0) > 0 else 0.0,
+                "position": round(float(r["position"] or 0), 1),
+            }
+            for r in queries
+        ],
+        "top_pages": [
+            {
+                "page": r["page"],
+                "clicks": int(round(float(r["clicks"] or 0))),
+                "impressions": int(round(float(r["impressions"] or 0))),
+                "ctr": round(float(r["clicks"] or 0) / float(r["impressions"] or 1), 4) if float(r["impressions"] or 0) > 0 else 0.0,
+                "position": round(float(r["position"] or 0), 1),
+            }
+            for r in pages
+        ],
     }
 
 
@@ -2807,6 +2999,9 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                 ],
             }
 
+    ga4_summary = _query_ga4_summary(conn, client_ids, date_from)
+    gsc_summary = _query_gsc_summary(conn, client_ids, date_from)
+
     return {
         "sources": sources,
         "google_ads": _channel_totals(float(g_spend), g_imp, g_clicks, g_conv, g_conv, g_rev),
@@ -2819,29 +3014,24 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "campaigns": campaigns[:20],
         "creatives": creatives,
         "instagram": ig_summary,
+        "ga4": ga4_summary,
+        "search_console": gsc_summary,
         "_daily_spend": [{"date": dt, **vals} for dt, vals in sorted(daily_spend_by_date.items())],
     }
 
 
 def _empty_ads_config() -> dict[str, Any]:
-    return {
-        "google_ads_id": None,
-        "meta_ads_id": None,
-        "instagram_id": None,
-        "google_ads_status": "disconnected",
-        "meta_ads_status": "disconnected",
-        "instagram_status": "disconnected",
-        "google_ads_last_synced_at": None,
-        "meta_ads_last_synced_at": None,
-        "instagram_last_synced_at": None,
-        "google_ads_last_error": None,
-        "meta_ads_last_error": None,
-        "instagram_last_error": None,
-    }
+    config: dict[str, Any] = {}
+    for prefix, id_key, _label in _PORTAL_PROVIDER_PREFIXES.values():
+        config[id_key] = None
+        config[f"{prefix}_status"] = "disconnected"
+        config[f"{prefix}_last_synced_at"] = None
+        config[f"{prefix}_last_error"] = None
+    return config
 
 
 def get_ads_config(slug: str) -> dict[str, Any]:
-    """Recupera contas de anúncios e Instagram associadas à organização do slug."""
+    """Recupera contas de mídia paga, Instagram, GA4, Search Console e GTM do portal."""
     try:
         with connect() as conn:
             org = _organization(conn, slug)
@@ -2854,16 +3044,12 @@ def get_ads_config(slug: str) -> dict[str, Any]:
                 (org["id"], list(_PORTAL_MEDIA_PROVIDERS)),
             ).fetchall()
             config = _empty_ads_config()
-            prefix_map = {
-                "google_ads": "google_ads",
-                "meta_ads": "meta_ads",
-                "instagram_organic": "instagram",
-            }
             for row in rows:
-                prefix = prefix_map.get(row["provider"])
-                if not prefix:
+                meta = _PORTAL_PROVIDER_PREFIXES.get(row["provider"])
+                if not meta:
                     continue
-                config[f"{prefix}_id"] = row["external_account_id"]
+                prefix, id_key, _label = meta
+                config[id_key] = row["external_account_id"]
                 config[f"{prefix}_status"] = row["status"]
                 config[f"{prefix}_last_synced_at"] = row["last_synced_at"]
                 config[f"{prefix}_last_error"] = row["last_error_message"]
@@ -2874,17 +3060,35 @@ def get_ads_config(slug: str) -> dict[str, Any]:
         return _ADS_FALLBACK_CACHE.get(slug, _empty_ads_config())
 
 
+def _normalize_ga4_property(value: str | None) -> str | None:
+    if value is None:
+        return None
+    clean = value.strip()
+    if not clean:
+        return None
+    return clean if clean.startswith("properties/") else f"properties/{clean}"
+
+
 def save_ads_config(
     slug: str,
     google_ads_id: str | None,
     meta_ads_id: str | None,
     instagram_id: str | None = None,
+    *,
+    ga4_property_id: str | None = None,
+    search_console_site: str | None = None,
+    gtm_container: str | None = None,
 ) -> dict[str, Any]:
-    """Salva contas de mídia (Google Ads, Meta Ads, Instagram), vincula client_id e enfileira sync."""
+    """Salva contas de mídia, GA4, Search Console e GTM, vincula client_id e enfileira sync."""
     current = get_ads_config(slug)
-    new_google = google_ads_id.strip() if google_ads_id is not None else current["google_ads_id"]
-    new_meta = meta_ads_id.strip() if meta_ads_id is not None else current["meta_ads_id"]
-    new_ig = instagram_id.strip() if instagram_id is not None else current.get("instagram_id")
+    values_by_provider = {
+        "google_ads": google_ads_id.strip() if google_ads_id is not None else current.get("google_ads_id"),
+        "meta_ads": meta_ads_id.strip() if meta_ads_id is not None else current.get("meta_ads_id"),
+        "instagram_organic": instagram_id.strip() if instagram_id is not None else current.get("instagram_id"),
+        "ga4": _normalize_ga4_property(ga4_property_id) if ga4_property_id is not None else current.get("ga4_property_id"),
+        "search_console": search_console_site.strip() if search_console_site is not None else current.get("search_console_site"),
+        "gtm": gtm_container.strip() if gtm_container is not None else current.get("gtm_container"),
+    }
     sync_run_id: UUID | None = None
 
     with connect() as conn:
@@ -2901,12 +3105,8 @@ def save_ads_config(
             (client_id, org["id"]),
         )
 
-        entries = (
-            ("google_ads", new_google, f"Google Ads {org['name']}"),
-            ("meta_ads", new_meta, f"Meta Ads {org['name']}"),
-            ("instagram_organic", new_ig, f"Instagram {org['name']}"),
-        )
-        for provider, ext_id, display_name in entries:
+        for provider, (_prefix, _id_key, label) in _PORTAL_PROVIDER_PREFIXES.items():
+            ext_id = values_by_provider.get(provider)
             if not ext_id:
                 continue
             conn.execute(
@@ -2921,10 +3121,10 @@ def save_ads_config(
                     status = 'active',
                     updated_at = now()
                 """,
-                (workspace_id, client_id, org["id"], provider, ext_id, display_name),
+                (workspace_id, client_id, org["id"], provider, ext_id, f"{label} {org['name']}"),
             )
 
-        if any((new_google, new_meta, new_ig)):
+        if any(values_by_provider.values()):
             sync_run_id = _enqueue_portal_media_sync(conn, org["id"], client_id, workspace_id)
 
     updated_config = get_ads_config(slug)

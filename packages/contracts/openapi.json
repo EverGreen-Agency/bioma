@@ -9596,6 +9596,135 @@
         "title": "Ga4AcquisitionSummary",
         "type": "object"
       },
+      "Ga4LandingPageItem": {
+        "properties": {
+          "engagement_rate": {
+            "default": 0.0,
+            "title": "Engagement Rate",
+            "type": "number"
+          },
+          "key_events": {
+            "default": 0,
+            "title": "Key Events",
+            "type": "integer"
+          },
+          "landing_page": {
+            "title": "Landing Page",
+            "type": "string"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "landing_page"
+        ],
+        "title": "Ga4LandingPageItem",
+        "type": "object"
+      },
+      "Ga4SourceItem": {
+        "properties": {
+          "campaign": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign"
+          },
+          "engagement_rate": {
+            "default": 0.0,
+            "title": "Engagement Rate",
+            "type": "number"
+          },
+          "key_events": {
+            "default": 0,
+            "title": "Key Events",
+            "type": "integer"
+          },
+          "medium": {
+            "title": "Medium",
+            "type": "string"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "total_users": {
+            "default": 0,
+            "title": "Total Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "medium"
+        ],
+        "title": "Ga4SourceItem",
+        "type": "object"
+      },
+      "Ga4Summary": {
+        "properties": {
+          "engaged_sessions": {
+            "default": 0,
+            "title": "Engaged Sessions",
+            "type": "integer"
+          },
+          "engagement_rate": {
+            "default": 0.0,
+            "title": "Engagement Rate",
+            "type": "number"
+          },
+          "key_events": {
+            "default": 0,
+            "title": "Key Events",
+            "type": "integer"
+          },
+          "new_users": {
+            "default": 0,
+            "title": "New Users",
+            "type": "integer"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "top_landing_pages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Ga4LandingPageItem"
+            },
+            "title": "Top Landing Pages",
+            "type": "array"
+          },
+          "top_sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Ga4SourceItem"
+            },
+            "title": "Top Sources",
+            "type": "array"
+          },
+          "total_users": {
+            "default": 0,
+            "title": "Total Users",
+            "type": "integer"
+          }
+        },
+        "title": "Ga4Summary",
+        "type": "object"
+      },
       "GenerateRetrospectiveRequest": {
         "properties": {
           "period_days": {
@@ -10184,6 +10313,72 @@
           "client_name"
         ],
         "title": "GlobalDeliverableSummary",
+        "type": "object"
+      },
+      "GscPageItem": {
+        "properties": {
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "position": {
+            "default": 0.0,
+            "title": "Position",
+            "type": "number"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "title": "GscPageItem",
+        "type": "object"
+      },
+      "GscQueryItem": {
+        "properties": {
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "position": {
+            "default": 0.0,
+            "title": "Position",
+            "type": "number"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "GscQueryItem",
         "type": "object"
       },
       "GscQuerySummary": {
@@ -14971,6 +15166,16 @@
             "title": "Creatives",
             "type": "array"
           },
+          "ga4": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ga4Summary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "google_ads": {
             "$ref": "#/components/schemas/MediaChannelTotals"
           },
@@ -14990,6 +15195,16 @@
               }
             ],
             "title": "Previous Spend"
+          },
+          "search_console": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchConsoleSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sources": {
             "default": [],
@@ -19114,6 +19329,17 @@
       },
       "PortalAdsConfigInput": {
         "properties": {
+          "ga4_property_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ga4 Property Id"
+          },
           "google_ads_id": {
             "anyOf": [
               {
@@ -19124,6 +19350,17 @@
               }
             ],
             "title": "Google Ads Id"
+          },
+          "gtm_container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gtm Container"
           },
           "instagram_id": {
             "anyOf": [
@@ -19146,6 +19383,17 @@
               }
             ],
             "title": "Meta Ads Id"
+          },
+          "search_console_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Console Site"
           }
         },
         "title": "PortalAdsConfigInput",
@@ -29151,6 +29399,54 @@
           }
         },
         "title": "SearchCapabilities",
+        "type": "object"
+      },
+      "SearchConsoleSummary": {
+        "properties": {
+          "avg_position": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Position"
+          },
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "top_pages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GscPageItem"
+            },
+            "title": "Top Pages",
+            "type": "array"
+          },
+          "top_queries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GscQueryItem"
+            },
+            "title": "Top Queries",
+            "type": "array"
+          }
+        },
+        "title": "SearchConsoleSummary",
         "type": "object"
       },
       "SearchHit": {
@@ -48889,7 +49185,7 @@
     },
     "/portal-api/{slug}/eg/ads-config": {
       "get": {
-        "description": "Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram.",
+        "description": "Obtém as contas cadastradas de Google Ads, Meta Ads, Instagram, GA4, Search Console e GTM.",
         "operationId": "portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get",
         "parameters": [
           {
@@ -48948,7 +49244,7 @@
         ]
       },
       "post": {
-        "description": "Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID.",
+        "description": "Cadastra ou atualiza IDs de mídia paga, Instagram, GA4, Search Console e GTM.",
         "operationId": "portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post",
         "parameters": [
           {

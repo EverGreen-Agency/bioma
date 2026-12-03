@@ -270,8 +270,8 @@ def main() -> None:
             secret = conn.execute("select secret from kommo_webhooks where organization_id = %s", (org_id,)).fetchone()["secret"]
             conn.execute("delete from kommo_lead_classifications where organization_id = %s and lead_id = 1", (org_id,))
         registered = next(payload for method, path, payload in fake.writes if path == "/api/v4/webhooks")
-        check(registered["settings"] == ["add_message", "add_lead"] and registered["destination"].endswith(secret),
-              "webhook registrado no Kommo para mensagem e lead novos")
+        check(registered["settings"] == kommo_portal.WEBHOOK_EVENTS and registered["destination"].endswith(secret),
+              "webhook registrado no Kommo para mensagem, lead novo e atualizações")
         assert_status(client.post(f"{base}/kommo/webhook/segredo-errado", data={"x": "1"}), 404, "webhook com segredo errado")
         fake.writes.clear()
         hook = client.post(

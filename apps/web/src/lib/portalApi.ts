@@ -79,15 +79,27 @@ export type EgAdsConfig = {
   google_ads_id: string | null;
   meta_ads_id: string | null;
   instagram_id: string | null;
+  ga4_property_id?: string | null;
+  search_console_site?: string | null;
+  gtm_container?: string | null;
   google_ads_status: string;
   meta_ads_status: string;
   instagram_status: string;
+  ga4_status?: string;
+  search_console_status?: string;
+  gtm_status?: string;
   google_ads_last_synced_at?: string | null;
   meta_ads_last_synced_at?: string | null;
   instagram_last_synced_at?: string | null;
+  ga4_last_synced_at?: string | null;
+  search_console_last_synced_at?: string | null;
+  gtm_last_synced_at?: string | null;
   google_ads_last_error?: string | null;
   meta_ads_last_error?: string | null;
   instagram_last_error?: string | null;
+  ga4_last_error?: string | null;
+  search_console_last_error?: string | null;
+  gtm_last_error?: string | null;
 };
 
 export type EgStatus = {
@@ -431,7 +443,18 @@ export const portalApi = {
       { key }
     ),
 
-  saveAdsConfig: (slug: string, key: string, payload: { google_ads_id?: string; meta_ads_id?: string; instagram_id?: string }) =>
+  saveAdsConfig: (
+    slug: string,
+    key: string,
+    payload: {
+      google_ads_id?: string;
+      meta_ads_id?: string;
+      instagram_id?: string;
+      ga4_property_id?: string;
+      search_console_site?: string;
+      gtm_container?: string;
+    },
+  ) =>
     portalRequest<{ status: string; config: EgAdsConfig; sync_run_id?: string | null }>(
       `/portal-api/${slug}/eg/ads-config`,
       { method: "POST", key, body: payload }

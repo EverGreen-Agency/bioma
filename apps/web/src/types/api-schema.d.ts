@@ -4279,13 +4279,13 @@ export interface paths {
         };
         /**
          * Portal Eg Get Ads Config
-         * @description Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram.
+         * @description Obtém as contas cadastradas de Google Ads, Meta Ads, Instagram, GA4, Search Console e GTM.
          */
         get: operations["portal_eg_get_ads_config_portal_api__slug__eg_ads_config_get"];
         put?: never;
         /**
          * Portal Eg Save Ads Config
-         * @description Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID.
+         * @description Cadastra ou atualiza IDs de mídia paga, Instagram, GA4, Search Console e GTM.
          */
         post: operations["portal_eg_save_ads_config_portal_api__slug__eg_ads_config_post"];
         delete?: never;
@@ -11021,6 +11021,98 @@ export interface components {
             /** Total Users */
             total_users: number;
         };
+        /** Ga4LandingPageItem */
+        Ga4LandingPageItem: {
+            /**
+             * Engagement Rate
+             * @default 0
+             */
+            engagement_rate: number;
+            /**
+             * Key Events
+             * @default 0
+             */
+            key_events: number;
+            /** Landing Page */
+            landing_page: string;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+        };
+        /** Ga4SourceItem */
+        Ga4SourceItem: {
+            /** Campaign */
+            campaign?: string | null;
+            /**
+             * Engagement Rate
+             * @default 0
+             */
+            engagement_rate: number;
+            /**
+             * Key Events
+             * @default 0
+             */
+            key_events: number;
+            /** Medium */
+            medium: string;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /** Source */
+            source: string;
+            /**
+             * Total Users
+             * @default 0
+             */
+            total_users: number;
+        };
+        /** Ga4Summary */
+        Ga4Summary: {
+            /**
+             * Engaged Sessions
+             * @default 0
+             */
+            engaged_sessions: number;
+            /**
+             * Engagement Rate
+             * @default 0
+             */
+            engagement_rate: number;
+            /**
+             * Key Events
+             * @default 0
+             */
+            key_events: number;
+            /**
+             * New Users
+             * @default 0
+             */
+            new_users: number;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /**
+             * Top Landing Pages
+             * @default []
+             */
+            top_landing_pages: components["schemas"]["Ga4LandingPageItem"][];
+            /**
+             * Top Sources
+             * @default []
+             */
+            top_sources: components["schemas"]["Ga4SourceItem"][];
+            /**
+             * Total Users
+             * @default 0
+             */
+            total_users: number;
+        };
         /** GenerateRetrospectiveRequest */
         GenerateRetrospectiveRequest: {
             /**
@@ -11299,6 +11391,56 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** GscPageItem */
+        GscPageItem: {
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /** Page */
+            page: string;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+        };
+        /** GscQueryItem */
+        GscQueryItem: {
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /** Query */
+            query: string;
         };
         /** GscQuerySummary */
         GscQuerySummary: {
@@ -13060,11 +13202,13 @@ export interface components {
              * @default []
              */
             creatives: components["schemas"]["MediaCreativeItem"][];
+            ga4?: components["schemas"]["Ga4Summary"] | null;
             google_ads?: components["schemas"]["MediaChannelTotals"];
             instagram?: components["schemas"]["InstagramOrganicSummary"];
             meta_ads?: components["schemas"]["MediaChannelTotals"];
             /** Previous Spend */
             previous_spend?: number | null;
+            search_console?: components["schemas"]["SearchConsoleSummary"] | null;
             /**
              * Sources
              * @default []
@@ -14699,12 +14843,18 @@ export interface components {
         };
         /** PortalAdsConfigInput */
         PortalAdsConfigInput: {
+            /** Ga4 Property Id */
+            ga4_property_id?: string | null;
             /** Google Ads Id */
             google_ads_id?: string | null;
+            /** Gtm Container */
+            gtm_container?: string | null;
             /** Instagram Id */
             instagram_id?: string | null;
             /** Meta Ads Id */
             meta_ads_id?: string | null;
+            /** Search Console Site */
+            search_console_site?: string | null;
         };
         /** PortalBatchInput */
         PortalBatchInput: {
@@ -18203,6 +18353,36 @@ export interface components {
              * @constant
              */
             lexical: "available";
+        };
+        /** SearchConsoleSummary */
+        SearchConsoleSummary: {
+            /** Avg Position */
+            avg_position?: number | null;
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Top Pages
+             * @default []
+             */
+            top_pages: components["schemas"]["GscPageItem"][];
+            /**
+             * Top Queries
+             * @default []
+             */
+            top_queries: components["schemas"]["GscQueryItem"][];
         };
         /** SearchHit */
         SearchHit: {
