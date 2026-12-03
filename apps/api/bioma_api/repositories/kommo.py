@@ -711,3 +711,58 @@ def list_classification_feedback(
         """,
         (organization_id, limit),
     ).fetchall()
+
+
+def get_portal_settings(conn, organization_id: UUID) -> dict | None:
+    try:
+        return conn.execute(
+            """
+            select hidden_pipeline_ids, insights_mode, manual_insights, latest_ai_report, updated_at
+            from kommo_portal_settings
+            where organization_id = %s
+            """,
+            (organization_id,),
+        ).fetchone()
+    except Exception:
+        return None
+
+
+def upsert_portal_settings(
+    conn,
+    organization_id: UUID,
+    *,
+    hidden_pipeline_ids: list[int],
+    insights_mode: str,
+    manual_insights: list[dict],
+) -> dict:
+    return conn.execute(
+        """
+        insert into kommo_portal_settings (
+            organization_id, hidden_pipeline_ids, insights_mode, manual_insights, updated_at
+        )
+        values (%s, %s, %s, %s, now())
+        on conflict (organization_id) do update set
+            hidden_pipeline_ids = excluded.hidden_pipeline_ids,
+            insights_mode = excluded.insights_mode,
+            manual_insights = excluded.manual_insights,
+            updated_at = now()
+        returning hidden_pipeline_ids, insights_mode, manual_insights, latest_ai_report, updated_at
+        """,
+        (organization_id, Jsonb(hidden_pipeline_ids), insights_mode, Jsonb(manual_insights)),
+    ).fetchone()
+
+
+def save_portal_ai_report(conn, organization_id: UUID, report: dict) -> dict:
+    return conn.execute(
+        """
+        insert into kommo_portal_settings (
+            organization_id, latest_ai_report, updated_at
+        )
+        values (%s, %s, now())
+        on conflict (organization_id) do update set
+            latest_ai_report = excluded.latest_ai_report,
+            updated_at = now()
+        returning hidden_pipeline_ids, insights_mode, manual_insights, latest_ai_report, updated_at
+        """,
+        (organization_id, Jsonb(report)),
+    ).fetchone()

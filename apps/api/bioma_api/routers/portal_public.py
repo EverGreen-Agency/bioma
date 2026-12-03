@@ -15,6 +15,8 @@ from bioma_api.schemas.kommo import (
     InternalContactsScanIn,
     InternalTagsApplyIn,
     KommoDashboardResponse,
+    PortalBiAiAnalysisIn,
+    PortalBiSettingsIn,
 )
 from bioma_api.services import kommo_portal
 
@@ -201,6 +203,29 @@ def portal_eg_save_ads_config(slug: str, payload: PortalAdsConfigInput) -> dict:
 def portal_eg_sync_ads(slug: str) -> dict:
     """Enfileira a sincronização imediata das contas de mídia conectadas ao portal."""
     return kommo_portal.sync_ads(slug)
+
+
+@router.get("/eg/bi-settings", dependencies=[Depends(admin_key)])
+def portal_eg_get_bi_settings(slug: str) -> dict:
+    """Retorna funis disponíveis, funis ocultos, leituras manuais e última análise de IA."""
+    return kommo_portal.get_bi_settings(slug)
+
+
+@router.put("/eg/bi-settings", dependencies=[Depends(admin_key)])
+def portal_eg_save_bi_settings(slug: str, payload: PortalBiSettingsIn) -> dict:
+    """Salva configurações de exibição (funis ocultos e leituras do período curadas)."""
+    return kommo_portal.save_bi_settings(
+        slug,
+        hidden_pipeline_ids=payload.hidden_pipeline_ids,
+        insights_mode=payload.insights_mode,
+        manual_insights=[m.model_dump() for m in payload.manual_insights],
+    )
+
+
+@router.post("/eg/bi-ai-analysis", dependencies=[Depends(admin_key)])
+def portal_eg_generate_bi_ai_analysis(slug: str, payload: PortalBiAiAnalysisIn) -> dict:
+    """Analisa todos os conjuntos de dados reais do painel com IA e gera relatório + leituras sugeridas."""
+    return kommo_portal.generate_bi_ai_analysis(slug, days=payload.days, segment=payload.segment)
 
 
 class PortalClassificationFeedbackInput(BaseModel):

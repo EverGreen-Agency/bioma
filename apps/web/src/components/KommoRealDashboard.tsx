@@ -33,6 +33,12 @@ const SEGMENTS: { id: SegmentId; label: string }[] = [
 type MapMetric = "revenue" | "orders" | "leads" | "convRate";
 type PlatformFilter = "todas" | "google_ads" | "meta_ads";
 type CreativeSort = "spend" | "leads" | "cpl";
+type CreativeStatusFilter = "active" | "all";
+
+const CREATIVE_STATUS_OPTIONS: { id: CreativeStatusFilter; label: string }[] = [
+  { id: "active", label: "Em veiculação" },
+  { id: "all", label: "Todos (90d)" },
+];
 
 const MAP_METRICS: { id: MapMetric; label: string; format: (v: number) => string }[] = [
   { id: "revenue", label: "Faturamento", format: (v) => fmtCompactBRL(v) },
@@ -289,7 +295,17 @@ function Sources({ data, subdomain }: { data: KommoDashboard; subdomain: string 
 function CreativeCard({ creative }: { creative: MediaCreativeItem }) {
   const isSearch = creative.format === "search";
   const isVideo = creative.format === "video";
-  const isPaused = (creative.status || "").toUpperCase() === "PAUSED";
+  const statusUpper = (creative.status || "").toUpperCase();
+  const isPaused = statusUpper === "PAUSED" || statusUpper === "CAMPAIGN_PAUSED" || statusUpper === "ADSET_PAUSED";
+  const hasIssues = statusUpper === "WITH_ISSUES";
+  const statusBadge =
+    statusUpper === "CAMPAIGN_PAUSED"
+      ? " · Campanha pausada"
+      : isPaused
+        ? " · Pausado"
+        : hasIssues
+          ? " · Com alerta"
+          : "";
   const platform = PLATFORM_META[creative.platform] ?? { label: creative.platform, color: "var(--uv-series-neutral)" };
   const ctr = creative.impressions > 0 ? creative.clicks / creative.impressions : creative.ctr;
 
@@ -321,7 +337,7 @@ function CreativeCard({ creative }: { creative: MediaCreativeItem }) {
           <span className="uvSwatch uvSwatchDot" style={{ background: platform.color }} />
           {platform.label}
           {creative.campaign_name ? ` · ${creative.campaign_name}` : ""}
-          {isPaused ? " · Pausado" : ""}
+          {statusBadge}
         </span>
         {!isSearch && creative.body && <p className="uvCreativeCopy">{creative.body}</p>}
         <dl className="uvCreativeStats">
@@ -370,6 +386,7 @@ export function KommoDashboardBody({
   const [hoverBucket, setHoverBucket] = useState<number | null>(null);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("todas");
   const [creativeSort, setCreativeSort] = useState<CreativeSort>("spend");
+  const [creativeStatusFilter, setCreativeStatusFilter] = useState<CreativeStatusFilter>("active");
   const [showAllCreatives, setShowAllCreatives] = useState(false);
   const [activeDim, setActiveDim] = useState<string>("origem");
 
@@ -579,13 +596,21 @@ export function KommoDashboardBody({
 
   const creatives = useMemo(() => {
     const raw = media?.creatives ?? [];
-    const list = platformFilter === "todas" ? raw : raw.filter((c) => c.platform === platformFilter);
+    const byPlatform = platformFilter === "todas" ? raw : raw.filter((c) => c.platform === platformFilter);
+    const hasActive = byPlatform.some((c) => (c.status || "").toUpperCase() === "ACTIVE");
+    const list =
+      creativeStatusFilter === "active" && hasActive
+        ? byPlatform.filter((c) => {
+            const st = (c.status || "").toUpperCase();
+            return st === "ACTIVE" || st === "ENABLED" || st === "";
+          })
+        : byPlatform;
     return [...list].sort((a, b) => {
       if (creativeSort === "cpl") return (a.cpl ?? Infinity) - (b.cpl ?? Infinity);
       if (creativeSort === "leads") return b.leads - a.leads || b.clicks - a.clicks;
       return b.spend - a.spend;
     });
-  }, [media?.creatives, platformFilter, creativeSort]);
+  }, [media?.creatives, platformFilter, creativeSort, creativeStatusFilter]);
   const visibleCreatives = showAllCreatives ? creatives : creatives.slice(0, CREATIVES_COLLAPSED);
 
   const topProducts = nomus?.top_products ?? [];
@@ -856,6 +881,35 @@ export function KommoDashboardBody({
                     <strong style={{ fontSize: 14 }}>{pipeline.name}</strong>
                     <span style={{ fontSize: 12, color: "var(--uv-text-3)" }}>{fmtInt(pipeline.leads)} leads</span>
                   </div>
+                  {pipeline.stages.length > 0 && (
+                    <div className="uvStageChart" role="img" aria-label={`Gráfico das etapas de ${pipeline.name}`}>
+                      {pipeline.stages.map((stage) => {
+                        const barColor =
+                          stage.kind === "won"
+                            ? "var(--uv-good)"
+                            : stage.kind === "lost"
+                              ? "var(--uv-critical)"
+                              : "var(--uv-accent)";
+                        const barH = Math.max(stage.count > 0 ? 12 : 4, Math.round((stage.count / pipeMax) * 68));
+                        return (
+                          <div
+                            key={`chart-${stage.id}`}
+                            className="uvStageCol"
+                            title={`${stage.name}: ${fmtInt(stage.count)} leads`}
+                          >
+                            <span className="uvStageColCount">{fmtInt(stage.count)}</span>
+                            <div className="uvStageColTrack">
+                              <span
+                                className="uvStageColFill"
+                                style={{ height: `${barH}px`, background: barColor }}
+                              />
+                            </div>
+                            <span className="uvStageColLabel">{stage.name}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   <ul className="uvBarList uvBarListStatic">
                     {pipeline.stages.map((stage) => {
                       const barColor =
@@ -1180,6 +1234,7 @@ export function KommoDashboardBody({
       <section className="uvCard">
         <CardHeader title="Criativos em veiculação" subtitle="Anúncios individuais do Meta Ads e Google Ads sincronizados pelo Bioma Worker (últimos 90d)">
           <div className="uvControlGroup">
+            <Segmented options={CREATIVE_STATUS_OPTIONS} value={creativeStatusFilter} onChange={setCreativeStatusFilter} label="Status dos criativos" />
             <Segmented options={PLATFORM_OPTIONS} value={platformFilter} onChange={setPlatformFilter} label="Plataforma dos criativos" />
             <Segmented options={CREATIVE_SORTS} value={creativeSort} onChange={setCreativeSort} label="Ordenação dos criativos" />
           </div>
@@ -1300,23 +1355,58 @@ export function KommoDashboardBody({
           <div className="uvSideTitle">Conteúdos de maior alcance</div>
           {(ig?.top_posts.length ?? 0) > 0 ? (
             <ul className="uvPostList">
-              {ig!.top_posts.slice(0, 4).map((post) => (
-                <li key={post.ig_media_id}>
-                  <span>
-                    <strong>
-                      {post.permalink ? (
-                        <a href={post.permalink} target="_blank" rel="noreferrer" className="uvLink">
-                          {post.caption || `Post ${post.ig_media_id}`}
-                        </a>
+              {ig!.top_posts.slice(0, 4).map((post) => {
+                const previewSrc = post.thumbnail_url || post.media_url;
+                const mediaLabel =
+                  post.media_type === "VIDEO"
+                    ? "Reel"
+                    : post.media_type === "CAROUSEL_ALBUM"
+                      ? "Carrossel"
+                      : "Imagem";
+                return (
+                  <li key={post.ig_media_id} className="uvPostItem">
+                    <div className="uvPostThumbWrap">
+                      {previewSrc ? (
+                        <img
+                          src={previewSrc}
+                          alt={post.caption || "Post Instagram"}
+                          className="uvPostThumb"
+                          loading="lazy"
+                          onError={(e) => {
+                            (e.currentTarget as HTMLImageElement).style.display = "none";
+                          }}
+                        />
                       ) : (
-                        post.caption || `Post ${post.ig_media_id}`
+                        <span className="uvPostThumbFallback" aria-hidden="true">
+                          <Instagram size={16} />
+                        </span>
                       )}
-                    </strong>
-                    <em>{post.media_type}</em>
-                  </span>
-                  <span className="uvPostStats">{fmtInt(post.reach)} alcance · {fmtInt(post.saved)} salvos</span>
-                </li>
-              ))}
+                      {post.media_type === "VIDEO" && (
+                        <span className="uvPostPlayBadge" aria-hidden="true">
+                          <Play size={10} fill="currentColor" />
+                        </span>
+                      )}
+                    </div>
+                    <div className="uvPostContent">
+                      <strong>
+                        {post.permalink ? (
+                          <a href={post.permalink} target="_blank" rel="noreferrer" className="uvLink">
+                            {post.caption || `Publicação ${post.ig_media_id}`}
+                          </a>
+                        ) : (
+                          post.caption || `Publicação ${post.ig_media_id}`
+                        )}
+                      </strong>
+                      <div className="uvPostStatsRow">
+                        <span className="uvTag">{mediaLabel}</span>
+                        <span className="uvPostStats">
+                          {fmtInt(post.reach)} alcance · {fmtInt(post.likes)} curtidas · {fmtInt(post.saved)} salvos
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <div className="uvEmpty">Nenhuma publicação sincronizada para este recorte.</div>

@@ -182,7 +182,49 @@ def _validate_segment(segment: str) -> str:
     return value
 
 
-def public_dashboard(slug: str, days: int, segment: str = "todos") -> dict:
+def _apply_portal_settings_to_dashboard(
+    dashboard: dict[str, Any],
+    portal_settings: dict[str, Any] | None,
+) -> None:
+    """Aplica filtro de funis visíveis e curadoria manual de leituras do período."""
+    if not portal_settings:
+        return
+    hidden_raw = portal_settings.get("hidden_pipeline_ids") or []
+    hidden_ids = {int(pid) for pid in hidden_raw if str(pid).lstrip("-").isdigit()}
+    if hidden_ids and dashboard.get("pipelines"):
+        dashboard["pipelines"] = [
+            p for p in dashboard["pipelines"] if int(p.get("id") or 0) not in hidden_ids
+        ]
+
+    mode = str(portal_settings.get("insights_mode") or "hybrid")
+    manual_raw = portal_settings.get("manual_insights") or []
+    manual_active = [
+        {
+            "id": str(item.get("id") or f"manual-{idx + 1}"),
+            "tone": str(item.get("tone") or "destaque"),
+            "title": str(item.get("title") or "").strip(),
+            "body": str(item.get("body") or "").strip(),
+            "metric": str(item.get("metric") or "").strip(),
+            "metric_label": str(item.get("metric_label") or "").strip(),
+        }
+        for idx, item in enumerate(manual_raw)
+        if isinstance(item, dict) and item.get("enabled", True) and str(item.get("title") or "").strip()
+    ]
+    auto_insights = list(dashboard.get("insights") or [])
+    if mode == "manual_only":
+        dashboard["insights"] = manual_active[:4]
+    elif mode == "hybrid" and manual_active:
+        used_titles = {m["title"].lower() for m in manual_active}
+        merged = [*manual_active]
+        for auto in auto_insights:
+            if len(merged) >= 4:
+                break
+            if str(auto.get("title") or "").lower() not in used_titles:
+                merged.append(auto)
+        dashboard["insights"] = merged[:4]
+
+
+def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_settings: bool = True) -> dict:
     days = kommo_crm._validate_days(days)
     segment = _validate_segment(segment)
     with connect() as conn:
@@ -191,6 +233,7 @@ def public_dashboard(slug: str, days: int, segment: str = "todos") -> dict:
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
         media_data = _build_portal_media_analytics(conn, org["id"], days)
+        portal_settings = kommo_repo.get_portal_settings(conn, org["id"]) if apply_settings else None
     response = kommo_crm._dashboard_response(
         snapshot,
         bool(config),
@@ -225,6 +268,8 @@ def public_dashboard(slug: str, days: int, segment: str = "todos") -> dict:
             nomus_data=nomus_data,
             media_data=media_data,
         )
+        if apply_settings:
+            _apply_portal_settings_to_dashboard(response["dashboard"], portal_settings)
     return response
 
 
@@ -2959,7 +3004,7 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         ).fetchone()
         ig_posts = conn.execute(
             f"""
-            select ig_media_id, permalink, media_type, caption, posted_at,
+            select ig_media_id, permalink, media_type, caption, media_url, thumbnail_url, posted_at,
                    reach, greatest(impressions, plays) as views,
                    likes, comments, shares, saved
             from workspace_instagram_posts
@@ -3004,6 +3049,8 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                         "permalink": post["permalink"],
                         "media_type": post["media_type"],
                         "caption": (post["caption"] or "")[:140] if post.get("caption") else None,
+                        "media_url": post.get("media_url"),
+                        "thumbnail_url": post.get("thumbnail_url"),
                         "posted_at": post["posted_at"],
                         "reach": int(post["reach"] or 0),
                         "views": int(post["views"] or 0),
@@ -4262,4 +4309,335 @@ def apply_triangulation_won(slug: str, items: list[dict[str, Any]]) -> dict[str,
         "updated_count": len(updated),
         "already_won_count": len(already_won),
     }
+
+
+def _format_bi_settings_payload(
+    settings_row: dict[str, Any] | None,
+    available_pipelines: list[dict[str, Any]],
+) -> dict[str, Any]:
+    row = settings_row or {}
+    return {
+        "available_pipelines": available_pipelines,
+        "hidden_pipeline_ids": [
+            int(pid) for pid in (row.get("hidden_pipeline_ids") or []) if str(pid).lstrip("-").isdigit()
+        ],
+        "insights_mode": str(row.get("insights_mode") or "hybrid"),
+        "manual_insights": list(row.get("manual_insights") or []),
+        "latest_ai_report": row.get("latest_ai_report"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+def _available_pipelines_for_org(conn, org: dict[str, Any]) -> list[dict[str, Any]]:
+    snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+    if not snapshot:
+        return []
+    raw_dash = kommo_crm._dashboard_response(
+        snapshot,
+        True,
+        snapshot.get("subdomain"),
+        0,
+        extra_contacts=_custom_internal_contacts_for_org(conn, org["id"]),
+        segment="todos",
+    ).get("dashboard") or {}
+    return [
+        {
+            "id": int(p["id"]),
+            "name": p["name"],
+            "leads": int(p.get("leads") or 0),
+            "won": int(p.get("won") or 0),
+            "lost": int(p.get("lost") or 0),
+        }
+        for p in (raw_dash.get("pipelines") or [])
+        if p.get("id") is not None
+    ]
+
+
+def get_bi_settings(slug: str) -> dict[str, Any]:
+    with connect() as conn:
+        org = _organization(conn, slug)
+        settings_row = kommo_repo.get_portal_settings(conn, org["id"])
+        pipelines = _available_pipelines_for_org(conn, org)
+    return _format_bi_settings_payload(settings_row, pipelines)
+
+
+def save_bi_settings(
+    slug: str,
+    *,
+    hidden_pipeline_ids: list[int],
+    insights_mode: str,
+    manual_insights: list[dict[str, Any]],
+) -> dict[str, Any]:
+    clean_hidden = sorted({int(pid) for pid in hidden_pipeline_ids})
+    clean_mode = insights_mode if insights_mode in ("hybrid", "manual_only", "auto_only") else "hybrid"
+    clean_manual = []
+    for idx, item in enumerate(manual_insights[:8]):
+        title = str(item.get("title") or "").strip()
+        body = str(item.get("body") or "").strip()
+        if not title or not body:
+            continue
+        tone = str(item.get("tone") or "destaque")
+        if tone not in ("oportunidade", "risco", "destaque"):
+            tone = "destaque"
+        clean_manual.append(
+            {
+                "id": str(item.get("id") or f"manual-{idx + 1}"),
+                "tone": tone,
+                "title": title[:120],
+                "body": body[:500],
+                "metric": str(item.get("metric") or "").strip()[:40],
+                "metric_label": str(item.get("metric_label") or "").strip()[:80],
+                "enabled": bool(item.get("enabled", True)),
+            }
+        )
+
+    with connect() as conn:
+        org = _organization(conn, slug)
+        saved = kommo_repo.upsert_portal_settings(
+            conn,
+            org["id"],
+            hidden_pipeline_ids=clean_hidden,
+            insights_mode=clean_mode,
+            manual_insights=clean_manual,
+        )
+        _audit(
+            conn,
+            org["id"],
+            "kommo.bi_settings_updated",
+            {
+                "hidden_pipeline_ids": clean_hidden,
+                "insights_mode": clean_mode,
+                "manual_insights_count": len(clean_manual),
+            },
+        )
+        pipelines = _available_pipelines_for_org(conn, org)
+    return _format_bi_settings_payload(saved, pipelines)
+
+
+def _compact_dashboard_for_ai(dashboard: dict[str, Any]) -> dict[str, Any]:
+    """Seleciona todos os blocos agregados reais do painel em payload enxuto para análise por IA."""
+    nomus = dashboard.get("nomus") or {}
+    media = dashboard.get("media") or {}
+    ig = media.get("instagram") or {}
+    gsc = media.get("search_console") or {}
+    ga4 = media.get("ga4") or {}
+    return {
+        "period_days": dashboard.get("period_days"),
+        "segment": dashboard.get("segment"),
+        "kommo_totals": dashboard.get("totals"),
+        "pipelines": dashboard.get("pipelines"),
+        "channels": dashboard.get("channels"),
+        "loss_reasons": (dashboard.get("loss_reasons") or [])[:8],
+        "quality": dashboard.get("quality"),
+        "reps_top": (dashboard.get("reps") or [])[:12],
+        "nomus": {
+            "faturamento_total": nomus.get("faturamento_total"),
+            "pedidos_count": nomus.get("pedidos_count"),
+            "ticket_medio": nomus.get("ticket_medio"),
+            "triangulation": nomus.get("triangulation"),
+            "top_products": (nomus.get("top_products") or [])[:8],
+            "reps": (nomus.get("reps") or [])[:10],
+        },
+        "media": {
+            "total_spend": media.get("total_spend"),
+            "total_impressions": media.get("total_impressions"),
+            "total_clicks": media.get("total_clicks"),
+            "total_leads": media.get("total_leads"),
+            "google_ads": media.get("google_ads"),
+            "meta_ads": media.get("meta_ads"),
+            "campaigns": (media.get("campaigns") or [])[:12],
+            "top_creatives": [
+                {
+                    "platform": c.get("platform"),
+                    "ad_name": c.get("ad_name"),
+                    "campaign_name": c.get("campaign_name"),
+                    "status": c.get("status"),
+                    "spend": c.get("spend"),
+                    "clicks": c.get("clicks"),
+                    "ctr": c.get("ctr"),
+                    "leads": c.get("leads"),
+                    "cpl": c.get("cpl"),
+                }
+                for c in (media.get("creatives") or [])[:10]
+            ],
+            "instagram": {
+                "username": ig.get("username"),
+                "followers_count": ig.get("followers_count"),
+                "profile_views": ig.get("profile_views"),
+                "website_clicks": ig.get("website_clicks"),
+                "posts_count": ig.get("posts_count"),
+                "reach": ig.get("reach"),
+                "engagement_total": ig.get("engagement_total"),
+                "top_posts": [
+                    {
+                        "media_type": p.get("media_type"),
+                        "caption": p.get("caption"),
+                        "reach": p.get("reach"),
+                        "likes": p.get("likes"),
+                        "saved": p.get("saved"),
+                    }
+                    for p in (ig.get("top_posts") or [])[:4]
+                ],
+            },
+            "search_console": {
+                "clicks": gsc.get("clicks"),
+                "impressions": gsc.get("impressions"),
+                "ctr": gsc.get("ctr"),
+                "avg_position": gsc.get("avg_position"),
+                "top_queries": (gsc.get("top_queries") or [])[:8],
+                "top_pages": (gsc.get("top_pages") or [])[:6],
+            }
+            if gsc
+            else None,
+            "ga4": {
+                "sessions": ga4.get("sessions"),
+                "total_users": ga4.get("total_users"),
+                "engagement_rate": ga4.get("engagement_rate"),
+                "key_events": ga4.get("key_events"),
+                "top_sources": (ga4.get("top_sources") or [])[:6],
+            }
+            if ga4
+            else None,
+        },
+        "auto_insights": dashboard.get("insights") or [],
+    }
+
+
+def _fallback_bi_report(snapshot_data: dict[str, Any]) -> dict[str, Any]:
+    nomus = snapshot_data.get("nomus") or {}
+    media = snapshot_data.get("media") or {}
+    totals = snapshot_data.get("kommo_totals") or {}
+    fat = float(nomus.get("faturamento_total") or 0)
+    orders = int(nomus.get("pedidos_count") or 0)
+    spend = float(media.get("total_spend") or 0)
+    roas = round(fat / spend, 1) if spend > 0 and fat > 0 else None
+    leads = int(totals.get("leads") or 0)
+    tri = nomus.get("triangulation") or {}
+    conc_pct = round(float(tri.get("conciliated_pct") or 0) * 100)
+    summary = (
+        f"No recorte analisado, o Nomus ERP registrou {orders} pedidos somando R$ {round(fat):,} "
+        f"com R$ {round(spend):,} investidos em mídia paga"
+        + (f" (ROAS global {roas}x)" if roas else "")
+        + f" e {leads} leads no Kommo CRM ({conc_pct}% conciliados)."
+    ).replace(",", ".")
+    markdown = "\n".join(
+        [
+            "### Resumo Executivo",
+            summary,
+            "",
+            "### Gargalos Identificados",
+            f"- {int(totals.get('without_rep') or 0)} leads no Kommo ainda estão sem consultor atribuído e {int(totals.get('stale_open') or 0)} estão parados além do prazo.",
+            f"- Apenas {conc_pct}% dos pedidos do Nomus possuem vínculo rastreado com um lead do Kommo CRM.",
+        ]
+    )
+    return {
+        "executive_summary": summary,
+        "markdown_report": markdown,
+        "suggested_insights": snapshot_data.get("auto_insights") or [],
+        "model": "deterministic-fallback",
+    }
+
+
+def generate_bi_ai_analysis(slug: str, *, days: int = 0, segment: str = "todos") -> dict[str, Any]:
+    """Lê todos os dados reais do painel e gera relatório executivo e leituras com IA."""
+    dash_resp = public_dashboard(slug, days, segment=segment, apply_settings=True)
+    dashboard = dash_resp.get("dashboard")
+    if not dashboard:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Painel ainda sem dados sincronizados do Kommo para analisar.",
+        )
+
+    compact = _compact_dashboard_for_ai(dashboard)
+    settings = get_settings()
+    parsed: dict[str, Any] | None = None
+    model_used = "deterministic-fallback"
+
+    prompt = (
+        "Você é o Diretor de Growth e Inteligência Comercial da EverGreen analisando os dados reais da Univet Loupes.\n"
+        "Analise o JSON abaixo (Kommo CRM + Nomus ERP + Google Ads + Meta Ads + Instagram Orgânico + Search Console + GA4).\n"
+        "Regras estritas:\n"
+        "1. Baseie-se APENAS nos números e nomes presentes no JSON — nunca invente dados ou métricas.\n"
+        "2. Escreva em PT-BR objetivo para executivos.\n"
+        "3. Retorne JSON válido exatamente no formato:\n"
+        '{"executive_summary":"resumo em 2 frases","markdown_report":"relatório estruturado em markdown com seções: Visão Geral, Mídia Paga & Criativos, Comercial/CRM & Nomus, Orgânico (Instagram & SEO) e Plano de Ação Imediato","suggested_insights":[{"tone":"oportunidade|risco|destaque","title":"título curto","body":"explicação objetiva de 1-2 frases com números reais","metric":"valor curto ex R$ 622 ou 4%","metric_label":"rótulo da métrica"}]}'
+        f"\n\nDados reais do recorte:\n{json.dumps(compact, ensure_ascii=False, default=str)}"
+    )
+
+    if settings.gemini_api_key:
+        try:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{settings.media_extraction_model}:generateContent?key={settings.gemini_api_key}"
+            )
+            with httpx.Client(timeout=45) as client:
+                resp = client.post(
+                    url,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.25,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                )
+                resp.raise_for_status()
+                raw_text = (
+                    resp.json()
+                    .get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                )
+                candidate = json.loads(raw_text)
+                if isinstance(candidate, dict) and candidate.get("markdown_report"):
+                    parsed = candidate
+                    model_used = settings.media_extraction_model
+        except Exception as exc:
+            logger.warning("Falha na análise executiva com Gemini: %s", exc)
+
+    if not parsed:
+        parsed = _fallback_bi_report(compact)
+        model_used = parsed.get("model", "deterministic-fallback")
+
+    clean_suggestions = []
+    for idx, item in enumerate((parsed.get("suggested_insights") or [])[:4]):
+        if not isinstance(item, dict) or not str(item.get("title") or "").strip():
+            continue
+        tone = str(item.get("tone") or "destaque")
+        if tone not in ("oportunidade", "risco", "destaque"):
+            tone = "destaque"
+        clean_suggestions.append(
+            {
+                "id": f"ai-{idx + 1}",
+                "tone": tone,
+                "title": str(item.get("title") or "").strip()[:120],
+                "body": str(item.get("body") or "").strip()[:500],
+                "metric": str(item.get("metric") or "").strip()[:40],
+                "metric_label": str(item.get("metric_label") or "").strip()[:80],
+                "enabled": True,
+            }
+        )
+
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "period_days": days,
+        "segment": segment,
+        "model": model_used,
+        "executive_summary": str(parsed.get("executive_summary") or "").strip(),
+        "markdown_report": str(parsed.get("markdown_report") or "").strip(),
+        "suggested_insights": clean_suggestions,
+    }
+
+    with connect() as conn:
+        org = _organization(conn, slug)
+        kommo_repo.save_portal_ai_report(conn, org["id"], report)
+        _audit(
+            conn,
+            org["id"],
+            "kommo.bi_ai_analysis_generated",
+            {"days": days, "segment": segment, "model": model_used},
+        )
+
+    return report
 

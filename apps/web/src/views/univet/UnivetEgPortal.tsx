@@ -53,6 +53,7 @@ import {
 } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
+import { UnivetEgBiConfigTab } from "./UnivetEgBiConfigTab";
 import { CaptureHealth, ConnectionsChecklist } from "./UnivetEgInsights";
 import "./univet-portal.css";
 
@@ -149,6 +150,7 @@ export function UnivetEgPortal() {
   const [subdomain, setSubdomain] = useState("");
   const [token, setToken] = useState("");
   const [showConnect, setShowConnect] = useState(false);
+  const [egTab, setEgTab] = useState<"operacao" | "config_bi">("operacao");
 
   const [dedupPage, setDedupPage] = useState(1);
   const [onlyPending, setOnlyPending] = useState(true);
@@ -1170,20 +1172,49 @@ export function UnivetEgPortal() {
             </div>
           )}
 
-          <div className="uvControlGroup">
-            <button type="button" className="uvBtnPrimary" disabled={busy !== null || !data.kommo.configured} onClick={handleSync}>
-              <RefreshCw size={14} className={busy === "sync" ? "uvSpin" : undefined} />
-              {busy === "sync" ? "Lendo o Kommo..." : "Sincronizar leads"}
-            </button>
-            {!data.webhook.active && (
-              <button type="button" className="uvBtnSecondary" disabled={busy !== null || !data.kommo.configured} onClick={handleWebhook}>
-                {busy === "webhook" ? "Ativando..." : "Ativar captura de mensagens"}
+          <div className="uvBiSubTabs">
+            <div className="uvSegmented" role="tablist" aria-label="Áreas da Operação EG">
+              <button
+                type="button"
+                role="tab"
+                className="uvSegmentedBtn"
+                aria-pressed={egTab === "operacao"}
+                onClick={() => setEgTab("operacao")}
+              >
+                Operação, Conexões & Dados
               </button>
+              <button
+                type="button"
+                role="tab"
+                className="uvSegmentedBtn"
+                aria-pressed={egTab === "config_bi"}
+                onClick={() => setEgTab("config_bi")}
+              >
+                Configurações, Leituras & Análise IA
+              </button>
+            </div>
+            {egTab === "operacao" && (
+              <div className="uvControlGroup">
+                <button type="button" className="uvBtnPrimary" disabled={busy !== null || !data.kommo.configured} onClick={handleSync}>
+                  <RefreshCw size={14} className={busy === "sync" ? "uvSpin" : undefined} />
+                  {busy === "sync" ? "Lendo o Kommo..." : "Sincronizar leads"}
+                </button>
+                {!data.webhook.active && (
+                  <button type="button" className="uvBtnSecondary" disabled={busy !== null || !data.kommo.configured} onClick={handleWebhook}>
+                    {busy === "webhook" ? "Ativando..." : "Ativar captura de mensagens"}
+                  </button>
+                )}
+                <button type="button" className="uvBtnGhost" onClick={() => setShowConnect((open) => !open)}>
+                  {data.kommo.configured ? "Trocar token do Kommo" : "Conectar Kommo"}
+                </button>
+              </div>
             )}
-            <button type="button" className="uvBtnGhost" onClick={() => setShowConnect((open) => !open)}>
-              {data.kommo.configured ? "Trocar token do Kommo" : "Conectar Kommo"}
-            </button>
           </div>
+
+          {egTab === "config_bi" ? (
+            <UnivetEgBiConfigTab slug={SLUG} portalKey={key} />
+          ) : (
+            <>
 
           {(showConnect || !data.kommo.configured) && (
             <form className="uvCard" onSubmit={handleConnect}>
@@ -2650,6 +2681,8 @@ export function UnivetEgPortal() {
                   </>
                 )}
               </section>
+            </>
+          )}
             </>
           )}
         </>

@@ -1,6 +1,7 @@
 """Contratos do painel de dados reais e da deduplicação do Kommo."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -218,6 +219,8 @@ class InstagramPostItem(BaseModel):
     permalink: str | None = None
     media_type: str
     caption: str | None = None
+    media_url: str | None = None
+    thumbnail_url: str | None = None
     posted_at: datetime | None = None
     reach: int = 0
     views: int = 0
@@ -419,4 +422,25 @@ class InternalContactsScanIn(BaseModel):
 class InternalTagsApplyIn(BaseModel):
     contact_ids: list[int] | None = None
     extra_contacts: list[CustomInternalContactIn] | None = None
+
+
+class ManualInsightItem(BaseModel):
+    id: str | None = None
+    tone: Literal["oportunidade", "risco", "destaque"] = "destaque"
+    title: str = Field(..., min_length=1, max_length=120)
+    body: str = Field(..., min_length=1, max_length=500)
+    metric: str = Field(default="", max_length=40)
+    metric_label: str = Field(default="", max_length=80)
+    enabled: bool = True
+
+
+class PortalBiSettingsIn(BaseModel):
+    hidden_pipeline_ids: list[int] = Field(default_factory=list)
+    insights_mode: Literal["hybrid", "manual_only", "auto_only"] = "hybrid"
+    manual_insights: list[ManualInsightItem] = Field(default_factory=list)
+
+
+class PortalBiAiAnalysisIn(BaseModel):
+    days: int = 0
+    segment: str = "todos"
 
