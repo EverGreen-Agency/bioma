@@ -106,3 +106,7 @@ class NomusClient:
     def get_nfes(self, pagina: int = 1) -> list[dict[str, Any]]:
         data = self._request("GET", f"/nfes?pagina={pagina}")
         return data if isinstance(data, list) else []
+
+    def get_produto(self, product_id: int) -> dict[str, Any]:
+        data = self._request("GET", f"/produtos/{product_id}")
+        return data if isinstance(data, dict) else {}

@@ -277,13 +277,13 @@ def _build_executive_insights(
             {
                 "id": "media-reallocate",
                 "tone": "oportunidade",
-                "title": "Verba para realocar na mídia",
+                "title": "Eficiência entre campanhas",
                 "body": (
-                    f'"{zero_lead_high["campaign_name"]}" consumiu R$ {round(zero_lead_high["spend"]):,} sem conversão '
-                    f'reportada; "{best_cpl["campaign_name"]}" capta leads a R$ {round(best_cpl["cpl"]):,}.'
+                    f'"{zero_lead_high["campaign_name"]}" gerou {int(zero_lead_high.get("clicks") or 0)} cliques '
+                    f'com R$ {round(zero_lead_high["spend"]):,} sem conversão direta; "{best_cpl["campaign_name"]}" converte a R$ {round(best_cpl["cpl"]):,}.'
                 ).replace(",", "."),
                 "metric": f'R$ {round(zero_lead_high["spend"]):,}'.replace(",", "."),
-                "metric_label": "sem lead captado",
+                "metric_label": "sem conversão direta",
             }
         )
     elif best_cpl:
@@ -303,14 +303,15 @@ def _build_executive_insights(
     stale_open = int(totals.get("stale_open") or 0)
     if without_rep > 0 and leads_total > 0:
         pct = round((without_rep / leads_total) * 100)
+        stale_note = f" ({stale_open} em aberto há +{dashboard.get('stale_after_days', 7)}d)" if stale_open > 0 else ""
         insights.append(
             {
                 "id": "crm-without-rep",
                 "tone": "risco",
-                "title": "Leads sem consultor atribuído",
-                "body": f"{without_rep} leads ({pct}% do recorte) ainda estão sem consultor responsável no Kommo CRM.",
-                "metric": f"{without_rep}",
-                "metric_label": "leads sem dono",
+                "title": "Preenchimento de representante",
+                "body": f"{without_rep} de {leads_total} leads ({pct}%) estão sem consultor atribuído no campo do Kommo{stale_note}.",
+                "metric": f"{pct}%",
+                "metric_label": "sem consultor no CRM",
             }
         )
     elif stale_open > 0:
@@ -334,8 +335,8 @@ def _build_executive_insights(
             {
                 "id": "nomus-top-product",
                 "tone": "destaque",
-                "title": "Produto que lidera o faturamento",
-                "body": f'{top["label"]} soma {top["quantidade"]} unidades faturadas no Nomus ERP neste período.',
+                "title": "Item que lidera a receita",
+                "body": f'{top["label"]} soma {top["quantidade"]} unidades faturadas no Nomus ERP neste recorte.',
                 "metric": f"{share_pct}%",
                 "metric_label": "da receita do período",
             }
@@ -355,6 +356,22 @@ def _build_executive_insights(
                 "metric_label": "das perdas do CRM",
             }
         )
+    elif nomus_data and nomus_data.get("triangulation"):
+        tri = nomus_data["triangulation"]
+        pedidos_total = int(nomus_data.get("pedidos_count") or 0)
+        conc = int(tri.get("conciliated_orders_count") or 0)
+        if pedidos_total > 0:
+            conc_pct = round(float(tri.get("conciliated_pct") or 0) * 100)
+            insights.append(
+                {
+                    "id": "erp-triangulation-gap",
+                    "tone": "oportunidade",
+                    "title": "Conciliação ERP ⟷ Kommo",
+                    "body": f"{conc} de {pedidos_total} pedidos do Nomus estão vinculados a um lead do CRM; preencher telefone/CPF e UTMs eleva o ROAS real.",
+                    "metric": f"{conc_pct}%",
+                    "metric_label": "pedidos conciliados",
+                }
+            )
 
     return insights[:4]
 

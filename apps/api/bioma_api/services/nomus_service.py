@@ -36,6 +36,7 @@ _CACHE: dict[str, Any] = {
     "representantes": [],
     "vendedores": [],
     "clients_cache": {},
+    "products_cache": {},
 }
 _CACHE_TTL_SECONDS = 300.0  # 5 minutos
 
@@ -81,6 +82,23 @@ def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
                 if len(batch) < 50:
                     break
             _CACHE["clients_cache"] = {c["id"]: c for c in clients_list if isinstance(c, dict) and "id" in c}
+
+        products_cache: dict[int, str] = _CACHE.get("products_cache") or {}
+        needed_pids = {
+            int(it["idProduto"])
+            for p in pedidos
+            for it in (p.get("itensPedido") or [])
+            if it.get("idProduto") and not (it.get("observacoes") or "").strip() and int(it["idProduto"]) not in products_cache
+        }
+        for pid in list(needed_pids)[:60]:
+            try:
+                prod = client.get_produto(pid)
+                label = (prod.get("descricao") or "").strip() or (prod.get("nome") or "").strip()
+                if label:
+                    products_cache[pid] = label
+            except Exception:
+                continue
+        _CACHE["products_cache"] = products_cache
     except Exception as exc:
         logger.warning("Falha ao atualizar dados do Nomus ERP: %s", exc)
         if not _CACHE["pedidos"]:
@@ -91,6 +109,7 @@ def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
                 "vendedores": [],
                 "pedidos": [],
                 "clients_cache": {},
+                "products_cache": {},
             }
 
     return _CACHE
@@ -509,6 +528,19 @@ def compute_nomus_analytics(
     marketing_revenue = 0.0
     order_points: list[dict[str, Any]] = []
 
+    products_cache = data.get("products_cache") or {}
+
+    def _item_label(it: dict[str, Any]) -> str:
+        obs = (it.get("observacoes") or "").strip()
+        if obs:
+            return obs
+        pid = it.get("idProduto")
+        if pid is not None:
+            cached_name = products_cache.get(int(pid)) or products_cache.get(pid)
+            if cached_name:
+                return cached_name
+        return f"Produto #{it.get('idProduto', it.get('item', 'Item'))}"
+
     for idx, rec in enumerate(reconciled_records):
         p, emissao_ts, valor, cli_nome, cli_uf, vendedor_nome, territorio, status_tri, matched_lead_id, origem, match_method = rec
         faturamento_total += valor
@@ -526,8 +558,7 @@ def compute_nomus_analytics(
         vend_entry["revenue"] += valor
 
         for it in p.get("itensPedido") or []:
-            obs = (it.get("observacoes") or "").strip()
-            item_desc = obs if obs else f"Produto #{it.get('idProduto', it.get('item', 'Item'))}"
+            item_desc = _item_label(it)
             product_counts[item_desc] += int(float(it.get("quantidade") or 1))
             product_values[item_desc] += parse_ptbr_float(it.get("valorUnitario")) * float(it.get("quantidade") or 1)
 
@@ -543,11 +574,7 @@ def compute_nomus_analytics(
         order_points.append({"ts": emissao_ts, "valor": valor, "conciliated": status_tri == "conciliado", "lead_id": matched_lead_id, "origem": origem})
 
         if idx < 60:
-            produtos_list = []
-            for it in (p.get("itensPedido") or []):
-                obs = (it.get("observacoes") or "").strip()
-                desc = obs if obs else f"Produto #{it.get('idProduto', it.get('item', 'Item'))}"
-                produtos_list.append(desc)
+            produtos_list = [_item_label(it) for it in (p.get("itensPedido") or [])]
             if not produtos_list:
                 produtos_list = ["Lupa Univet Personalizada"]
 
