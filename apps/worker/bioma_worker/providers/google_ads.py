@@ -182,7 +182,9 @@ def _search(
     rows: list[dict[str, Any]] = []
     page_token: str | None = None
     while True:
-        body: dict[str, Any] = {"query": " ".join(query.split()), "pageSize": 10000}
+        # Google Ads API v17+ recusa `pageSize` (PAGE_SIZE_NOT_SUPPORTED): a página
+        # é fixa em 10.000 linhas e a paginação segue só por `nextPageToken`.
+        body: dict[str, Any] = {"query": " ".join(query.split())}
         if page_token:
             body["pageToken"] = page_token
         response = client.request_json("POST", endpoint, SCOPE, json_body=body, headers=headers)
