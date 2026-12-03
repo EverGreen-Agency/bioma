@@ -1,3 +1,5 @@
+import logging
+import time
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -5,6 +7,8 @@ from uuid import UUID
 import httpx
 
 from bioma_worker.storage import resolve_workspace_id, upsert_rows
+
+logger = logging.getLogger(__name__)
 
 # Graph API v22+ substituiu `impressions` e `plays` pela métrica unificada `views`.
 # `ig_reels_avg_watch_time` só é aceita em Reels; se falhar em outro vídeo,
@@ -54,11 +58,95 @@ def sync(
         rows.append(_row(workspace_id, client_id, item, insights))
 
     count = upsert_rows(conn, "workspace_instagram_posts", UPSERT_COLUMNS, ("workspace_id", "ig_media_id"), rows)
+    _sync_account_snapshot(conn, client, settings, access_token, ig_account_id, workspace_id, client_id)
 
     if settings.openai_api_key:
         _transcribe_pending(conn, client, settings, workspace_id)
 
     return count
+
+
+def _sync_account_snapshot(
+    conn,
+    client: httpx.Client,
+    settings,
+    access_token: str,
+    ig_account_id: str,
+    workspace_id: UUID,
+    client_id: UUID,
+) -> None:
+    """Captura seguidores e visitas recentes ao perfil sem interromper a coleta de posts."""
+    profile_url = f"https://graph.facebook.com/{settings.instagram_api_version}/{ig_account_id}"
+    try:
+        profile_resp = client.get(
+            profile_url,
+            params={"access_token": access_token, "fields": "id,username,followers_count,media_count"},
+        )
+        profile_resp.raise_for_status()
+        profile = profile_resp.json()
+        if "error" in profile or "id" not in profile:
+            return
+    except Exception as exc:
+        logger.warning("Falha ao ler perfil do Instagram %s: %s", ig_account_id, exc)
+        return
+
+    profile_views_30d: int | None = None
+    website_clicks_30d: int | None = None
+    until = int(time.time())
+    since = until - 28 * 86400
+    try:
+        ins_resp = client.get(
+            f"{profile_url}/insights",
+            params={
+                "access_token": access_token,
+                "metric": "profile_views,website_clicks",
+                "period": "day",
+                "metric_type": "total_value",
+                "since": str(since),
+                "until": str(until),
+            },
+        )
+        ins_resp.raise_for_status()
+        ins_payload = ins_resp.json()
+        for entry in ins_payload.get("data", []):
+            name = entry.get("name")
+            total_val = (entry.get("total_value") or {}).get("value")
+            if total_val is None:
+                continue
+            if name == "profile_views":
+                profile_views_30d = int(total_val)
+            elif name == "website_clicks":
+                website_clicks_30d = int(total_val)
+    except Exception as exc:
+        logger.warning("Falha ao ler insights de perfil IG %s: %s", ig_account_id, exc)
+
+    upsert_rows(
+        conn,
+        "workspace_instagram_account_snapshots",
+        (
+            "workspace_id",
+            "client_id",
+            "ig_account_id",
+            "username",
+            "followers_count",
+            "media_count",
+            "profile_views_30d",
+            "website_clicks_30d",
+        ),
+        ("workspace_id", "ig_account_id"),
+        [
+            {
+                "workspace_id": workspace_id,
+                "client_id": client_id,
+                "ig_account_id": ig_account_id,
+                "username": profile.get("username"),
+                "followers_count": int(profile["followers_count"]) if profile.get("followers_count") is not None else None,
+                "media_count": int(profile["media_count"]) if profile.get("media_count") is not None else None,
+                "profile_views_30d": profile_views_30d,
+                "website_clicks_30d": website_clicks_30d,
+            }
+        ],
+    )
 
 
 def _fetch_media(client: httpx.Client, endpoint: str, params: dict[str, str], date_from: date) -> list[dict[str, Any]]:
