@@ -857,6 +857,59 @@ export type InstagramOrganicSummary = {
   top_posts: InstagramPostItem[];
 };
 
+export type Ga4SourceItem = {
+  source: string;
+  medium: string;
+  campaign: string | null;
+  sessions: number;
+  total_users: number;
+  engagement_rate: number;
+  key_events: number;
+};
+
+export type Ga4LandingPageItem = {
+  landing_page: string;
+  sessions: number;
+  engagement_rate: number;
+  key_events: number;
+};
+
+export type Ga4Summary = {
+  sessions: number;
+  total_users: number;
+  new_users: number;
+  engaged_sessions: number;
+  engagement_rate: number;
+  key_events: number;
+  top_sources: Ga4SourceItem[];
+  top_landing_pages: Ga4LandingPageItem[];
+};
+
+export type GscQueryItem = {
+  query: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+};
+
+export type GscPageItem = {
+  page: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+};
+
+export type SearchConsoleSummary = {
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  avg_position: number | null;
+  top_queries: GscQueryItem[];
+  top_pages: GscPageItem[];
+};
+
 export type MediaAnalyticsSummary = {
   sources: MediaSourceStatus[];
   google_ads: MediaChannelTotals;
@@ -869,6 +922,8 @@ export type MediaAnalyticsSummary = {
   campaigns: MediaCampaignItem[];
   creatives?: MediaCreativeItem[];
   instagram: InstagramOrganicSummary;
+  ga4?: Ga4Summary | null;
+  search_console?: SearchConsoleSummary | null;
 };
 
 export type AcquisitionChannelItem = {

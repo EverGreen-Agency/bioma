@@ -141,11 +141,19 @@ export function ConnectionsChecklist({
   const initialGoogle = status.ads?.google_ads_id || savedLocal?.googleId || "";
   const initialMeta = status.ads?.meta_ads_id || savedLocal?.metaId || "";
   const initialInstagram = status.ads?.instagram_id || savedLocal?.instagramId || "";
+  const initialGa4 = status.ads?.ga4_property_id || savedLocal?.ga4Id || "";
+  const initialGsc = status.ads?.search_console_site || savedLocal?.gscSite || "";
+  const initialGtm = status.ads?.gtm_container || savedLocal?.gtmContainer || "";
 
   const [googleId, setGoogleId] = useState(initialGoogle);
   const [metaId, setMetaId] = useState(initialMeta);
   const [instagramId, setInstagramId] = useState(initialInstagram);
-  const [isLocked, setIsLocked] = useState(Boolean(initialGoogle || initialMeta || initialInstagram));
+  const [ga4Id, setGa4Id] = useState(initialGa4);
+  const [gscSite, setGscSite] = useState(initialGsc);
+  const [gtmContainer, setGtmContainer] = useState(initialGtm);
+  const [isLocked, setIsLocked] = useState(
+    Boolean(initialGoogle && initialMeta && initialInstagram && initialGa4 && initialGsc),
+  );
   const [saving, setSaving] = useState(false);
   const [syncingAds, setSyncingAds] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -153,6 +161,9 @@ export function ConnectionsChecklist({
   const googleConnected = Boolean(status.ads?.google_ads_id || googleId.trim());
   const metaConnected = Boolean(status.ads?.meta_ads_id || metaId.trim());
   const instagramConnected = Boolean(status.ads?.instagram_id || instagramId.trim());
+  const ga4Connected = Boolean(status.ads?.ga4_property_id || ga4Id.trim());
+  const gscConnected = Boolean(status.ads?.search_console_site || gscSite.trim());
+  const gtmConnected = Boolean(status.ads?.gtm_container || gtmContainer.trim());
 
   async function handleSaveAds(e: React.FormEvent) {
     e.preventDefault();
@@ -163,11 +174,21 @@ export function ConnectionsChecklist({
         google_ads_id: googleId.trim(),
         meta_ads_id: metaId.trim(),
         instagram_id: instagramId.trim(),
+        ga4_property_id: ga4Id.trim(),
+        search_console_site: gscSite.trim(),
+        gtm_container: gtmContainer.trim(),
       });
       try {
         localStorage.setItem(
           ADS_STORAGE_KEY,
-          JSON.stringify({ googleId: googleId.trim(), metaId: metaId.trim(), instagramId: instagramId.trim() }),
+          JSON.stringify({
+            googleId: googleId.trim(),
+            metaId: metaId.trim(),
+            instagramId: instagramId.trim(),
+            ga4Id: ga4Id.trim(),
+            gscSite: gscSite.trim(),
+            gtmContainer: gtmContainer.trim(),
+          }),
         );
       } catch {}
       setIsLocked(true);
@@ -277,11 +298,57 @@ export function ConnectionsChecklist({
       owner: "Univet + EverGreen",
     },
     {
-      name: "GA4 e GTM do site",
-      on: false,
-      state: "Não ligado a este painel",
-      unlocks: "Eventos do site e UTMs gravadas no lead",
-      next: "Univet dá acesso de Leitor no GA4 e no GTM; o formulário passa as UTMs para o Kommo.",
+      name: "GA4 · Analytics do site",
+      on: ga4Connected && !status.ads?.ga4_last_error,
+      state: status.ads?.ga4_last_error
+        ? `Erro no sync (${status.ads.ga4_property_id || ga4Id})`
+        : ga4Connected
+          ? `Conectado (${status.ads?.ga4_property_id || ga4Id})`
+          : "Não conectado",
+      unlocks: "Sessões, taxa de engajamento, landing pages e eventos do site",
+      next: status.ads?.ga4_last_error
+        ? status.ads.ga4_last_error
+        : ga4Connected
+          ? (status.ads?.ga4_last_synced_at
+              ? `Último sync: ${formatDateTime(status.ads.ga4_last_synced_at)}`
+              : "Propriedade salva. Aguardando execução do worker.")
+          : "Adicione bioma-worker@bioma-integracoes.iam.gserviceaccount.com como Leitor no GA4 e informe o Property ID abaixo.",
+      owner: "Univet + EverGreen",
+    },
+    {
+      name: "Google Search Console (SEO)",
+      on: gscConnected && !status.ads?.search_console_last_error,
+      state: status.ads?.search_console_last_error
+        ? `Erro no sync (${status.ads.search_console_site || gscSite})`
+        : gscConnected
+          ? `Conectado (${status.ads?.search_console_site || gscSite})`
+          : "Não conectado",
+      unlocks: "Palavras-chave buscadas no Google, cliques orgânicos, CTR e posição",
+      next: status.ads?.search_console_last_error
+        ? status.ads.search_console_last_error
+        : gscConnected
+          ? (status.ads?.search_console_last_synced_at
+              ? `Último sync: ${formatDateTime(status.ads.search_console_last_synced_at)}`
+              : "Propriedade salva. Aguardando execução do worker.")
+          : "Adicione a service account como Leitora no Search Console e informe a propriedade (ex: sc-domain:univetloupes.com.br) abaixo.",
+      owner: "Univet + EverGreen",
+    },
+    {
+      name: "GTM · Tag Manager (Opcional)",
+      on: gtmConnected && !status.ads?.gtm_last_error,
+      state: status.ads?.gtm_last_error
+        ? `Erro no sync (${status.ads.gtm_container || gtmContainer})`
+        : gtmConnected
+          ? `Conectado (${status.ads?.gtm_container || gtmContainer})`
+          : "Não conectado",
+      unlocks: "Auditoria automática de Google Tag, Pixel e Conversion Linker",
+      next: status.ads?.gtm_last_error
+        ? status.ads.gtm_last_error
+        : gtmConnected
+          ? (status.ads?.gtm_last_synced_at
+              ? `Último sync: ${formatDateTime(status.ads.gtm_last_synced_at)}`
+              : "Contêiner salvo. Aguardando auditoria do worker.")
+          : "Informe account_id/container_id abaixo após dar permissão de Leitura no GTM.",
       owner: "Univet + EverGreen",
     },
   ];
@@ -409,10 +476,10 @@ export function ConnectionsChecklist({
         <p style={{ fontSize: 12, color: "var(--uv-text-2)", marginBottom: 12 }}>
           {isLocked
             ? "Contas vinculadas e ativas. Os IDs abaixo estão travados e sincronizados com os dados de atribuição do painel."
-            : "Insira aqui as contas de anúncio da Univet para vincular ao BI e destravar o cálculo de CPL, CAC e ROAS."}
+            : "Insira os IDs da Univet (Mídia Paga, Instagram, GA4, Search Console e GTM). Para GA4/Search/GTM, garanta acesso de Leitor para bioma-worker@bioma-integracoes.iam.gserviceaccount.com."}
         </p>
 
-        <form onSubmit={handleSaveAds} style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <form onSubmit={handleSaveAds} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12, alignItems: "end" }}>
           <div style={{ flex: "1 1 200px" }}>
             <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--uv-text-3)", marginBottom: 4 }}>
               <span>Google Ads Customer ID</span>
@@ -489,11 +556,86 @@ export function ConnectionsChecklist({
             />
           </div>
           <div>
+            <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--uv-text-3)", marginBottom: 4 }}>
+              <span>GA4 Property ID</span>
+              {ga4Connected && <span style={{ color: "var(--uv-good)", fontSize: 10 }}>● Conectado</span>}
+            </label>
+            <input
+              type="text"
+              disabled={isLocked || saving}
+              className="uvInput"
+              style={{
+                width: "100%",
+                padding: "7px 10px",
+                fontSize: 13,
+                background: isLocked ? "rgba(255,255,255,0.03)" : "var(--uv-surface-2)",
+                border: isLocked ? "1px solid rgba(39, 174, 130, 0.3)" : "1px solid var(--uv-line-strong)",
+                borderRadius: 6,
+                color: isLocked ? "var(--uv-good)" : "var(--uv-text)",
+                cursor: isLocked ? "not-allowed" : "text",
+                fontFamily: "monospace",
+              }}
+              placeholder="Ex: 123456789"
+              value={ga4Id}
+              onChange={(e) => setGa4Id(e.target.value)}
+            />
+          </div>
+          <div>
+            <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--uv-text-3)", marginBottom: 4 }}>
+              <span>Google Search Console</span>
+              {gscConnected && <span style={{ color: "var(--uv-good)", fontSize: 10 }}>● Conectado</span>}
+            </label>
+            <input
+              type="text"
+              disabled={isLocked || saving}
+              className="uvInput"
+              style={{
+                width: "100%",
+                padding: "7px 10px",
+                fontSize: 13,
+                background: isLocked ? "rgba(255,255,255,0.03)" : "var(--uv-surface-2)",
+                border: isLocked ? "1px solid rgba(39, 174, 130, 0.3)" : "1px solid var(--uv-line-strong)",
+                borderRadius: 6,
+                color: isLocked ? "var(--uv-good)" : "var(--uv-text)",
+                cursor: isLocked ? "not-allowed" : "text",
+                fontFamily: "monospace",
+              }}
+              placeholder="Ex: sc-domain:univetloupes.com.br"
+              value={gscSite}
+              onChange={(e) => setGscSite(e.target.value)}
+            />
+          </div>
+          <div>
+            <label style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--uv-text-3)", marginBottom: 4 }}>
+              <span>GTM (account/container)</span>
+              {gtmConnected && <span style={{ color: "var(--uv-good)", fontSize: 10 }}>● Conectado</span>}
+            </label>
+            <input
+              type="text"
+              disabled={isLocked || saving}
+              className="uvInput"
+              style={{
+                width: "100%",
+                padding: "7px 10px",
+                fontSize: 13,
+                background: isLocked ? "rgba(255,255,255,0.03)" : "var(--uv-surface-2)",
+                border: isLocked ? "1px solid rgba(39, 174, 130, 0.3)" : "1px solid var(--uv-line-strong)",
+                borderRadius: 6,
+                color: isLocked ? "var(--uv-good)" : "var(--uv-text)",
+                cursor: isLocked ? "not-allowed" : "text",
+                fontFamily: "monospace",
+              }}
+              placeholder="Ex: 600123456/12345678"
+              value={gtmContainer}
+              onChange={(e) => setGtmContainer(e.target.value)}
+            />
+          </div>
+          <div>
             {!isLocked ? (
               <button
                 type="submit"
                 className="uvBtnPrimary"
-                disabled={saving || (!googleId.trim() && !metaId.trim() && !instagramId.trim())}
+                disabled={saving || (!googleId.trim() && !metaId.trim() && !instagramId.trim() && !ga4Id.trim() && !gscSite.trim() && !gtmContainer.trim())}
                 style={{ padding: "8px 16px", fontSize: 13 }}
               >
                 {saving ? "Salvando..." : "Salvar e Bloquear IDs"}

@@ -84,6 +84,9 @@ const PROVIDER_LABELS: Record<string, string> = {
   google_ads: "Google Ads",
   meta_ads: "Meta Ads",
   instagram_organic: "Instagram Orgânico",
+  ga4: "Google Analytics 4",
+  search_console: "Search Console",
+  gtm: "Google Tag Manager",
 };
 
 export function formatDateTime(value: string | number | null) {
@@ -220,6 +223,8 @@ function Sources({ data, subdomain }: { data: KommoDashboard; subdomain: string 
   const g = mediaSources.find((s) => s.provider === "google_ads");
   const m = mediaSources.find((s) => s.provider === "meta_ads");
   const ig = mediaSources.find((s) => s.provider === "instagram_organic");
+  const ga4 = mediaSources.find((s) => s.provider === "ga4");
+  const gsc = mediaSources.find((s) => s.provider === "search_console");
 
   const sources = [
     {
@@ -251,6 +256,18 @@ function Sources({ data, subdomain }: { data: KommoDashboard; subdomain: string 
       detail: data.media?.instagram?.username ? `@${data.media.instagram.username}` : ig?.account_id ? `Conta ${ig.account_id}` : "Alcance orgânico",
       on: Boolean(ig?.connected && ig.status !== "error"),
       state: ig?.status === "error" ? "Erro na coleta" : ig?.last_synced_at ? `Lido ${formatDateTime(ig.last_synced_at)}` : ig?.connected ? "Aguardando worker" : "Pendente",
+    },
+    {
+      name: "GA4 (Site)",
+      detail: ga4?.account_id ? ga4.account_id.replace("properties/", "Prop. ") : "Sessões e eventos",
+      on: Boolean(ga4?.connected && ga4.status !== "error"),
+      state: ga4?.status === "error" ? "Erro na coleta" : ga4?.last_synced_at ? `Lido ${formatDateTime(ga4.last_synced_at)}` : ga4?.connected ? "Aguardando worker" : "Não configurado",
+    },
+    {
+      name: "Search Console",
+      detail: gsc?.account_id ? gsc.account_id : "Buscas orgânicas Google",
+      on: Boolean(gsc?.connected && gsc.status !== "error"),
+      state: gsc?.status === "error" ? "Erro na coleta" : gsc?.last_synced_at ? `Lido ${formatDateTime(gsc.last_synced_at)}` : gsc?.connected ? "Aguardando worker" : "Não configurado",
     },
   ];
 
@@ -1258,6 +1275,141 @@ export function KommoDashboardBody({
             </ul>
           ) : (
             <div className="uvEmpty">Nenhuma publicação sincronizada para este recorte.</div>
+          )}
+        </section>
+      </div>
+
+      {/* Auditoria de Triangulação (Kommo CRM <-> Nomus ERP) */}
+      {nomus?.triangulation && totalOrders > 0 && (
+        <section className="uvCard">
+          <CardHeader
+            title="Auditoria de atribuição · Kommo CRM ⟷ Nomus ERP"
+            subtitle="Cruzamento determinístico por documento, telefone, e-mail, nome/UF e janela temporal entre vendas faturadas e leads do CRM"
+          >
+            <span className="uvTag">{fmtPct(nomus.triangulation.conciliated_pct, 0)} conciliados</span>
+          </CardHeader>
+          <dl className="uvStatGrid">
+            <div>
+              <dt>Pedidos conciliados ao CRM</dt>
+              <dd>{fmtInt(nomus.triangulation.conciliated_orders_count)} pedidos</dd>
+            </div>
+            <div>
+              <dt>Receita conciliada ao CRM</dt>
+              <dd>{fmtBRL(nomus.triangulation.conciliated_revenue)}</dd>
+            </div>
+            <div>
+              <dt>Receita atribuída a Mídia (Ads)</dt>
+              <dd>{fmtBRL(nomus.triangulation.marketing_attributed_revenue)}</dd>
+            </div>
+            <div>
+              <dt>Venda direta / sem vínculo CRM</dt>
+              <dd>{fmtInt(nomus.triangulation.direct_orders_count)} pedidos · {fmtCompactBRL(nomus.triangulation.direct_revenue)}</dd>
+            </div>
+          </dl>
+          <div style={{ marginTop: 14 }}>
+            <div className="uvProductHead" style={{ marginBottom: 6 }}>
+              <span>Composição da receita faturada</span>
+              <strong>{fmtBRL(nomus.triangulation.conciliated_revenue)} conciliados vs. {fmtBRL(nomus.triangulation.direct_revenue)} diretos</strong>
+            </div>
+            <div className="uvProductBar">
+              <InlineBar share={nomus.triangulation.conciliated_pct} color="var(--uv-series-1)" />
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Tráfego do site (GA4) & Busca Orgânica (Google Search Console) */}
+      <div className="uvRow uvRow-7-5">
+        <section className="uvCard">
+          <CardHeader
+            title="Site & Landing Pages · Google Analytics 4"
+            subtitle="Sessões, engajamento e eventos-chave de conversão do site Univet"
+          />
+          {media?.ga4 ? (
+            <>
+              <dl className="uvStatGrid" style={{ marginBottom: 16 }}>
+                <div><dt>Sessões</dt><dd>{fmtInt(media.ga4.sessions)}</dd></div>
+                <div><dt>Usuários</dt><dd>{fmtInt(media.ga4.total_users)}</dd></div>
+                <div><dt>Engajamento</dt><dd>{fmtPct(media.ga4.engagement_rate)}</dd></div>
+                <div><dt>Eventos-chave</dt><dd>{fmtInt(media.ga4.key_events)}</dd></div>
+              </dl>
+              {media.ga4.top_sources.length > 0 && (
+                <div className="uvTableWrap">
+                  <table className="uvTable">
+                    <thead>
+                      <tr>
+                        <th>Origem / Mídia</th>
+                        <th className="uvNum">Sessões</th>
+                        <th className="uvNum">Engajamento</th>
+                        <th className="uvNum">Eventos</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {media.ga4.top_sources.slice(0, 6).map((src, i) => (
+                        <tr key={`${src.source}-${src.medium}-${i}`}>
+                          <td>
+                            <strong>{src.source} / {src.medium}</strong>
+                            {src.campaign && <span className="uvCellSub">{src.campaign}</span>}
+                          </td>
+                          <td className="uvNum">{fmtInt(src.sessions)}</td>
+                          <td className="uvNum">{fmtPct(src.engagement_rate)}</td>
+                          <td className="uvNum">{fmtInt(src.key_events)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="uvEmpty">
+              GA4 ainda não vinculado. Adicione o <strong>Property ID</strong> em <code>Operação EG</code> e dê acesso de Leitor para <code>bioma-worker@bioma-integracoes.iam.gserviceaccount.com</code>.
+            </div>
+          )}
+        </section>
+
+        <section className="uvCard">
+          <CardHeader
+            title="Busca orgânica · Google Search Console"
+            subtitle="Termos pesquisados no Google que levam tráfego orgânico ao site"
+          />
+          {media?.search_console ? (
+            <>
+              <dl className="uvStatGrid" style={{ marginBottom: 16 }}>
+                <div><dt>Cliques orgânicos</dt><dd>{fmtInt(media.search_console.clicks)}</dd></div>
+                <div><dt>Impressões</dt><dd>{fmtInt(media.search_console.impressions)}</dd></div>
+                <div><dt>CTR médio</dt><dd>{fmtPct(media.search_console.ctr)}</dd></div>
+                <div><dt>Posição média</dt><dd>{media.search_console.avg_position != null ? `${media.search_console.avg_position.toLocaleString("pt-BR")}ª` : "n/d"}</dd></div>
+              </dl>
+              {media.search_console.top_queries.length > 0 && (
+                <div className="uvTableWrap">
+                  <table className="uvTable">
+                    <thead>
+                      <tr>
+                        <th>Termo buscado</th>
+                        <th className="uvNum">Cliques</th>
+                        <th className="uvNum">Impressões</th>
+                        <th className="uvNum">Posição</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {media.search_console.top_queries.slice(0, 6).map((q) => (
+                        <tr key={q.query}>
+                          <td><strong>{q.query}</strong></td>
+                          <td className="uvNum">{fmtInt(q.clicks)}</td>
+                          <td className="uvNum">{fmtInt(q.impressions)}</td>
+                          <td className="uvNum">{q.position.toLocaleString("pt-BR")}ª</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="uvEmpty">
+              Search Console ainda não vinculado. Adicione a propriedade (<code>sc-domain:...</code>) em <code>Operação EG</code> com acesso de Leitor para a conta de serviço.
+            </div>
           )}
         </section>
       </div>
