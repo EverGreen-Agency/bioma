@@ -603,7 +603,7 @@ export function KommoDashboardBody({
   const currentDim = rankedDimTabs.find((d) => d.key === activeDim) ?? rankedDimTabs[0];
 
   return (
-    <div className="uvScope" style={{ display: "flex", flexDirection: "column", gap: "var(--uv-gap)" }}>
+    <div className="uvScope">
       {/* Fontes conectadas */}
       <Sources data={data} subdomain={subdomain} />
 
@@ -839,6 +839,51 @@ export function KommoDashboardBody({
           </dl>
         </section>
       </div>
+
+      {/* Etapas detalhadas dos funis dentro do Kommo CRM */}
+      {data.pipelines.length > 0 && (
+        <section className="uvCard" aria-label="Etapas dos funis no Kommo CRM">
+          <CardHeader
+            title="Etapas dos leads nos funis (Kommo CRM)"
+            subtitle="Distribuição exata de onde cada oportunidade do recorte está agora dentro dos pipelines do Kommo"
+          />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px 28px" }}>
+            {data.pipelines.map((pipeline) => {
+              const pipeMax = Math.max(...pipeline.stages.map((s) => s.count), 1);
+              return (
+                <div key={pipeline.id} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", paddingBottom: 8, borderBottom: "1px solid var(--uv-line)" }}>
+                    <strong style={{ fontSize: 14 }}>{pipeline.name}</strong>
+                    <span style={{ fontSize: 12, color: "var(--uv-text-3)" }}>{fmtInt(pipeline.leads)} leads</span>
+                  </div>
+                  <ul className="uvBarList uvBarListStatic">
+                    {pipeline.stages.map((stage) => {
+                      const barColor =
+                        stage.kind === "won"
+                          ? "var(--uv-good)"
+                          : stage.kind === "lost"
+                            ? "var(--uv-critical)"
+                            : "var(--uv-accent)";
+                      const pct = pipeline.leads > 0 ? stage.count / pipeline.leads : 0;
+                      return (
+                        <li key={stage.id} className="uvBarListRow">
+                          <span className="uvBarListName">{stage.name}</span>
+                          <span className="uvBarListTrack">
+                            <InlineBar share={stage.count / pipeMax} color={barColor} />
+                          </span>
+                          <span className="uvBarListValue">
+                            {fmtInt(stage.count)} <em style={{ fontStyle: "normal", color: "var(--uv-text-3)", fontSize: 11 }}>({fmtPct(pct, 0)})</em>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Geografia + Consultores */}
       <section className="uvCard">
