@@ -4845,6 +4845,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Tracking Overview
+         * @description Campos de tracking achados no Kommo (incl. grupo Estatística), sessões REF e atribuições.
+         */
+        get: operations["portal_eg_tracking_overview_portal_api__slug__eg_tracking_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/tracking/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Tracking Reprocess
+         * @description Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo.
+         */
+        post: operations["portal_eg_tracking_reprocess_portal_api__slug__eg_tracking_reprocess_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/triangulation/apply-won": {
         parameters: {
             query?: never;
@@ -4919,6 +4959,29 @@ export interface paths {
          * @description Destino do webhook do Kommo. Responde na hora e classifica em segundo plano.
          */
         post: operations["portal_kommo_webhook_portal_api__slug__kommo_webhook__secret__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/tracking/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Tracking Session
+         * @description Recebe do site o clique no WhatsApp: código REF + UTMs / click IDs da visita.
+         *
+         *     Aceita `application/json` ou `text/plain` (navigator.sendBeacon) para não exigir preflight.
+         *     Só guarda chaves conhecidas, com tamanho limitado; um REF já gravado nunca é sobrescrito.
+         */
+        post: operations["portal_tracking_session_portal_api__slug__tracking_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15040,6 +15103,14 @@ export interface components {
             access_token: string;
             /** Subdomain */
             subdomain: string;
+        };
+        /** PortalTrackingReprocessInput */
+        PortalTrackingReprocessInput: {
+            /**
+             * Limit
+             * @default 30
+             */
+            limit: number;
         };
         /** PortalTriangulationWonInput */
         PortalTriangulationWonInput: {
@@ -31079,6 +31150,80 @@ export interface operations {
             };
         };
     };
+    portal_eg_tracking_overview_portal_api__slug__eg_tracking_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_tracking_reprocess_portal_api__slug__eg_tracking_reprocess_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalTrackingReprocessInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_triangulation_apply_won_portal_api__slug__eg_triangulation_apply_won_post: {
         parameters: {
             query?: never;
@@ -31201,6 +31346,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_tracking_session_portal_api__slug__tracking_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

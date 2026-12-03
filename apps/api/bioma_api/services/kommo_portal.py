@@ -2460,22 +2460,30 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
         internal_ids = set(_internal_snapshot_lead_ids(snapshot, extra_contacts))
         api = _api(conn, organization_id)
     try:
-        specs = _field_specs(api)
-        auto_move = bool(get_settings().kommo_auto_move_stage)
-        for lead_id in lead_ids - recent - internal_ids:
-            # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
-            _classify_and_store(
-                organization_id,
-                api,
-                specs,
-                lead_id,
-                False,
-                "webhook",
-                auto_move_stage=auto_move,
-                extra_contacts=extra_contacts,
-            )
-    except httpx.HTTPError:
-        pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
+        try:
+            specs = _field_specs(api)
+            auto_move = bool(get_settings().kommo_auto_move_stage)
+            for lead_id in lead_ids - recent - internal_ids:
+                # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
+                _classify_and_store(
+                    organization_id,
+                    api,
+                    specs,
+                    lead_id,
+                    False,
+                    "webhook",
+                    auto_move_stage=auto_move,
+                    extra_contacts=extra_contacts,
+                )
+        except httpx.HTTPError:
+            pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
+        try:
+            # Origem do lead (REF do site / Click-to-WhatsApp Meta) -> grava UTMs vazias no Kommo.
+            from bioma_api.services import kommo_tracking
+
+            kommo_tracking.attribute_leads(api, organization_id, sorted(lead_ids - internal_ids))
+        except Exception:  # noqa: BLE001 - atribuição nunca derruba o webhook
+            logger.exception("Falha na atribuição de origem via webhook")
     finally:
         api.close()
 
