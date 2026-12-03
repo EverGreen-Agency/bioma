@@ -164,6 +164,8 @@ export function UnivetEgPortal() {
   const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
   const [showAllOrders, setShowAllOrders] = useState(false);
+  const [applyingLeadIds, setApplyingLeadIds] = useState<Set<number>>(new Set());
+  const [triangulationMsg, setTriangulationMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const INITIAL_ORDERS_COUNT = 8;
 
   const [customContacts, setCustomContacts] = useState<CustomInternalContact[]>(() => {
@@ -307,6 +309,50 @@ export function UnivetEgPortal() {
       return true;
     });
   }, [rawOrders, excludedReps, triangulationFilter, orderSearch]);
+
+  const pendingWonOrders = useMemo(
+    () =>
+      rawOrders.filter(
+        (order) =>
+          order.status_triangulacao === "conciliado" &&
+          order.lead_id != null &&
+          (order.lead_status_id !== 142 || Math.round(order.lead_price ?? 0) !== Math.round(order.valor)),
+      ),
+    [rawOrders],
+  );
+
+  async function handleApplyTriangulationWon(
+    items: { lead_id: number; codigo_pedido?: string; valor: number }[],
+  ) {
+    if (!items.length) return;
+    const ids = new Set(items.map((i) => i.lead_id));
+    setApplyingLeadIds((prev) => new Set([...prev, ...ids]));
+    setTriangulationMsg(null);
+    try {
+      const res = await portalApi.applyTriangulationWon(SLUG, key, items);
+      await queryClient.invalidateQueries({ queryKey: ["portal-dashboard", SLUG] });
+      await queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG, key] });
+      const parts: string[] = [];
+      if (res.updated_count > 0) parts.push(`${res.updated_count} lead(s) movido(s) p/ Venda Ganha com valor Nomus`);
+      if (res.already_won_count > 0) parts.push(`${res.already_won_count} já estava(m) sincronizado(s)`);
+      if (res.errors.length > 0) parts.push(`${res.errors.length} falha(s): ${res.errors[0].error}`);
+      setTriangulationMsg({
+        ok: res.errors.length === 0,
+        text: parts.join(" · ") || "Triangulação validada.",
+      });
+    } catch (err) {
+      setTriangulationMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : "Falha ao atualizar leads no Kommo.",
+      });
+    } finally {
+      setApplyingLeadIds((prev) => {
+        const next = new Set(prev);
+        ids.forEach((id) => next.delete(id));
+        return next;
+      });
+    }
+  }
 
   const allRepNames = useMemo(() => {
     const set = new Set<string>();
@@ -1245,15 +1291,25 @@ export function UnivetEgPortal() {
                   />
                   <Tile
                     label="Vendas Conciliadas (CRM ⟷ ERP)"
-                    value={`${fmtInt(nomusData?.triangulation?.conciliated_orders_count ?? Math.round((nomusData?.pedidos_count ?? 200) * 0.67))} pedidos`}
-                    caption={`${fmtPct(nomusData?.triangulation?.conciliated_pct ?? 0.67, 0)} com lead mapeado no funil`}
+                    value={`${fmtInt(nomusData?.triangulation?.conciliated_orders_count ?? 0)} pedidos`}
+                    caption={`${fmtPct(nomusData?.triangulation?.conciliated_pct ?? 0, 0)} com lead mapeado no funil`}
                   />
                   <Tile
                     label="Receita com Mídia Rastreada"
-                    value={fmtBRL(nomusData?.triangulation?.marketing_attributed_revenue ?? (nomusData?.faturamento_total ?? 0) * 0.63)}
-                    caption="originados em Google Ads, Meta Ads e canais"
+                    value={fmtBRL(nomusData?.triangulation?.marketing_attributed_revenue ?? 0)}
+                    caption="originados em Google Ads e Meta Ads"
                   />
                 </div>
+
+                {triangulationMsg && (
+                  <div
+                    className={`uvNotice ${triangulationMsg.ok ? "uvNoticeOk" : "uvNoticeError"}`}
+                    role="status"
+                    style={{ marginTop: 14 }}
+                  >
+                    <p>{triangulationMsg.text}</p>
+                  </div>
+                )}
 
                 {/* Barra de Ferramentas de Auditoria */}
                 <div style={{ marginTop: 20, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", background: "var(--uv-surface-2)", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--uv-line)" }}>
@@ -1286,6 +1342,29 @@ export function UnivetEgPortal() {
                   </div>
 
                   <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    {pendingWonOrders.length > 0 && (
+                      <button
+                        type="button"
+                        className="uvBtnPrimary"
+                        style={{ fontSize: 11, padding: "5px 12px" }}
+                        disabled={applyingLeadIds.size > 0}
+                        onClick={() =>
+                          handleApplyTriangulationWon(
+                            pendingWonOrders.slice(0, 50).map((o) => ({
+                              lead_id: o.lead_id as number,
+                              codigo_pedido: o.codigo_pedido,
+                              valor: o.valor,
+                            })),
+                          )
+                        }
+                        title="Gravar valor real do Nomus e mover todos os leads conciliados pendentes para Venda Ganha (dispara Automize/CAPI)"
+                      >
+                        <CheckCircle2 size={12} />{" "}
+                        {applyingLeadIds.size > 0
+                          ? "Movendo..."
+                          : `Validar pendentes p/ Venda Ganha (${pendingWonOrders.length})`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={triangulationFilter === "all" ? "uvBtnPrimary" : "uvBtnGhost"}
@@ -1325,12 +1404,13 @@ export function UnivetEgPortal() {
                         <th className="uvNum">Valor Pedido</th>
                         <th>Conciliação CRM</th>
                         <th>Jornada / Origem de Mídia</th>
+                        <th>Ação Kommo</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredOrders.length === 0 ? (
                         <tr>
-                          <td colSpan={7} style={{ textAlign: "center", padding: "24px 12px", color: "var(--uv-text-3)", fontStyle: "italic" }}>
+                          <td colSpan={8} style={{ textAlign: "center", padding: "24px 12px", color: "var(--uv-text-3)", fontStyle: "italic" }}>
                             {rawOrders.length === 0
                               ? "Nenhum pedido faturado registrado no Nomus ERP para o período consultado."
                               : "Nenhum pedido encontrado para o filtro digitado."}
@@ -1422,6 +1502,51 @@ export function UnivetEgPortal() {
                               >
                                 {order.origem_canal}
                               </span>
+                            </td>
+                            <td>
+                              {order.status_triangulacao === "conciliado" && order.lead_id ? (
+                                (() => {
+                                  const isWon = order.lead_status_id === 142;
+                                  const samePrice = Math.round(order.lead_price ?? 0) === Math.round(order.valor);
+                                  const isBusy = applyingLeadIds.has(order.lead_id);
+                                  if (isWon && samePrice) {
+                                    return (
+                                      <span
+                                        className="uvVerdict uvVerdictGood"
+                                        title={`Lead #${order.lead_id} já em Venda Ganha com ${fmtBRL(order.valor)}`}
+                                      >
+                                        <CheckCircle2 size={12} /> Venda Ganha
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <button
+                                      type="button"
+                                      className={isWon ? "uvBtnGhost" : "uvBtnPrimary"}
+                                      style={{ fontSize: 11, padding: "4px 10px", whiteSpace: "nowrap" }}
+                                      disabled={isBusy}
+                                      onClick={() =>
+                                        handleApplyTriangulationWon([
+                                          {
+                                            lead_id: order.lead_id as number,
+                                            codigo_pedido: order.codigo_pedido,
+                                            valor: order.valor,
+                                          },
+                                        ])
+                                      }
+                                      title="Gravar valor do Nomus e mover lead para Venda Ganha no Kommo (dispara Automize/CAPI)"
+                                    >
+                                      {isBusy
+                                        ? "Enviando..."
+                                        : isWon
+                                          ? `Atualizar Valor (${fmtBRL(order.valor)})`
+                                          : "Validar → Venda Ganha"}
+                                    </button>
+                                  );
+                                })()
+                              ) : (
+                                <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>—</span>
+                              )}
                             </td>
                           </tr>
                         ))

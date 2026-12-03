@@ -555,6 +555,7 @@ def compute_nomus_analytics(
             if " " in emissao_str:
                 emissao_str = emissao_str.split(" ")[0]
 
+            matched_lead = leads_by_id.get(matched_lead_id) if matched_lead_id is not None else None
             audited_orders.append({
                 "codigo_pedido": p.get("codigoPedido") or f"PD {p.get('id')}",
                 "data_emissao": emissao_str,
@@ -564,6 +565,8 @@ def compute_nomus_analytics(
                 "vendedor_nome": vendedor_nome,
                 "territorio": territorio,
                 "lead_id": matched_lead_id,
+                "lead_status_id": matched_lead.get("status_id") if matched_lead else None,
+                "lead_price": float(matched_lead.get("price")) if matched_lead and matched_lead.get("price") is not None else None,
                 "origem_canal": origem,
                 "status_triangulacao": status_tri,
                 "produtos": produtos_list[:3],

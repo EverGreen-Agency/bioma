@@ -4801,6 +4801,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/triangulation/apply-won": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Triangulation Apply Won
+         * @description Confirma pedidos Nomus conciliados movendo os leads no Kommo para Venda Ganha (142) com valor real.
+         */
+        post: operations["portal_eg_triangulation_apply_won_portal_api__slug__eg_triangulation_apply_won_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/webhook": {
         parameters: {
             query?: never;
@@ -13725,6 +13745,10 @@ export interface components {
             data_emissao: string;
             /** Lead Id */
             lead_id?: number | null;
+            /** Lead Price */
+            lead_price?: number | null;
+            /** Lead Status Id */
+            lead_status_id?: number | null;
             /** Match Method */
             match_method?: string | null;
             /**
@@ -14912,6 +14936,20 @@ export interface components {
             access_token: string;
             /** Subdomain */
             subdomain: string;
+        };
+        /** PortalTriangulationWonInput */
+        PortalTriangulationWonInput: {
+            /** Items */
+            items: components["schemas"]["PortalTriangulationWonItem"][];
+        };
+        /** PortalTriangulationWonItem */
+        PortalTriangulationWonItem: {
+            /** Codigo Pedido */
+            codigo_pedido?: string | null;
+            /** Lead Id */
+            lead_id: number;
+            /** Valor */
+            valor: number;
         };
         /**
          * PortfolioPerformanceRow
@@ -30801,6 +30839,45 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_triangulation_apply_won_portal_api__slug__eg_triangulation_apply_won_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalTriangulationWonInput"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

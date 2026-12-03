@@ -119,6 +119,37 @@ def get_crm_snapshot(conn, organization_id: UUID):
     ).fetchone()
 
 
+def update_snapshot_leads_status_price(
+    conn,
+    organization_id: UUID,
+    updates: dict[int, tuple[int, int]],
+) -> None:
+    """Atualiza status_id e price no JSONB do snapshot para refletir vendas ganhas imediatas."""
+    if not updates:
+        return
+    snap = conn.execute(
+        "select leads from kommo_crm_snapshots where organization_id = %s",
+        (organization_id,),
+    ).fetchone()
+    if not snap or not isinstance(snap.get("leads"), list):
+        return
+    changed = False
+    new_leads = []
+    for lead in snap["leads"]:
+        lid = lead.get("id") if isinstance(lead, dict) else None
+        if lid in updates:
+            status_id, price = updates[lid]
+            new_leads.append({**lead, "status_id": status_id, "price": price})
+            changed = True
+        else:
+            new_leads.append(lead)
+    if changed:
+        conn.execute(
+            "update kommo_crm_snapshots set leads = %s where organization_id = %s",
+            (Jsonb(new_leads), organization_id),
+        )
+
+
 def insert_dedup_run(conn, organization_id: UUID, requested_by: UUID, subdomain: str, report: dict):
     return conn.execute(
         """

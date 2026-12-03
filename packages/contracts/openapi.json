@@ -16290,6 +16290,28 @@
             ],
             "title": "Lead Id"
           },
+          "lead_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Price"
+          },
+          "lead_status_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Status Id"
+          },
           "match_method": {
             "anyOf": [
               {
@@ -19521,6 +19543,54 @@
           "access_token"
         ],
         "title": "PortalKommoConnectInput",
+        "type": "object"
+      },
+      "PortalTriangulationWonInput": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PortalTriangulationWonItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PortalTriangulationWonInput",
+        "type": "object"
+      },
+      "PortalTriangulationWonItem": {
+        "properties": {
+          "codigo_pedido": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo Pedido"
+          },
+          "lead_id": {
+            "title": "Lead Id",
+            "type": "integer"
+          },
+          "valor": {
+            "minimum": 0.0,
+            "title": "Valor",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lead_id",
+          "valor"
+        ],
+        "title": "PortalTriangulationWonItem",
         "type": "object"
       },
       "PortfolioPerformanceRow": {
@@ -51260,6 +51330,77 @@
           }
         },
         "summary": "Portal Eg Status",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/triangulation/apply-won": {
+      "post": {
+        "description": "Confirma pedidos Nomus conciliados movendo os leads no Kommo para Venda Ganha (142) com valor real.",
+        "operationId": "portal_eg_triangulation_apply_won_portal_api__slug__eg_triangulation_apply_won_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalTriangulationWonInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Triangulation Apply Won Portal Api  Slug  Eg Triangulation Apply Won Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Triangulation Apply Won",
         "tags": [
           "portal"
         ]
