@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.14.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.13.1...bioma-web-v1.14.0) (2026-12-03)
+
+
+### Features
+
+* **univet:** BI config tab, AI analysis, sticky header and media previews ([543c5b0](https://github.com/EverGreen-Agency/bioma/commit/543c5b0e9c53ef0ad504b95ab5302e50885702af))
+* **univet:** BI config tab, AI analysis, sticky header and media previews ([b96d317](https://github.com/EverGreen-Agency/bioma/commit/b96d31706c4608044b14f3956774cf09944de82a))
+
 ## [1.13.1](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.13.0...bioma-web-v1.13.1) (2026-12-03)
 
 
