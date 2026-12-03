@@ -242,6 +242,59 @@ class InstagramOrganicSummary(BaseModel):
     top_posts: list[InstagramPostItem] = []
 
 
+class Ga4SourceItem(BaseModel):
+    source: str
+    medium: str
+    campaign: str | None = None
+    sessions: int = 0
+    total_users: int = 0
+    engagement_rate: float = 0.0
+    key_events: int = 0
+
+
+class Ga4LandingPageItem(BaseModel):
+    landing_page: str
+    sessions: int = 0
+    engagement_rate: float = 0.0
+    key_events: int = 0
+
+
+class Ga4Summary(BaseModel):
+    sessions: int = 0
+    total_users: int = 0
+    new_users: int = 0
+    engaged_sessions: int = 0
+    engagement_rate: float = 0.0
+    key_events: int = 0
+    top_sources: list[Ga4SourceItem] = []
+    top_landing_pages: list[Ga4LandingPageItem] = []
+
+
+class GscQueryItem(BaseModel):
+    query: str
+    clicks: int = 0
+    impressions: int = 0
+    ctr: float = 0.0
+    position: float = 0.0
+
+
+class GscPageItem(BaseModel):
+    page: str
+    clicks: int = 0
+    impressions: int = 0
+    ctr: float = 0.0
+    position: float = 0.0
+
+
+class SearchConsoleSummary(BaseModel):
+    clicks: int = 0
+    impressions: int = 0
+    ctr: float = 0.0
+    avg_position: float | None = None
+    top_queries: list[GscQueryItem] = []
+    top_pages: list[GscPageItem] = []
+
+
 class MediaAnalyticsSummary(BaseModel):
     sources: list[MediaSourceStatus] = []
     google_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
@@ -254,6 +307,8 @@ class MediaAnalyticsSummary(BaseModel):
     campaigns: list[MediaCampaignItem] = []
     creatives: list[MediaCreativeItem] = []
     instagram: InstagramOrganicSummary = Field(default_factory=InstagramOrganicSummary)
+    ga4: Ga4Summary | None = None
+    search_console: SearchConsoleSummary | None = None
 
 
 class AcquisitionChannelItem(BaseModel):

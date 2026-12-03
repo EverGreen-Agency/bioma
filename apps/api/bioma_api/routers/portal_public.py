@@ -172,18 +172,29 @@ class PortalAdsConfigInput(BaseModel):
     google_ads_id: str | None = None
     meta_ads_id: str | None = None
     instagram_id: str | None = None
+    ga4_property_id: str | None = None
+    search_console_site: str | None = None
+    gtm_container: str | None = None
 
 
 @router.get("/eg/ads-config", dependencies=[Depends(admin_key)])
 def portal_eg_get_ads_config(slug: str) -> dict:
-    """Obtém as contas cadastradas de Google Ads, Meta Ads e Instagram."""
+    """Obtém as contas cadastradas de Google Ads, Meta Ads, Instagram, GA4, Search Console e GTM."""
     return kommo_portal.get_ads_config(slug)
 
 
 @router.post("/eg/ads-config", dependencies=[Depends(admin_key)])
 def portal_eg_save_ads_config(slug: str, payload: PortalAdsConfigInput) -> dict:
-    """Cadastra ou atualiza Google Ads Customer ID, Meta Ads Account ID e Instagram Business ID."""
-    return kommo_portal.save_ads_config(slug, payload.google_ads_id, payload.meta_ads_id, payload.instagram_id)
+    """Cadastra ou atualiza IDs de mídia paga, Instagram, GA4, Search Console e GTM."""
+    return kommo_portal.save_ads_config(
+        slug,
+        payload.google_ads_id,
+        payload.meta_ads_id,
+        payload.instagram_id,
+        ga4_property_id=payload.ga4_property_id,
+        search_console_site=payload.search_console_site,
+        gtm_container=payload.gtm_container,
+    )
 
 
 @router.post("/eg/ads-sync", dependencies=[Depends(admin_key)])
