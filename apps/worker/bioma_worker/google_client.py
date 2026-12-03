@@ -66,6 +66,23 @@ MIIE..."` com `
     return parsed
 
 
+def _google_error_detail(response: httpx.Response) -> str:
+    """Resume o corpo de erro do Google (GoogleAdsFailure ou erro padrão) em uma linha."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return response.text[:300] or response.reason_phrase
+    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+    messages: list[str] = []
+    for detail in error.get("details") or []:
+        for item in detail.get("errors") or []:
+            code = next(iter((item.get("errorCode") or {}).items()), ("", ""))
+            messages.append(f"{code[1] or code[0]}: {item.get('message', '')}".strip(": "))
+    if not messages:
+        messages.append(error.get("message") or response.reason_phrase)
+    return " | ".join(messages)[:500]
+
+
 class GoogleApiClient:
     def __init__(self, settings: WorkerSettings) -> None:
         self.settings = settings
@@ -87,7 +104,10 @@ class GoogleApiClient:
         }
         with httpx.Client(timeout=self.settings.google_request_timeout_seconds) as client:
             response = client.request(method, url, headers=request_headers, json=json_body)
-        response.raise_for_status()
+        if response.is_error:
+            # O corpo do Google diz POR QUE recusou (campo inválido, permissão,
+            # nível de acesso); sem ele o erro vira só "400 Bad Request".
+            raise RuntimeError(f"Google API {response.status_code}: {_google_error_detail(response)}")
         return response.json()
 
     def _access_token(self, scopes: tuple[str, ...]) -> str:

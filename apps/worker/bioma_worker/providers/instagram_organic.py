@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -40,7 +40,12 @@ def sync(
         "limit": str(settings.instagram_post_sync_limit),
     }
 
-    items = _fetch_media(client, media_endpoint, params, date_from)
+    # O sync agendado olha só os últimos dias, mas alcance, salvos e shares de um
+    # post continuam crescendo por semanas. Reler os últimos 90 dias a cada rodada
+    # (limitado por instagram_post_sync_limit) mantém as métricas atualizadas e
+    # evita o painel ficar em 0 quando não houve post na janela curta.
+    media_since = min(date_from, date_to - timedelta(days=90))
+    items = _fetch_media(client, media_endpoint, params, media_since)
     workspace_id = resolve_workspace_id(conn, client_id)
 
     rows = []

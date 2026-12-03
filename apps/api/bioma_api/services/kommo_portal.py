@@ -2059,7 +2059,7 @@ def _enqueue_portal_media_sync(
     client_id: UUID | None,
     workspace_id: UUID,
     provider: str = "all",
-    days: int = 30,
+    days: int = 180,
 ) -> UUID | None:
     if not client_id:
         return None
