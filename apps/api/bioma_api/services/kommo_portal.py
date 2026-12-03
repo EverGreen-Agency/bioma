@@ -4169,3 +4169,80 @@ def benchmark_vega_shadow(slug: str, limit: int = 15) -> dict[str, Any]:
         "items": items,
     }
 
+
+def apply_triangulation_won(slug: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Valida pedidos conciliados no Nomus e move o lead correspondente para Venda Ganha (142) com o valor real."""
+    grouped: dict[int, dict[str, Any]] = {}
+    for item in items:
+        lid = int(item["lead_id"])
+        val = float(item.get("valor") or 0.0)
+        code = str(item.get("codigo_pedido") or "").strip()
+        if lid in grouped:
+            grouped[lid]["valor"] += val
+            if code:
+                grouped[lid]["orders"].append(code)
+        else:
+            grouped[lid] = {"lead_id": lid, "valor": val, "orders": [code] if code else []}
+
+    if not grouped:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Nenhum lead conciliado informado.")
+
+    with connect() as conn:
+        org = _organization(conn, slug)
+        api = _api(conn, org["id"])
+
+    updated: list[dict[str, Any]] = []
+    already_won: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    snapshot_updates: dict[int, tuple[int, int]] = {}
+
+    try:
+        for lid, entry in grouped.items():
+            target_price = max(0, round(float(entry["valor"])))
+            try:
+                live = api.request("GET", f"/api/v4/leads/{lid}")
+                live_status = live.get("status_id")
+                live_price = int(round(float(live.get("price") or 0)))
+                if live_status == kommo_insights.WON_STATUS_ID and live_price == target_price:
+                    already_won.append({"lead_id": lid, "price": target_price, "orders": entry["orders"]})
+                    snapshot_updates[lid] = (kommo_insights.WON_STATUS_ID, target_price)
+                    continue
+
+                api.request(
+                    "PATCH",
+                    f"/api/v4/leads/{lid}",
+                    json={"status_id": kommo_insights.WON_STATUS_ID, "price": target_price},
+                )
+                snapshot_updates[lid] = (kommo_insights.WON_STATUS_ID, target_price)
+                updated.append({"lead_id": lid, "price": target_price, "orders": entry["orders"]})
+                time.sleep(_THROTTLE_SECONDS)
+            except httpx.HTTPError as exc:
+                detail = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]
+                errors.append({"lead_id": lid, "orders": entry["orders"], "error": detail})
+    finally:
+        api.close()
+
+    with connect() as conn:
+        if snapshot_updates:
+            kommo_repo.update_snapshot_leads_status_price(conn, org["id"], snapshot_updates)
+        _audit(
+            conn,
+            org["id"],
+            "kommo.triangulation_won",
+            {
+                "updated_count": len(updated),
+                "already_won_count": len(already_won),
+                "errors_count": len(errors),
+                "lead_ids": [u["lead_id"] for u in updated],
+            },
+        )
+
+    return {
+        "status": "ok",
+        "updated": updated,
+        "already_won": already_won,
+        "errors": errors,
+        "updated_count": len(updated),
+        "already_won_count": len(already_won),
+    }
+

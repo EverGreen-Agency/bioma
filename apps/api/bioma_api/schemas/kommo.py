@@ -111,6 +111,8 @@ class NomusAuditedOrder(BaseModel):
     vendedor_nome: str
     territorio: str
     lead_id: int | None = None
+    lead_status_id: int | None = None
+    lead_price: float | None = None
     origem_canal: str = "Venda Direta / Representante"
     status_triangulacao: str = "conciliado"  # "conciliado" | "direto_erp"
     produtos: list[str] = []

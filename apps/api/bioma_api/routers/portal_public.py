@@ -270,6 +270,22 @@ def portal_eg_vega_benchmark(slug: str, payload: PortalBenchmarkInput) -> dict:
     return kommo_portal.benchmark_vega_shadow(slug, payload.limit)
 
 
+class PortalTriangulationWonItem(BaseModel):
+    lead_id: int
+    codigo_pedido: str | None = None
+    valor: float = Field(..., ge=0)
+
+
+class PortalTriangulationWonInput(BaseModel):
+    items: list[PortalTriangulationWonItem] = Field(..., min_length=1, max_length=50)
+
+
+@router.post("/eg/triangulation/apply-won", dependencies=[Depends(admin_key)])
+def portal_eg_triangulation_apply_won(slug: str, payload: PortalTriangulationWonInput) -> dict:
+    """Confirma pedidos Nomus conciliados movendo os leads no Kommo para Venda Ganha (142) com valor real."""
+    return kommo_portal.apply_triangulation_won(slug, [item.model_dump() for item in payload.items])
+
+
 @router.get("/eg/internal-contacts", dependencies=[Depends(admin_key)])
 def portal_eg_list_custom_internal_contacts(slug: str) -> list[dict]:
     """Lista contatos internos cadastrados manualmente para a organização."""
