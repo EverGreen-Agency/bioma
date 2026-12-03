@@ -7588,6 +7588,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcquisitionChannelItem */
+        AcquisitionChannelItem: {
+            /** Cac */
+            cac?: number | null;
+            /** Conv Rate */
+            conv_rate?: number | null;
+            /** Group */
+            group: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+            /**
+             * Revenue Share
+             * @default 0
+             */
+            revenue_share: number;
+            /** Roas */
+            roas?: number | null;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+        };
         /** ActionPlanCreateRequest */
         ActionPlanCreateRequest: {
             /**
@@ -10437,6 +10477,21 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** DashboardInsightItem */
+        DashboardInsightItem: {
+            /** Body */
+            body: string;
+            /** Id */
+            id: string;
+            /** Metric */
+            metric: string;
+            /** Metric Label */
+            metric_label: string;
+            /** Title */
+            title: string;
+            /** Tone */
+            tone: string;
+        };
         /** DeliverableCreateRequest */
         DeliverableCreateRequest: {
             /** Due At */
@@ -11495,6 +11550,8 @@ export interface components {
              * @default 0
              */
             engagement_total: number;
+            /** Followers Count */
+            followers_count?: number | null;
             /**
              * Likes
              * @default 0
@@ -11505,11 +11562,18 @@ export interface components {
              * @default 0
              */
             posts_count: number;
+            /** Profile Views */
+            profile_views?: number | null;
             /**
              * Reach
              * @default 0
              */
             reach: number;
+            /**
+             * Reach Series
+             * @default []
+             */
+            reach_series: number[];
             /**
              * Saved
              * @default 0
@@ -11525,11 +11589,15 @@ export interface components {
              * @default []
              */
             top_posts: components["schemas"]["InstagramPostItem"][];
+            /** Username */
+            username?: string | null;
             /**
              * Views
              * @default 0
              */
             views: number;
+            /** Website Clicks */
+            website_clicks?: number | null;
         };
         /** InstagramPostItem */
         InstagramPostItem: {
@@ -12115,8 +12183,18 @@ export interface components {
         KommoDashboard: {
             /** Campaigns */
             campaigns: components["schemas"]["KommoRankedItem"][];
+            /**
+             * Channels
+             * @default []
+             */
+            channels: components["schemas"]["AcquisitionChannelItem"][];
             /** Dimensions */
             dimensions: components["schemas"]["KommoDimension"][];
+            /**
+             * Insights
+             * @default []
+             */
+            insights: components["schemas"]["DashboardInsightItem"][];
             /** Loss Reasons */
             loss_reasons: components["schemas"]["KommoRankedItem"][];
             media?: components["schemas"]["MediaAnalyticsSummary"] | null;
@@ -12132,6 +12210,11 @@ export interface components {
              * @default []
              */
             reps: components["schemas"]["KommoRepSummary"][];
+            /**
+             * Segment
+             * @default todos
+             */
+            segment: string;
             /**
              * Stale After Days
              * @default 7
@@ -12156,6 +12239,8 @@ export interface components {
         };
         /** KommoDashboardTotals */
         KommoDashboardTotals: {
+            /** Avg Cycle Days */
+            avg_cycle_days?: number | null;
             /**
              * Excluded Internal
              * @default 0
@@ -12342,12 +12427,47 @@ export interface components {
         };
         /** KommoTimelineBucket */
         KommoTimelineBucket: {
+            /**
+             * Conciliated Revenue
+             * @default 0
+             */
+            conciliated_revenue: number;
+            /**
+             * Direct Revenue
+             * @default 0
+             */
+            direct_revenue: number;
+            /**
+             * Google Spend
+             * @default 0
+             */
+            google_spend: number;
             /** Label */
             label: string;
             /** Leads */
             leads: number;
+            /**
+             * Meta Spend
+             * @default 0
+             */
+            meta_spend: number;
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
             /** Range Label */
             range_label: string;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
         };
         /** KommoUfCount */
         KommoUfCount: {
@@ -12935,9 +13055,16 @@ export interface components {
              * @default []
              */
             campaigns: components["schemas"]["MediaCampaignItem"][];
+            /**
+             * Creatives
+             * @default []
+             */
+            creatives: components["schemas"]["MediaCreativeItem"][];
             google_ads?: components["schemas"]["MediaChannelTotals"];
             instagram?: components["schemas"]["InstagramOrganicSummary"];
             meta_ads?: components["schemas"]["MediaChannelTotals"];
+            /** Previous Spend */
+            previous_spend?: number | null;
             /**
              * Sources
              * @default []
@@ -12982,6 +13109,21 @@ export interface components {
             conversions: number;
             /** Cpl */
             cpl?: number | null;
+            /**
+             * Crm Leads
+             * @default 0
+             */
+            crm_leads: number;
+            /**
+             * Crm Orders
+             * @default 0
+             */
+            crm_orders: number;
+            /**
+             * Crm Revenue
+             * @default 0
+             */
+            crm_revenue: number;
             /**
              * Ctr
              * @default 0
@@ -13051,6 +13193,69 @@ export interface components {
              * @default 0
              */
             spend: number;
+        };
+        /** MediaCreativeItem */
+        MediaCreativeItem: {
+            /** Ad Id */
+            ad_id: string;
+            /** Ad Name */
+            ad_name: string;
+            /** Body */
+            body?: string | null;
+            /** Campaign Id */
+            campaign_id?: string | null;
+            /** Campaign Name */
+            campaign_name?: string | null;
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Conversions
+             * @default 0
+             */
+            conversions: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Ctr
+             * @default 0
+             */
+            ctr: number;
+            /**
+             * Format
+             * @default imagem
+             */
+            format: string;
+            /** Headline */
+            headline?: string | null;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /** Platform */
+            platform: string;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+            /** Status */
+            status?: string | null;
+            /** Thumbnail Url */
+            thumbnail_url?: string | null;
         };
         /** MediaSourceStatus */
         MediaSourceStatus: {
@@ -13320,10 +13525,28 @@ export interface components {
              */
             faturamento_total: number;
             /**
+             * Orders By Uf
+             * @default {}
+             */
+            orders_by_uf: {
+                [key: string]: components["schemas"]["NomusStateSales"];
+            };
+            /**
+             * Orders By Vendor
+             * @default {}
+             */
+            orders_by_vendor: {
+                [key: string]: components["schemas"]["NomusVendorSales"];
+            };
+            /**
              * Pedidos Count
              * @default 0
              */
             pedidos_count: number;
+            /** Previous Faturamento Total */
+            previous_faturamento_total?: number | null;
+            /** Previous Pedidos Count */
+            previous_pedidos_count?: number | null;
             /**
              * Representantes Count
              * @default 0
@@ -13395,6 +13618,19 @@ export interface components {
             /** Territorio */
             territorio?: string | null;
         };
+        /** NomusStateSales */
+        NomusStateSales: {
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
+        };
         /** NomusTopProduct */
         NomusTopProduct: {
             /** Label */
@@ -13436,6 +13672,19 @@ export interface components {
              * @default 0
              */
             marketing_attributed_revenue: number;
+        };
+        /** NomusVendorSales */
+        NomusVendorSales: {
+            /**
+             * Orders
+             * @default 0
+             */
+            orders: number;
+            /**
+             * Revenue
+             * @default 0
+             */
+            revenue: number;
         };
         /** OnboardingMilestoneEntry */
         OnboardingMilestoneEntry: {
@@ -30434,6 +30683,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number;
+                segment?: string;
             };
             header?: never;
             path: {

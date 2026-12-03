@@ -416,12 +416,15 @@ def compute_nomus_analytics(
     leads: list[dict[str, Any]] | None = None,
     exclude_safety: bool = True,
     extra_contacts: list[dict[str, str]] | None = None,
+    segment: str = "todos",
 ) -> dict[str, Any]:
     """Calcula faturamento, pedidos e triangulação com o Kommo CRM.
 
     Por padrão (exclude_safety=True), exclui representantes e pedidos da linha
     Safety (Victor e Ariel), isolando a performance de Loupes.
     """
+    from bioma_api.kommo_insights import _lead_matches_segment
+
     data = get_cached_nomus_data()
     pedidos = data["pedidos"]
     reps_map = {r.get("id"): r.get("nome") for r in data["representantes"] if r.get("id")}
@@ -431,36 +434,96 @@ def compute_nomus_analytics(
 
     now = time.time()
     cutoff_ts = (now - days * 86400) if days > 0 else 0.0
+    previous_cutoff = (cutoff_ts - days * 86400) if days > 0 else 0.0
 
     filtered_pedidos = []
-    for p in pedidos:
-        # Usa data de emissão ou data de criação
-        emissao_ts = _parse_nomus_timestamp(p.get("dataEmissao")) or _parse_nomus_timestamp(p.get("dataCriacao"))
-        if emissao_ts is not None and emissao_ts < cutoff_ts:
-            continue
+    previous_faturamento_total: float | None = 0.0 if days > 0 else None
+    previous_pedidos_count: int | None = 0 if days > 0 else None
 
+    for p in pedidos:
         if exclude_safety:
             vid = p.get("idPessoaVendedor")
             vendedor_nome = reps_map.get(vid, "")
             if is_safety_representative(vid, vendedor_nome):
                 continue
 
+        # Usa data de emissão ou data de criação
+        emissao_ts = _parse_nomus_timestamp(p.get("dataEmissao")) or _parse_nomus_timestamp(p.get("dataCriacao"))
+        if emissao_ts is not None and emissao_ts < cutoff_ts:
+            if days > 0 and emissao_ts >= previous_cutoff and segment == "todos":
+                previous_faturamento_total = (previous_faturamento_total or 0.0) + parse_ptbr_float(p.get("valorTotal"))
+                previous_pedidos_count = (previous_pedidos_count or 0) + 1
+            continue
+
         filtered_pedidos.append(p)
+
+    clients_cache = data.get("clients_cache") or {}
+    indices = index_kommo_leads(leads or [], extra_contacts=extra_contacts)
+    leads_by_id = {lead.get("id"): lead for lead in (leads or []) if lead.get("id") is not None}
+    assigned_lead_ids: set[int] = set()
+
+    reconciled_records = []
+    for p in filtered_pedidos:
+        valor = parse_ptbr_float(p.get("valorTotal"))
+        cid = p.get("idPessoaCliente")
+        cli = clients_cache.get(cid) or {}
+        cli_nome = cli.get("nome") or (f"Clínica / Dr. #{cid}" if cid else "Cliente Avulso")
+        cli_uf = (cli.get("uf") or "").strip().upper() or "SP"
+        vid = p.get("idPessoaVendedor")
+        vendedor_nome = reps_map.get(vid, f"Consultor {vid}" if vid else "Venda Direta / Matriz")
+        territorio = _infer_territory(vendedor_nome)
+        emissao_ts = _parse_nomus_timestamp(p.get("dataEmissao")) or _parse_nomus_timestamp(p.get("dataCriacao"))
+
+        status_tri, matched_lead_id, origem, match_method = reconcile_order_with_kommo(
+            client=cli,
+            indices=indices,
+            order_ts=emissao_ts,
+            assigned_lead_ids=assigned_lead_ids,
+            order_val=valor,
+        )
+        if status_tri == "conciliado" and matched_lead_id:
+            assigned_lead_ids.add(matched_lead_id)
+
+        if segment in ("odonto", "medicina"):
+            matched_lead = leads_by_id.get(matched_lead_id) if matched_lead_id is not None else None
+            if not matched_lead or not _lead_matches_segment(matched_lead, segment):
+                continue
+
+        reconciled_records.append(
+            (p, emissao_ts, valor, cli_nome, cli_uf, vendedor_nome, territorio, status_tri, matched_lead_id, origem, match_method)
+        )
 
     faturamento_total = 0.0
     rep_faturamento: Counter[str] = Counter()
     rep_pedidos: Counter[str] = Counter()
     product_counts: Counter[str] = Counter()
     product_values: Counter[str] = Counter()
+    orders_by_uf: dict[str, dict[str, float | int]] = {}
+    orders_by_vendor: dict[str, dict[str, float | int]] = {}
 
-    for p in filtered_pedidos:
-        valor = parse_ptbr_float(p.get("valorTotal"))
+    audited_orders = []
+    conciliated_orders_count = 0
+    conciliated_revenue = 0.0
+    direct_orders_count = 0
+    direct_revenue = 0.0
+    marketing_revenue = 0.0
+    order_points: list[dict[str, Any]] = []
+
+    for idx, rec in enumerate(reconciled_records):
+        p, emissao_ts, valor, cli_nome, cli_uf, vendedor_nome, territorio, status_tri, matched_lead_id, origem, match_method = rec
         faturamento_total += valor
 
-        vid = p.get("idPessoaVendedor")
-        vendedor_nome = reps_map.get(vid, f"Consultor {vid}" if vid else "Venda Direta / Outros")
-        rep_faturamento[vendedor_nome] += valor
-        rep_pedidos[vendedor_nome] += 1
+        rep_display = vendedor_nome
+        rep_faturamento[rep_display] += valor
+        rep_pedidos[rep_display] += 1
+
+        uf_entry = orders_by_uf.setdefault(cli_uf, {"orders": 0, "revenue": 0.0})
+        uf_entry["orders"] += 1
+        uf_entry["revenue"] += valor
+
+        vend_entry = orders_by_vendor.setdefault(rep_display, {"orders": 0, "revenue": 0.0})
+        vend_entry["orders"] += 1
+        vend_entry["revenue"] += valor
 
         for it in p.get("itensPedido") or []:
             obs = (it.get("observacoes") or "").strip()
@@ -468,7 +531,46 @@ def compute_nomus_analytics(
             product_counts[item_desc] += int(float(it.get("quantidade") or 1))
             product_values[item_desc] += parse_ptbr_float(it.get("valorUnitario")) * float(it.get("quantidade") or 1)
 
-    pedidos_count = len(filtered_pedidos)
+        if status_tri == "conciliado":
+            conciliated_orders_count += 1
+            conciliated_revenue += valor
+            if "Ads" in origem:
+                marketing_revenue += valor
+        else:
+            direct_orders_count += 1
+            direct_revenue += valor
+
+        order_points.append({"ts": emissao_ts, "valor": valor, "conciliated": status_tri == "conciliado", "lead_id": matched_lead_id, "origem": origem})
+
+        if idx < 60:
+            produtos_list = []
+            for it in (p.get("itensPedido") or []):
+                obs = (it.get("observacoes") or "").strip()
+                desc = obs if obs else f"Produto #{it.get('idProduto', it.get('item', 'Item'))}"
+                produtos_list.append(desc)
+            if not produtos_list:
+                produtos_list = ["Lupa Univet Personalizada"]
+
+            emissao_str = p.get("dataEmissao") or p.get("dataCriacao") or ""
+            if " " in emissao_str:
+                emissao_str = emissao_str.split(" ")[0]
+
+            audited_orders.append({
+                "codigo_pedido": p.get("codigoPedido") or f"PD {p.get('id')}",
+                "data_emissao": emissao_str,
+                "valor": valor,
+                "cliente_nome": cli_nome,
+                "cliente_uf": cli_uf,
+                "vendedor_nome": vendedor_nome,
+                "territorio": territorio,
+                "lead_id": matched_lead_id,
+                "origem_canal": origem,
+                "status_triangulacao": status_tri,
+                "produtos": produtos_list[:3],
+                "match_method": match_method,
+            })
+
+    pedidos_count = len(reconciled_records)
     ticket_medio = (faturamento_total / pedidos_count) if pedidos_count > 0 else 0.0
 
     reps_summary = [
@@ -491,79 +593,6 @@ def compute_nomus_analytics(
         for prod_name, _ in product_counts.most_common(8)
     ]
 
-    clients_cache = data.get("clients_cache") or {}
-    indices = index_kommo_leads(leads or [], extra_contacts=extra_contacts)
-    assigned_lead_ids: set[int] = set()
-
-    # Construção de pedidos auditados para a ferramenta de conciliação / triangulação
-    audited_orders = []
-    conciliated_orders_count = 0
-    conciliated_revenue = 0.0
-    direct_orders_count = 0
-    direct_revenue = 0.0
-    marketing_revenue = 0.0
-
-    for idx, p in enumerate(filtered_pedidos):
-        valor = parse_ptbr_float(p.get("valorTotal"))
-        cid = p.get("idPessoaCliente")
-        cli = clients_cache.get(cid) or {}
-
-        cli_nome = cli.get("nome") or (f"Clínica / Dr. #{cid}" if cid else "Cliente Avulso")
-        cli_uf = cli.get("uf") or "SP"
-
-        vid = p.get("idPessoaVendedor")
-        vendedor_nome = reps_map.get(vid, f"Consultor {vid}" if vid else "Venda Direta / Matriz")
-        territorio = _infer_territory(vendedor_nome)
-
-        produtos_list = []
-        for it in (p.get("itensPedido") or []):
-            obs = (it.get("observacoes") or "").strip()
-            desc = obs if obs else f"Produto #{it.get('idProduto', it.get('item', 'Item'))}"
-            produtos_list.append(desc)
-        if not produtos_list:
-            produtos_list = ["Lupa Univet Personalizada"]
-
-        emissao_ts = _parse_nomus_timestamp(p.get("dataEmissao")) or _parse_nomus_timestamp(p.get("dataCriacao"))
-
-        status_tri, matched_lead_id, origem, match_method = reconcile_order_with_kommo(
-            client=cli,
-            indices=indices,
-            order_ts=emissao_ts,
-            assigned_lead_ids=assigned_lead_ids,
-            order_val=valor,
-        )
-
-        if status_tri == "conciliado":
-            conciliated_orders_count += 1
-            conciliated_revenue += valor
-            if matched_lead_id:
-                assigned_lead_ids.add(matched_lead_id)
-            if "Ads" in origem:
-                marketing_revenue += valor
-        else:
-            direct_orders_count += 1
-            direct_revenue += valor
-
-        if idx < 60:
-            emissao_str = p.get("dataEmissao") or p.get("dataCriacao") or ""
-            if " " in emissao_str:
-                emissao_str = emissao_str.split(" ")[0]
-
-            audited_orders.append({
-                "codigo_pedido": p.get("codigoPedido") or f"PD {p.get('id')}",
-                "data_emissao": emissao_str,
-                "valor": valor,
-                "cliente_nome": cli_nome,
-                "cliente_uf": cli_uf,
-                "vendedor_nome": vendedor_nome,
-                "territorio": territorio,
-                "lead_id": matched_lead_id,
-                "origem_canal": origem,
-                "status_triangulacao": status_tri,
-                "produtos": produtos_list[:3],
-                "match_method": match_method,
-            })
-
     conciliated_pct = (conciliated_orders_count / pedidos_count) if pedidos_count > 0 else 0.0
 
     triangulation_stats = {
@@ -580,9 +609,14 @@ def compute_nomus_analytics(
         "faturamento_total": faturamento_total,
         "pedidos_count": pedidos_count,
         "ticket_medio": ticket_medio,
+        "previous_faturamento_total": round(previous_faturamento_total, 2) if previous_faturamento_total is not None else None,
+        "previous_pedidos_count": previous_pedidos_count,
         "representantes_count": len(reps_summary),
         "reps": reps_summary,
         "top_products": top_products,
+        "orders_by_uf": orders_by_uf,
+        "orders_by_vendor": orders_by_vendor,
         "triangulation": triangulation_stats,
         "audited_orders": audited_orders,
+        "_order_points": order_points,
     }

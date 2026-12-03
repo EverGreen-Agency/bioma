@@ -211,16 +211,41 @@ def _day_label(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%d/%m")
 
 
+def _lead_matches_segment(lead: dict[str, Any], segment: str) -> bool:
+    if not segment or segment == "todos":
+        return True
+    vals = [normalize(v) for v in (lead.get("dims") or {}).get("segmento") or []]
+    if not vals:
+        return False
+    is_odonto = any(
+        any(tok in val for tok in ("odonto", "dent", "endo", "perio", "implanto", "bucomaxilo", "ortodon", "protese"))
+        for val in vals
+    )
+    if segment == "odonto":
+        return is_odonto
+    if segment == "medicina":
+        return (
+            not is_odonto
+            and any(
+                any(tok in val for tok in ("medic", "cirurg", "oftalm", "plast", "neuro", "cardio", "veterin", "otorrino", "urolog", "dermat"))
+                for val in vals
+            )
+        )
+    return True
+
+
 def build_dashboard(
     leads: list[dict[str, Any]],
     pipelines: list[dict[str, Any]],
     days: int,
     now_ts: float,
     extra_contacts: list[dict[str, str]] | None = None,
+    segment: str = "todos",
 ) -> dict[str, Any]:
     """Monta o painel para os leads criados nos últimos `days` dias (0 = todo o histórico)."""
-    external_leads = [lead for lead in leads if not is_internal_lead(lead, extra_contacts=extra_contacts)]
-    excluded_internal_count = len(leads) - len(external_leads)
+    all_external = [lead for lead in leads if not is_internal_lead(lead, extra_contacts=extra_contacts)]
+    excluded_internal_count = len(leads) - len(all_external)
+    external_leads = [lead for lead in all_external if _lead_matches_segment(lead, segment)]
     window_start = now_ts - days * 86400 if days > 0 else 0
     previous_start = window_start - days * 86400 if days > 0 else 0
     scoped = [lead for lead in external_leads if lead["created_at"] >= window_start]
@@ -323,8 +348,16 @@ def build_dashboard(
         for row in sorted(rep_rows.values(), key=lambda item: -item["leads"])
     ]
 
+    cycle_days = [
+        (lead["closed_at"] - lead["created_at"]) / 86400.0
+        for lead in won
+        if lead.get("closed_at") and lead.get("created_at") and lead["closed_at"] >= lead["created_at"]
+    ]
+    avg_cycle_days = round(sum(cycle_days) / len(cycle_days), 1) if cycle_days else None
+
     return {
         "period_days": days,
+        "segment": segment,
         "totals": {
             "leads_all_time": len(external_leads),
             "leads": total,
@@ -342,6 +375,7 @@ def build_dashboard(
             "stale_open": len(stale_ids),
             "without_rep": sum(1 for lead in scoped if not lead["dims"].get("representante")),
             "excluded_internal": excluded_internal_count,
+            "avg_cycle_days": avg_cycle_days,
         },
         "stale_after_days": STALE_AFTER_DAYS,
         "reps": reps,

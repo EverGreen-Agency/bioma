@@ -44,9 +44,13 @@ class PortalClassifyTestInput(BaseModel):
 
 
 @router.get("/kommo/dashboard", response_model=KommoDashboardResponse)
-def portal_dashboard(slug: str, days: int = Query(default=0)) -> KommoDashboardResponse:
+def portal_dashboard(
+    slug: str,
+    days: int = Query(default=0),
+    segment: str = Query(default="todos"),
+) -> KommoDashboardResponse:
     """Painel de dados reais: agregados da última sincronização, sem dado pessoal."""
-    return KommoDashboardResponse(**kommo_portal.public_dashboard(slug, days))
+    return KommoDashboardResponse(**kommo_portal.public_dashboard(slug, days, segment=segment))
 
 
 @router.post("/kommo/webhook/{secret}")

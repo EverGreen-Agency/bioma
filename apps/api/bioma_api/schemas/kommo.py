@@ -27,6 +27,7 @@ class KommoDashboardTotals(BaseModel):
     stale_open: int = 0
     without_rep: int = 0
     excluded_internal: int = 0
+    avg_cycle_days: float | None = None
 
 
 class KommoUfCount(BaseModel):
@@ -63,6 +64,13 @@ class KommoTimelineBucket(BaseModel):
     label: str
     range_label: str
     leads: int
+    orders: int = 0
+    revenue: float = 0.0
+    conciliated_revenue: float = 0.0
+    direct_revenue: float = 0.0
+    spend: float = 0.0
+    google_spend: float = 0.0
+    meta_spend: float = 0.0
 
 
 class KommoDimension(BaseModel):
@@ -118,14 +126,28 @@ class NomusTriangulationStats(BaseModel):
     marketing_attributed_revenue: float = 0.0
 
 
+class NomusStateSales(BaseModel):
+    orders: int = 0
+    revenue: float = 0.0
+
+
+class NomusVendorSales(BaseModel):
+    orders: int = 0
+    revenue: float = 0.0
+
+
 class NomusAnalyticsSummary(BaseModel):
     configured: bool = True
     faturamento_total: float = 0.0
     pedidos_count: int = 0
     ticket_medio: float = 0.0
+    previous_faturamento_total: float | None = None
+    previous_pedidos_count: int | None = None
     representantes_count: int = 0
     reps: list[NomusRepSales] = []
     top_products: list[NomusTopProduct] = []
+    orders_by_uf: dict[str, NomusStateSales] = {}
+    orders_by_vendor: dict[str, NomusVendorSales] = {}
     triangulation: NomusTriangulationStats | None = None
     audited_orders: list[NomusAuditedOrder] = []
 
@@ -163,6 +185,30 @@ class MediaCampaignItem(BaseModel):
     revenue: float = 0.0
     ctr: float = 0.0
     cpl: float | None = None
+    crm_leads: int = 0
+    crm_orders: int = 0
+    crm_revenue: float = 0.0
+
+
+class MediaCreativeItem(BaseModel):
+    platform: str
+    ad_id: str
+    ad_name: str
+    campaign_id: str | None = None
+    campaign_name: str | None = None
+    format: str = "imagem"
+    status: str | None = None
+    headline: str | None = None
+    body: str | None = None
+    thumbnail_url: str | None = None
+    impressions: int = 0
+    clicks: int = 0
+    spend: float = 0.0
+    leads: int = 0
+    conversions: int = 0
+    revenue: float = 0.0
+    ctr: float = 0.0
+    cpl: float | None = None
 
 
 class InstagramPostItem(BaseModel):
@@ -180,6 +226,10 @@ class InstagramPostItem(BaseModel):
 
 
 class InstagramOrganicSummary(BaseModel):
+    username: str | None = None
+    followers_count: int | None = None
+    profile_views: int | None = None
+    website_clicks: int | None = None
     posts_count: int = 0
     reach: int = 0
     views: int = 0
@@ -188,6 +238,7 @@ class InstagramOrganicSummary(BaseModel):
     shares: int = 0
     saved: int = 0
     engagement_total: int = 0
+    reach_series: list[int] = []
     top_posts: list[InstagramPostItem] = []
 
 
@@ -196,15 +247,41 @@ class MediaAnalyticsSummary(BaseModel):
     google_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
     meta_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
     total_spend: float = 0.0
+    previous_spend: float | None = None
     total_impressions: int = 0
     total_clicks: int = 0
     total_leads: int = 0
     campaigns: list[MediaCampaignItem] = []
+    creatives: list[MediaCreativeItem] = []
     instagram: InstagramOrganicSummary = Field(default_factory=InstagramOrganicSummary)
+
+
+class AcquisitionChannelItem(BaseModel):
+    id: str
+    label: str
+    group: str
+    leads: int = 0
+    orders: int = 0
+    revenue: float = 0.0
+    spend: float = 0.0
+    cac: float | None = None
+    roas: float | None = None
+    conv_rate: float | None = None
+    revenue_share: float = 0.0
+
+
+class DashboardInsightItem(BaseModel):
+    id: str
+    tone: str
+    title: str
+    body: str
+    metric: str
+    metric_label: str
 
 
 class KommoDashboard(BaseModel):
     period_days: int
+    segment: str = "todos"
     totals: KommoDashboardTotals
     pipelines: list[KommoPipelineSummary]
     timeline: list[KommoTimelineBucket]
@@ -216,6 +293,8 @@ class KommoDashboard(BaseModel):
     reps: list[KommoRepSummary] = []
     nomus: NomusAnalyticsSummary | None = None
     media: MediaAnalyticsSummary | None = None
+    channels: list[AcquisitionChannelItem] = []
+    insights: list[DashboardInsightItem] = []
 
 
 class KommoDashboardResponse(BaseModel):

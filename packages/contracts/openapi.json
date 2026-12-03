@@ -1,6 +1,87 @@
 {
   "components": {
     "schemas": {
+      "AcquisitionChannelItem": {
+        "properties": {
+          "cac": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cac"
+          },
+          "conv_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conv Rate"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "orders": {
+            "default": 0,
+            "title": "Orders",
+            "type": "integer"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          },
+          "revenue_share": {
+            "default": 0.0,
+            "title": "Revenue Share",
+            "type": "number"
+          },
+          "roas": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roas"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "group"
+        ],
+        "title": "AcquisitionChannelItem",
+        "type": "object"
+      },
       "ActionPlanCreateRequest": {
         "properties": {
           "pilar_gargalo": {
@@ -7973,6 +8054,44 @@
         "title": "DailyBriefItem",
         "type": "object"
       },
+      "DashboardInsightItem": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          },
+          "metric_label": {
+            "title": "Metric Label",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tone": {
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tone",
+          "title",
+          "body",
+          "metric",
+          "metric_label"
+        ],
+        "title": "DashboardInsightItem",
+        "type": "object"
+      },
       "DeliverableCreateRequest": {
         "properties": {
           "due_at": {
@@ -10765,6 +10884,17 @@
             "title": "Engagement Total",
             "type": "integer"
           },
+          "followers_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followers Count"
+          },
           "likes": {
             "default": 0,
             "title": "Likes",
@@ -10775,10 +10905,29 @@
             "title": "Posts Count",
             "type": "integer"
           },
+          "profile_views": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Views"
+          },
           "reach": {
             "default": 0,
             "title": "Reach",
             "type": "integer"
+          },
+          "reach_series": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Reach Series",
+            "type": "array"
           },
           "saved": {
             "default": 0,
@@ -10798,10 +10947,32 @@
             "title": "Top Posts",
             "type": "array"
           },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
           "views": {
             "default": 0,
             "title": "Views",
             "type": "integer"
+          },
+          "website_clicks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website Clicks"
           }
         },
         "title": "InstagramOrganicSummary",
@@ -12302,11 +12473,27 @@
             "title": "Campaigns",
             "type": "array"
           },
+          "channels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AcquisitionChannelItem"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
           "dimensions": {
             "items": {
               "$ref": "#/components/schemas/KommoDimension"
             },
             "title": "Dimensions",
+            "type": "array"
+          },
+          "insights": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DashboardInsightItem"
+            },
+            "title": "Insights",
             "type": "array"
           },
           "loss_reasons": {
@@ -12361,6 +12548,11 @@
             },
             "title": "Reps",
             "type": "array"
+          },
+          "segment": {
+            "default": "todos",
+            "title": "Segment",
+            "type": "string"
           },
           "stale_after_days": {
             "default": 7,
@@ -12443,6 +12635,17 @@
       },
       "KommoDashboardTotals": {
         "properties": {
+          "avg_cycle_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cycle Days"
+          },
           "excluded_internal": {
             "default": 0,
             "title": "Excluded Internal",
@@ -12942,6 +13145,21 @@
       },
       "KommoTimelineBucket": {
         "properties": {
+          "conciliated_revenue": {
+            "default": 0.0,
+            "title": "Conciliated Revenue",
+            "type": "number"
+          },
+          "direct_revenue": {
+            "default": 0.0,
+            "title": "Direct Revenue",
+            "type": "number"
+          },
+          "google_spend": {
+            "default": 0.0,
+            "title": "Google Spend",
+            "type": "number"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -12950,9 +13168,29 @@
             "title": "Leads",
             "type": "integer"
           },
+          "meta_spend": {
+            "default": 0.0,
+            "title": "Meta Spend",
+            "type": "number"
+          },
+          "orders": {
+            "default": 0,
+            "title": "Orders",
+            "type": "integer"
+          },
           "range_label": {
             "title": "Range Label",
             "type": "string"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
           }
         },
         "required": [
@@ -14725,6 +14963,14 @@
             "title": "Campaigns",
             "type": "array"
           },
+          "creatives": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MediaCreativeItem"
+            },
+            "title": "Creatives",
+            "type": "array"
+          },
           "google_ads": {
             "$ref": "#/components/schemas/MediaChannelTotals"
           },
@@ -14733,6 +14979,17 @@
           },
           "meta_ads": {
             "$ref": "#/components/schemas/MediaChannelTotals"
+          },
+          "previous_spend": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Spend"
           },
           "sources": {
             "default": [],
@@ -14796,6 +15053,21 @@
               }
             ],
             "title": "Cpl"
+          },
+          "crm_leads": {
+            "default": 0,
+            "title": "Crm Leads",
+            "type": "integer"
+          },
+          "crm_orders": {
+            "default": 0,
+            "title": "Crm Orders",
+            "type": "integer"
+          },
+          "crm_revenue": {
+            "default": 0.0,
+            "title": "Crm Revenue",
+            "type": "number"
           },
           "ctr": {
             "default": 0.0,
@@ -14896,6 +15168,146 @@
           }
         },
         "title": "MediaChannelTotals",
+        "type": "object"
+      },
+      "MediaCreativeItem": {
+        "properties": {
+          "ad_id": {
+            "title": "Ad Id",
+            "type": "string"
+          },
+          "ad_name": {
+            "title": "Ad Name",
+            "type": "string"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "campaign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Id"
+          },
+          "campaign_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Name"
+          },
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "conversions": {
+            "default": 0,
+            "title": "Conversions",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "ctr": {
+            "default": 0.0,
+            "title": "Ctr",
+            "type": "number"
+          },
+          "format": {
+            "default": "imagem",
+            "title": "Format",
+            "type": "string"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          }
+        },
+        "required": [
+          "platform",
+          "ad_id",
+          "ad_name"
+        ],
+        "title": "MediaCreativeItem",
         "type": "object"
       },
       "MediaSourceStatus": {
@@ -15551,10 +15963,48 @@
             "title": "Faturamento Total",
             "type": "number"
           },
+          "orders_by_uf": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NomusStateSales"
+            },
+            "default": {},
+            "title": "Orders By Uf",
+            "type": "object"
+          },
+          "orders_by_vendor": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NomusVendorSales"
+            },
+            "default": {},
+            "title": "Orders By Vendor",
+            "type": "object"
+          },
           "pedidos_count": {
             "default": 0,
             "title": "Pedidos Count",
             "type": "integer"
+          },
+          "previous_faturamento_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Faturamento Total"
+          },
+          "previous_pedidos_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Pedidos Count"
           },
           "representantes_count": {
             "default": 0,
@@ -15718,6 +16168,22 @@
         "title": "NomusRepSales",
         "type": "object"
       },
+      "NomusStateSales": {
+        "properties": {
+          "orders": {
+            "default": 0,
+            "title": "Orders",
+            "type": "integer"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          }
+        },
+        "title": "NomusStateSales",
+        "type": "object"
+      },
       "NomusTopProduct": {
         "properties": {
           "label": {
@@ -15775,6 +16241,22 @@
           }
         },
         "title": "NomusTriangulationStats",
+        "type": "object"
+      },
+      "NomusVendorSales": {
+        "properties": {
+          "orders": {
+            "default": 0,
+            "title": "Orders",
+            "type": "integer"
+          },
+          "revenue": {
+            "default": 0.0,
+            "title": "Revenue",
+            "type": "number"
+          }
+        },
+        "title": "NomusVendorSales",
         "type": "object"
       },
       "OnboardingMilestoneEntry": {
@@ -50570,6 +51052,16 @@
               "default": 0,
               "title": "Days",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "segment",
+            "required": false,
+            "schema": {
+              "default": "todos",
+              "title": "Segment",
+              "type": "string"
             }
           }
         ],
