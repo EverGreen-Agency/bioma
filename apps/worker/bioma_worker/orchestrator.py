@@ -329,7 +329,7 @@ def _sync_provider(
     date_to: date,
 ) -> int:
     from bioma_worker.providers import (
-        adsense, ga4, google_ads, google_business_profile, gtm, hubspot, instagram_organic,
+        adsense, clarity, ga4, google_ads, google_business_profile, gtm, hubspot, instagram_organic,
         linkedin_ads, linkedin_organic, meta_ads, openai_ads, rd_station_crm, search_console, tiktok_ads,
         tiktok_organic, youtube_organic,
     )
@@ -366,6 +366,8 @@ def _sync_provider(
         return rd_station_crm.sync(conn, generic_client, settings, client_id, connection, date_from, date_to)
     if provider == "hubspot":
         return hubspot.sync(conn, generic_client, settings, client_id, connection, date_from, date_to)
+    if provider == "clarity":
+        return clarity.sync(conn, generic_client, settings, client_id, connection, date_from, date_to)
     raise RuntimeError(f"Provider não suportado: {provider}")
 
 

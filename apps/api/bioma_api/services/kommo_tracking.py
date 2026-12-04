@@ -22,6 +22,7 @@ opção que já existe. Nada é sobrescrito no Kommo.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import time
@@ -41,6 +42,18 @@ logger = logging.getLogger(__name__)
 REF_CODE_RE = re.compile(r"^UV[0-9A-Z]{6}$")
 _REF_IN_TEXT_RE = re.compile(r"\bREF\W{0,3}(UV[0-9A-Z]{6})\b", re.IGNORECASE)
 
+# Código invisível: o site esconde o REF na mensagem inicial do WhatsApp em caracteres de
+# largura zero (U+200B = bit 0, U+200C = bit 1). São 7 símbolos de 5 bits: os 6 caracteres
+# do código + 1 dígito verificador (soma dos índices mod 31). Mesmo alfabeto do site.
+REF_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_ZW_BITS_RE = re.compile("[\u200b\u200c]{35}")
+_INVISIBLE_CHARS_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+# Casamento por horário: clique no site até 30 min antes (ou 2 min depois, relógio) da
+# primeira mensagem do cliente.
+TIME_WINDOW_BEFORE_SECONDS = 30 * 60
+TIME_WINDOW_AFTER_SECONDS = 2 * 60
+
 # Chaves aceitas do site (tudo o mais é descartado) e tamanho máximo de cada valor.
 SESSION_KEYS = (
     "utm_source",
@@ -56,6 +69,8 @@ SESSION_KEYS = (
     "_fbp",
     "gclientid",
     "referrer",
+    "ai_source",
+    "landing_page",
 )
 _MAX_VALUE = 255
 
@@ -77,7 +92,14 @@ TRACKING_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "referrer": (("REFERRER",), ("referrer", "utm_referrer")),
     "ctwa_clid": ((), ("ctwa_clid",)),
     "origem": ((), ("origem do lead", "origem")),
+    # Preenchidos pelo próprio Kommo quando o lead vem de anúncio Click-to-WhatsApp da Meta.
+    "meta_ad_id": (("META_AD_ID",), ("meta ads id do anuncio",)),
+    "meta_campaign_id": (("META_CAMPAIGN_ID",), ("meta ads id da campanha",)),
+    "meta_adset_id": (("META_ADSET_ID",), ("meta ads id do conjunto de anuncios",)),
+    "meta_source": (("META_SOURCE",), ("meta ads fonte",)),
 }
+# Campos que o Bioma só lê (o Kommo preenche); nunca entram no PATCH.
+READ_ONLY_KEYS = {"meta_ad_id", "meta_campaign_id", "meta_adset_id", "meta_source"}
 TRACKING_LABELS = {
     "utm_source": "utm_source",
     "utm_medium": "utm_medium",
@@ -94,6 +116,10 @@ TRACKING_LABELS = {
     "referrer": "referrer",
     "ctwa_clid": "ctwa_clid (Click-to-WhatsApp)",
     "origem": "Origem do lead",
+    "meta_ad_id": "Meta Ads · ID do anúncio (Kommo)",
+    "meta_campaign_id": "Meta Ads · ID da campanha (Kommo)",
+    "meta_adset_id": "Meta Ads · ID do conjunto (Kommo)",
+    "meta_source": "Meta Ads · fonte (Kommo)",
 }
 # Campos que, preenchidos, já dizem de onde o lead veio.
 _ATTRIBUTION_KEYS = ("utm_source", "utm_campaign", "gclid", "fbclid", "ctwa_clid")
@@ -105,7 +131,7 @@ _ORIGIN_ALIASES = {
     "Site": ("site", "site univet", "formulario site", "website"),
 }
 
-FINAL_METHODS = {"ref", "meta_ctwa", "kommo_nativo"}
+FINAL_METHODS = {"ref", "site_horario", "meta_ctwa", "kommo_nativo"}
 _MAX_ATTEMPTS = 6
 _FIELDS_CACHE: dict[UUID, tuple[float, dict[str, dict[str, Any]], list[dict[str, Any]]]] = {}
 _FIELDS_CACHE_TTL = 300.0
@@ -114,8 +140,8 @@ _FIELDS_CACHE_TTL = 300.0
 # --- Funções puras -------------------------------------------------------------
 
 
-def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str | None, str | None]:
-    """Valida o corpo enviado pelo site. Devolve (ref, atribuição, página, botão)."""
+def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str | None, str | None, str | None]:
+    """Valida o corpo enviado pelo site. Devolve (ref, atribuição, página, botão, texto inicial)."""
     ref = str(raw.get("ref") or "").strip().upper()
     if not REF_CODE_RE.match(ref):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Código REF inválido.")
@@ -127,7 +153,8 @@ def clean_session_payload(raw: dict[str, Any]) -> tuple[str, dict[str, str], str
             attribution[key] = str(value).strip()[:_MAX_VALUE]
     landing = str(raw.get("landing_page") or "").strip()[:_MAX_VALUE] or None
     button = str(raw.get("button") or "").strip()[:60] or None
-    return ref, attribution, landing, button
+    prefill = strip_invisible(str(raw.get("prefill") or "")).strip()[:300] or None
+    return ref, attribution, landing, button, prefill
 
 
 def resolve_tracking_fields(custom_fields: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -194,6 +221,8 @@ def build_patch(
     for key, raw_value in values.items():
         value = str(raw_value or "").strip()
         meta = field_map.get(key)
+        if key in READ_ONLY_KEYS:
+            continue
         if not value or not meta or not isinstance(meta.get("id"), int) or meta["id"] in already:
             continue
         if meta.get("type") in ("select", "multiselect", "radiobutton"):
@@ -207,29 +236,123 @@ def build_patch(
     return payload, written
 
 
+# utm_medium que indicam mídia paga (padrão combinado com o gestor de tráfego: paid_social / cpc).
+PAID_MEDIUMS = ("cpc", "ppc", "paid", "paid_social", "paidsocial", "social_paid", "ads", "cpm", "ctwa", "display")
+UTM_STANDARD = {"meta_medium": "paid_social", "google_medium": "cpc"}
+
+
+def _is_paid_medium(medium: str) -> bool:
+    m = kommo_insights.normalize(medium)
+    return bool(m) and any(m == p or m.startswith(p) for p in PAID_MEDIUMS)
+
+
 def infer_origin(attribution: dict[str, str]) -> str:
+    """Opção de "Origem do lead" a partir da visita. Origem = aquisição, não o canal de conversa."""
     source = kommo_insights.normalize(attribution.get("utm_source"))
+    medium = attribution.get("utm_medium") or ""
     if attribution.get("gclid") or attribution.get("gbraid") or attribution.get("wbraid") or "google" in source:
-        return "Google Ads"
-    if attribution.get("fbclid") or any(t in source for t in ("meta", "facebook", "instagram")) or source in ("ig", "fb"):
+        return "Google Ads" if (attribution.get("gclid") or attribution.get("gbraid") or attribution.get("wbraid") or _is_paid_medium(medium) or not medium) else "Site"
+    is_meta_source = any(t in source for t in ("meta", "facebook", "instagram")) or source in ("ig", "fb")
+    if is_meta_source and medium and not _is_paid_medium(medium):
+        # Link da bio, post, stories: Instagram/Facebook sem mídia paga.
+        return "Instagram orgânico"
+    if is_meta_source or attribution.get("fbclid"):
         return "Meta Ads"
     return "Site"
+
+
+def meta_ad_from_kommo_fields(field_map: dict[str, dict[str, Any]], lead: dict[str, Any]) -> dict[str, str]:
+    """Lê os campos nativos `META_*` que o Kommo preenche em leads de Click-to-WhatsApp."""
+    current = filled_values(lead)
+    out: dict[str, str] = {}
+    for key, target in (("meta_ad_id", "ad_id"), ("meta_campaign_id", "campaign_id"), ("meta_adset_id", "adset_id")):
+        fid = (field_map.get(key) or {}).get("id")
+        if isinstance(fid, int) and current.get(fid):
+            out[target] = current[fid]
+    return out
 
 
 def _message_text(message: dict[str, Any]) -> str:
     return str(message.get("text") or "")
 
 
-def find_ref_code(messages: list[dict[str, Any]]) -> str | None:
-    """Procura `REF: UVxxxxxx` primeiro nas mensagens do cliente, depois em qualquer mensagem."""
+def strip_invisible(text: str) -> str:
+    return _INVISIBLE_CHARS_RE.sub("", text or "")
+
+
+def encode_invisible_ref(ref: str) -> str:
+    """Espelho do encoder do site (usado nos testes e para conferência)."""
+    idx = [REF_ALPHABET.index(ch) for ch in ref[2:]]
+    idx.append(sum(idx) % 31)
+    bits = "".join(format(i, "05b") for i in idx)
+    return "".join("\u200b" if b == "0" else "\u200c" for b in bits)
+
+
+def decode_invisible_ref(text: str) -> str | None:
+    """Acha o REF escondido em caracteres de largura zero; descarta se o verificador não bate."""
+    for match in _ZW_BITS_RE.finditer(text or ""):
+        bits = "".join("0" if ch == "\u200b" else "1" for ch in match.group(0))
+        idx = [int(bits[i : i + 5], 2) for i in range(0, 35, 5)]
+        if any(i >= len(REF_ALPHABET) for i in idx) or sum(idx[:6]) % 31 != idx[6]:
+            continue
+        return "UV" + "".join(REF_ALPHABET[i] for i in idx[:6])
+    return None
+
+
+def find_ref_code(messages: list[dict[str, Any]]) -> tuple[str | None, str | None]:
+    """Procura o REF (invisível ou `REF: UVxxxxxx`) primeiro nas mensagens do cliente.
+
+    Devolve (código, forma) com forma `invisivel` ou `visivel`.
+    """
     ordered = sorted(messages, key=lambda m: m.get("created_at") or 0)
     customer = [m for m in ordered if lead_classifier.is_customer_message(m)]
     for group in (customer, ordered):
         for message in group:
-            match = _REF_IN_TEXT_RE.search(_message_text(message))
+            text = _message_text(message)
+            hidden = decode_invisible_ref(text)
+            if hidden:
+                return hidden, "invisivel"
+            match = _REF_IN_TEXT_RE.search(text)
             if match:
-                return match.group(1).upper()
-    return None
+                return match.group(1).upper(), "visivel"
+    return None, None
+
+
+def first_customer_message(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    customer = [m for m in messages if lead_classifier.is_customer_message(m) and m.get("created_at")]
+    return min(customer, key=lambda m: m["created_at"]) if customer else None
+
+
+def _session_ts(session: dict[str, Any]) -> float:
+    created = session.get("created_at")
+    return created.timestamp() if hasattr(created, "timestamp") else float(created or 0)
+
+
+def pick_session_by_time(
+    sessions: list[dict[str, Any]], first_ts: float, first_text: str
+) -> tuple[dict[str, Any] | None, str]:
+    """Escolhe o clique do site que antecedeu a primeira mensagem. Só casa se não houver dúvida.
+
+    Um único clique livre na janela -> casa. Vários -> desempata pelo texto inicial igual
+    ao que o site pré-preencheu. Continuou ambíguo -> não casa (melhor vazio que errado).
+    """
+    candidates = [
+        s
+        for s in sessions
+        if s.get("matched_lead_id") is None
+        and first_ts - TIME_WINDOW_BEFORE_SECONDS <= _session_ts(s) <= first_ts + TIME_WINDOW_AFTER_SECONDS
+    ]
+    if not candidates:
+        return None, "janela_vazia"
+    if len(candidates) == 1:
+        return candidates[0], "janela_unica"
+    target = kommo_insights.normalize(strip_invisible(first_text))
+    same_text = [
+        s for s in candidates if s.get("prefill_text") and kommo_insights.normalize(s["prefill_text"]) == target
+    ]
+    if len(same_text) == 1:
+        return same_text[0], "janela_texto"
+    return None, f"janela_ambigua_{len(candidates)}"
 
 
 _AD_KEYS = ("ad_id", "ctwa_clid", "source_url", "headline", "source_type")
@@ -291,8 +414,8 @@ def detect_meta_ad(lead: dict[str, Any], messages: list[dict[str, Any]]) -> tupl
 
 
 def values_from_meta(ad: dict[str, str], creative: dict[str, Any] | None) -> dict[str, str]:
-    values = {"utm_source": "meta", "utm_medium": "ctwa", "origem": "Meta Ads"}
-    campaign = (creative or {}).get("campaign_name") or (creative or {}).get("campaign_id")
+    values = {"utm_source": "meta", "utm_medium": UTM_STANDARD["meta_medium"], "origem": "Meta Ads"}
+    campaign = (creative or {}).get("campaign_name") or (creative or {}).get("campaign_id") or ad.get("campaign_id")
     content = (creative or {}).get("ad_name") or ad.get("ad_id") or ad.get("headline")
     if campaign:
         values["utm_campaign"] = str(campaign)
@@ -303,7 +426,138 @@ def values_from_meta(ad: dict[str, str], creative: dict[str, Any] | None) -> dic
     return values
 
 
+# --- Histórico de toques (funções puras) --------------------------------------------------
+
+_META_TOKENS = ("meta", "facebook", "instagram")
+_AI_TOKENS = ("chatgpt", "openai", "perplexity", "gemini", "copilot", "claude", "deepseek", "grok", "meta_ai")
+_CLICK_KEYS = ("gclid", "gbraid", "wbraid", "fbclid", "fbc", "fbp", "ctwa_clid")
+
+
+def build_touch(utm: dict[str, Any], ads: dict[str, Any], source: str) -> dict[str, Any] | None:
+    """Um "toque" = um anúncio/campanha distinto. A chave ignora o que o Kommo mistura.
+
+    Identidade: ID da campanha (ou nome da UTM) + ID do anúncio (ou utm_content). Assim o
+    mesmo anúncio visto pelo Kommo, pelo site e pela gravação do Bioma vira um toque só.
+    """
+    utm = {k: str(v).strip() for k, v in (utm or {}).items() if v not in (None, "")}
+    ads = {k: str(v).strip() for k, v in (ads or {}).items() if v not in (None, "")}
+    src = kommo_insights.normalize(utm.get("source"))
+
+    if ads.get("meta_ad_id") or ads.get("meta_campaign_id") or ads.get("fbclid") or ads.get("fbc") or ads.get("ctwa_clid") or any(
+        t in src for t in _META_TOKENS
+    ) or src in ("ig", "fb"):
+        platform = "meta"
+    elif ads.get("gclid") or ads.get("gbraid") or ads.get("wbraid") or "google" in src:
+        platform = "google"
+    elif ads.get("ai_source") or any(t in src for t in _AI_TOKENS):
+        # GEO: visita mandada por assistente de IA (ChatGPT, Perplexity, Gemini...)
+        platform = "ia"
+    elif src:
+        platform = "outro"
+    else:
+        return None
+
+    campaign_name = utm.get("campaign")
+    campaign_id = ads.get("meta_campaign_id")
+    if not campaign_id and platform == "google" and campaign_name and campaign_name.isdigit():
+        campaign_id = campaign_name
+    ad_id = ads.get("meta_ad_id")
+    click_ids = {k: ads[k] for k in _CLICK_KEYS if ads.get(k)}
+
+    identity = campaign_id or kommo_insights.normalize(campaign_name)
+    ad_identity = ad_id or kommo_insights.normalize(utm.get("content"))
+    if not identity and not ad_identity:
+        # Sem campanha: o próprio clique identifica o toque (ex.: só gclid).
+        identity = next((click_ids[k] for k in ("gclid", "gbraid", "wbraid", "fbclid", "ctwa_clid") if k in click_ids), src or ads.get("ai_source", ""))
+    raw_key = f"{platform}|{identity}|{ad_identity}"
+    return {
+        "key": hashlib.sha1(raw_key.encode("utf-8")).hexdigest()[:24],
+        "platform": platform,
+        "source": source,
+        "campaign_id": campaign_id,
+        "campaign_name": campaign_name if campaign_name != campaign_id else None,
+        "adset_id": ads.get("meta_adset_id"),
+        "ad_id": ad_id,
+        "utm": {k: utm[k] for k in ("source", "medium", "campaign", "content", "term") if k in utm},
+        "click_ids": click_ids,
+    }
+
+
+def touch_from_compact(compact: dict[str, Any]) -> dict[str, Any] | None:
+    """Toque a partir do lead resumido (kommo_insights.compact_lead)."""
+    return build_touch(compact.get("utm") or {}, compact.get("ads") or {}, "kommo")
+
+
+def touch_from_session(attribution: dict[str, Any]) -> dict[str, Any] | None:
+    """Toque a partir do clique no site (UTMs e click IDs da visita)."""
+    utm = {k[4:]: attribution.get(k) for k in ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")}
+    ads = {
+        "gclid": attribution.get("gclid"),
+        "gbraid": attribution.get("gbraid"),
+        "wbraid": attribution.get("wbraid"),
+        "fbclid": attribution.get("fbclid"),
+        "fbc": attribution.get("_fbc"),
+        "fbp": attribution.get("_fbp"),
+        "ai_source": attribution.get("ai_source"),
+    }
+    touch = build_touch(utm, ads, "site")
+    if touch is None:
+        # Visita direta/orgânica sem UTM: ainda é um toque do site.
+        touch = {
+            "key": hashlib.sha1(b"site|direto").hexdigest()[:24],
+            "platform": "site",
+            "source": "site",
+            "campaign_id": None,
+            "campaign_name": None,
+            "adset_id": None,
+            "ad_id": None,
+            "utm": {},
+            "click_ids": {k: v for k, v in (("fbp", attribution.get("_fbp")),) if v},
+        }
+    return touch
+
+
+def campaign_keys_for_lead(lead: dict[str, Any], touch: dict[str, Any] | None) -> list[str]:
+    """Chaves para casar o lead com campanhas de mídia (ID e nome), pelo modelo de atribuição."""
+    keys: list[str] = []
+    if touch:
+        for value in (touch.get("campaign_id"), touch.get("campaign_name"), (touch.get("utm") or {}).get("campaign")):
+            if value:
+                keys.append(str(value).strip().lower())
+    if not keys:
+        for value in ((lead.get("utm") or {}).get("campaign"), (lead.get("ads") or {}).get("meta_campaign_id")):
+            if value:
+                keys.append(str(value).strip().lower())
+    return list(dict.fromkeys(keys))
+
+
 # --- Banco / Kommo -------------------------------------------------------------
+
+
+def record_touch(conn, organization_id: UUID, lead_id: int, touch: dict[str, Any] | None, observed_at=None) -> bool:
+    if not touch:
+        return False
+    return tracking_repo.upsert_touch(conn, organization_id, lead_id, touch, observed_at)
+
+
+def record_touches_from_snapshot(conn, organization_id: UUID, compact_leads: list[dict[str, Any]]) -> int:
+    """Na sincronização: grava o toque atual de cada lead. Lead sem histórico usa a data de criação."""
+    from datetime import datetime, timezone
+
+    known = tracking_repo.leads_with_touches(conn, organization_id)
+    created = 0
+    for compact in compact_leads:
+        touch = touch_from_compact(compact)
+        if not touch or not compact.get("id"):
+            continue
+        lead_id = int(compact["id"])
+        observed = None
+        if lead_id not in known and compact.get("created_at"):
+            observed = datetime.fromtimestamp(int(compact["created_at"]), tz=timezone.utc)
+        if tracking_repo.upsert_touch(conn, organization_id, lead_id, touch, observed):
+            created += 1
+            known.add(lead_id)
+    return created
 
 
 def _organization(conn, slug: str) -> dict:
@@ -315,10 +569,13 @@ def _organization(conn, slug: str) -> dict:
 
 def record_session(slug: str, raw: dict[str, Any]) -> dict:
     """Recebe do site o clique no WhatsApp com as UTMs da visita."""
-    ref, attribution, landing, button = clean_session_payload(raw)
+    ref, attribution, landing, button, prefill = clean_session_payload(raw)
+    user_agent = str(raw.get("client_user_agent") or "").strip()[:400] or None
     with connect() as conn:
         org = _organization(conn, slug)
-        created = tracking_repo.insert_session(conn, org["id"], ref, attribution, landing, button)
+        created = tracking_repo.insert_session(
+            conn, org["id"], ref, attribution, landing, button, prefill, client_user_agent=user_agent
+        )
     return {"ref": ref, "stored": created}
 
 
@@ -355,6 +612,18 @@ def _find_creative(conn, organization_id: UUID, ad: dict[str, str]) -> dict[str,
         ).fetchone()
         if row:
             return dict(row)
+    if ad.get("campaign_id"):
+        row = conn.execute(
+            """
+            select null as ad_id, null as ad_name, campaign_id, campaign_name, null as headline
+            from workspace_ad_creatives
+            where workspace_id = %s and platform = 'meta_ads' and campaign_id = %s and campaign_name is not null
+            limit 1
+            """,
+            (workspace_id, ad["campaign_id"]),
+        ).fetchone()
+        if row:
+            return dict(row)
     if ad.get("headline"):
         rows = conn.execute(
             """
@@ -373,12 +642,13 @@ def _find_creative(conn, organization_id: UUID, ad: dict[str, str]) -> dict[str,
     return None
 
 
-def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
+def attribute_lead(api, organization_id: UUID, lead_id: int, lead: dict[str, Any] | None = None) -> dict[str, Any]:
     """Descobre a origem de um lead e grava os campos de tracking vazios no Kommo."""
     from bioma_api.services import kommo_portal
 
     field_map, _raw = _lead_fields(api, organization_id)
-    lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+    if lead is None:
+        lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
     current = filled_values(lead)
 
     contacts = (lead.get("_embedded") or {}).get("contacts") or []
@@ -390,12 +660,12 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
     values: dict[str, str] = {}
     signals: list[str] = []
 
-    ref_code = find_ref_code(messages)
+    ref_code, ref_form = find_ref_code(messages)
     session = None
     if ref_code:
         with connect() as conn:
             session = tracking_repo.get_session(conn, organization_id, ref_code)
-        signals.append("ref")
+        signals.append(f"ref_{ref_form}")
         if session:
             method = "ref"
             values = {k: v for k, v in (session.get("attribution") or {}).items() if k in TRACKING_FIELDS}
@@ -404,8 +674,12 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
             signals.append("ref_sem_sessao")
 
     if method == "sem_sinal":
-        ad, ad_signals = detect_meta_ad(lead, messages)
-        signals.extend(ad_signals)
+        ad = meta_ad_from_kommo_fields(field_map, lead)
+        if ad:
+            signals.append("kommo_meta_fields")
+        else:
+            ad, ad_signals = detect_meta_ad(lead, messages)
+            signals.extend(ad_signals)
         if ad:
             with connect() as conn:
                 creative = _find_creative(conn, organization_id, ad)
@@ -418,6 +692,26 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
         has_utm = any(field_map.get(k, {}).get("id") in current for k in _ATTRIBUTION_KEYS if k in field_map)
         if has_utm:
             method = "kommo_nativo"
+
+    if method == "sem_sinal":
+        # Código sumiu (cliente apagou/reescreveu a mensagem): casa pelo horário do clique no site.
+        first = first_customer_message(messages)
+        if first:
+            first_ts = float(first["created_at"])
+            with connect() as conn:
+                sessions = tracking_repo.sessions_in_window(
+                    conn,
+                    organization_id,
+                    first_ts - TIME_WINDOW_BEFORE_SECONDS,
+                    first_ts + TIME_WINDOW_AFTER_SECONDS,
+                )
+            session, window_signal = pick_session_by_time(sessions, first_ts, _message_text(first))
+            signals.append(window_signal)
+            if session:
+                method = "site_horario"
+                ref_code = session["ref_code"]
+                values = {k: v for k, v in (session.get("attribution") or {}).items() if k in TRACKING_FIELDS}
+                values["origem"] = infer_origin(session.get("attribution") or {})
 
     payload, written = build_patch(field_map, lead, values)
     error = None
@@ -432,8 +726,17 @@ def attribute_lead(api, organization_id: UUID, lead_id: int) -> dict[str, Any]:
         tracking_repo.upsert_attribution(
             conn, organization_id, lead_id, method, ref_code, values, written, signals, error
         )
-        if method == "ref" and ref_code and not error:
+        if method in ("ref", "site_horario") and ref_code and not error:
             tracking_repo.mark_session_matched(conn, organization_id, ref_code, lead_id)
+        if method in ("ref", "site_horario") and session:
+            # O clique no site é um toque com horário exato (antes da conversa começar).
+            record_touch(
+                conn,
+                organization_id,
+                lead_id,
+                touch_from_session(session.get("attribution") or {}),
+                session.get("created_at"),
+            )
 
     return {
         "lead_id": lead_id,
@@ -472,6 +775,32 @@ def attribute_leads(api, organization_id: UUID, lead_ids: Iterable[int], force: 
     return results
 
 
+def process_webhook_leads(api, organization_id: UUID, lead_ids: Iterable[int]) -> None:
+    """Para cada lead avisado pelo webhook: registra o toque atual, atribui a origem
+    (se ainda não atribuída) e põe na fila as conversões de lead qualificado / venda."""
+    from bioma_api.services import ad_conversions
+
+    with connect() as conn:
+        settings = tracking_repo.get_settings(conn, organization_id)
+    for lead_id in lead_ids:
+        try:
+            lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+            compact = kommo_insights.compact_lead(lead)
+            with connect() as conn:
+                record_touch(conn, organization_id, lead_id, touch_from_compact(compact))
+                row = tracking_repo.get_attribution(conn, organization_id, lead_id)
+            if _should_attempt(row):
+                attribute_lead(api, organization_id, lead_id, lead=lead)
+                # A atribuição pode ter gravado UTMs: o toque do Kommo passa a refletir isso.
+                lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts"})
+                compact = kommo_insights.compact_lead(lead)
+            ad_conversions.enqueue_for_live_lead(api, organization_id, lead, compact, settings)
+        except httpx.HTTPError as exc:
+            logger.warning("Falha ao processar origem/conversão do lead %s: %s", lead_id, exc)
+        except Exception:  # noqa: BLE001 - um lead com problema não derruba o webhook
+            logger.exception("Erro inesperado no rastreamento do lead %s", lead_id)
+
+
 def reprocess(slug: str, limit: int) -> dict:
     """Roda a atribuição nos leads externos mais recentes do snapshot (inclusive os já vistos)."""
     from bioma_api.services import kommo_portal
@@ -508,21 +837,93 @@ def reprocess(slug: str, limit: int) -> dict:
 
 def _jsonable(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    for key in ("created_at", "matched_at", "attributed_at"):
-        if out.get(key) is not None and hasattr(out[key], "isoformat"):
-            out[key] = out[key].isoformat()
+    for key, value in list(out.items()):
+        if hasattr(value, "isoformat"):
+            out[key] = value.isoformat()
+    out.pop("client_user_agent", None)
     return out
+
+
+def field_coverage(leads: list[dict[str, Any]]) -> dict[str, int]:
+    """Quantos leads do resumo sincronizado têm cada tipo de dado de origem (leitura pura)."""
+    cov = {
+        "total": len(leads),
+        "utm_campaign": 0,
+        "utm_source": 0,
+        "meta_ad": 0,
+        "meta_campaign": 0,
+        "gclid": 0,
+        "fbclid": 0,
+        "origem": 0,
+        "any": 0,
+    }
+    for lead in leads:
+        utm = lead.get("utm") or {}
+        ads = lead.get("ads") or {}
+        flags = {
+            "utm_campaign": bool(utm.get("campaign")),
+            "utm_source": bool(utm.get("source")),
+            "meta_ad": bool(ads.get("meta_ad_id")),
+            "meta_campaign": bool(ads.get("meta_campaign_id")),
+            "gclid": bool(ads.get("gclid") or ads.get("gbraid") or ads.get("wbraid")),
+            "fbclid": bool(ads.get("fbclid") or ads.get("fbc")),
+            "origem": bool((lead.get("dims") or {}).get("origem")),
+        }
+        for key, hit in flags.items():
+            cov[key] += 1 if hit else 0
+        cov["any"] += 1 if any(v for k, v in flags.items() if k != "origem") else 0
+    return cov
+
+
+ATTRIBUTION_MODELS = ("first_touch", "last_touch")
+
+
+def save_settings(slug: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Salva modelo de atribuição, etapas de "qualificado" e destinos de conversão."""
+    model = payload.get("attribution_model") if payload.get("attribution_model") in ATTRIBUTION_MODELS else "first_touch"
+    qualified = sorted({int(x) for x in payload.get("qualified_status_ids") or [] if str(x).isdigit()})
+    g = payload.get("google_conversions") or {}
+    m = payload.get("meta_conversions") or {}
+
+    def digits(value: Any) -> str:
+        return "".join(ch for ch in str(value or "") if ch.isdigit())
+
+    google = {
+        "enabled": bool(g.get("enabled")),
+        "customer_id": digits(g.get("customer_id")),
+        "login_customer_id": digits(g.get("login_customer_id")),
+        "qualified_action_id": digits(g.get("qualified_action_id")),
+        "purchase_action_id": digits(g.get("purchase_action_id")),
+        "qualified_name": str(g.get("qualified_name") or "").strip()[:120],
+        "purchase_name": str(g.get("purchase_name") or "").strip()[:120],
+    }
+    meta = {
+        "enabled": bool(m.get("enabled")),
+        "pixel_id": digits(m.get("pixel_id")),
+        "test_event_code": str(m.get("test_event_code") or "").strip()[:40],
+    }
+    with connect() as conn:
+        org = _organization(conn, slug)
+        saved = tracking_repo.save_settings(conn, org["id"], model, qualified, google, meta)
+    return _jsonable(saved)
 
 
 def overview(slug: str) -> dict:
     """Tudo que a aba de rastreamento mostra: campos do Kommo, contadores e últimos eventos."""
     from bioma_api.services import kommo_portal
 
+    from bioma_api.services import ad_conversions
+
     with connect() as conn:
         org = _organization(conn, slug)
         counters = tracking_repo.counters(conn, org["id"])
         attributions = [_jsonable(r) for r in tracking_repo.recent_attributions(conn, org["id"], 60)]
         sessions = [_jsonable(r) for r in tracking_repo.recent_sessions(conn, org["id"], 30)]
+        touches = tracking_repo.lead_touches(conn, org["id"], [int(a["lead_id"]) for a in attributions])
+        settings = _jsonable(tracking_repo.get_settings(conn, org["id"]))
+        conversions = ad_conversions.summary(conn, org["id"])
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        extra_contacts = kommo_portal._custom_internal_contacts_for_org(conn, org["id"])
         try:
             subdomain, _token = kommo_portal.kommo_crm._credentials(conn, org["id"])
             api = kommo_portal._api(conn, org["id"])
@@ -557,6 +958,22 @@ def overview(slug: str) -> dict:
         finally:
             api.close()
 
+    for item in attributions:
+        history = [_jsonable(t) for t in touches.get(int(item["lead_id"]), [])]
+        item["touches"] = [
+            {k: t.get(k) for k in ("platform", "source", "campaign_id", "campaign_name", "ad_id", "utm", "observed_at")}
+            for t in history
+        ]
+
+    external = [
+        lead
+        for lead in ((snapshot or {}).get("leads") or [])
+        if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
+    ]
+    pipelines = [
+        {"id": p.get("id"), "name": p.get("name"), "statuses": [s for s in p.get("statuses") or [] if s.get("id") not in (142, 143)]}
+        for p in ((snapshot or {}).get("pipelines") or [])
+    ]
     return {
         "kommo_subdomain": subdomain,
         "total_lead_fields": total_lead_fields,
@@ -565,4 +982,12 @@ def overview(slug: str) -> dict:
         "counters": counters,
         "attributions": attributions,
         "sessions": sessions,
+        "coverage": field_coverage(external),
+        "snapshot_synced_at": (snapshot or {}).get("fetched_at").isoformat()
+        if snapshot and hasattr(snapshot.get("fetched_at"), "isoformat")
+        else None,
+        "settings": settings,
+        "pipelines": pipelines,
+        "conversions": conversions,
+        "utm_standard": UTM_STANDARD,
     }

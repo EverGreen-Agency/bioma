@@ -3,14 +3,21 @@ import { AlertTriangle, CheckCircle2, CircleDashed, ExternalLink, RefreshCw } fr
 import { useState } from "react";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import { fmtInt } from "../../data/univet/univetPortalData";
-import { portalApi, type EgTrackingMethod } from "../../lib/portalApi";
+import { portalApi, type EgTrackingMethod, type EgTrackingTouch } from "../../lib/portalApi";
+import { UnivetEgTrackingConversions } from "./UnivetEgTrackingConversions";
 
 const METHOD_META: Record<EgTrackingMethod, { label: string; color: string; bg: string; border: string }> = {
   ref: {
-    label: "Site → WhatsApp (REF)",
+    label: "Site → WhatsApp (código)",
     color: "var(--uv-accent-ink)",
     bg: "rgba(39, 174, 130, 0.12)",
     border: "rgba(39, 174, 130, 0.3)",
+  },
+  site_horario: {
+    label: "Site → WhatsApp (por horário)",
+    color: "#d9c27a",
+    bg: "rgba(217, 194, 122, 0.1)",
+    border: "rgba(217, 194, 122, 0.3)",
   },
   meta_ctwa: {
     label: "Meta Click-to-WhatsApp",
@@ -52,6 +59,38 @@ function Tile({ label, value, caption }: { label: string; value: string; caption
       <div className="uvTileFoot">
         <span>{caption}</span>
       </div>
+    </div>
+  );
+}
+
+function touchLabel(t: EgTrackingTouch): string {
+  const platform = t.platform === "meta" ? "Meta" : t.platform === "google" ? "Google" : t.platform === "site" ? "Site direto" : t.platform === "ia" ? "IA" : "Outro";
+  const campaign = t.campaign_name || t.utm?.campaign || t.campaign_id;
+  return campaign ? `${platform} · ${campaign}` : platform;
+}
+
+function CoverageBar({ label, value, total, hint }: { label: string; value: number; total: number; hint: string }) {
+  const pct = total > 0 ? Math.round((value / total) * 1000) / 10 : 0;
+  return (
+    <div style={{ display: "grid", gap: 5 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+        <span>{label}</span>
+        <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--uv-text-2)" }}>
+          {fmtInt(value)} <span style={{ color: "var(--uv-text-3)" }}>({pct.toLocaleString("pt-BR")}%)</span>
+        </span>
+      </div>
+      <div style={{ height: 6, borderRadius: 999, background: "var(--uv-surface-2)", overflow: "hidden" }}>
+        <div
+          style={{
+            width: `${Math.min(100, pct)}%`,
+            height: "100%",
+            background: "var(--uv-accent)",
+            borderRadius: 999,
+            transition: "width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)",
+          }}
+        />
+      </div>
+      <span style={{ fontSize: 11.5, color: "var(--uv-text-3)" }}>{hint}</span>
     </div>
   );
 }
@@ -127,8 +166,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           <div>
             <h3 className="uvCardTitle">Origem dos leads · UTMs no Kommo</h3>
             <p className="uvCardSubtitle">
-              A cada mensagem nova o Bioma procura o código REF do site ou o anúncio Click-to-WhatsApp da Meta e grava
-              utm_source, utm_campaign, gclid/fbclid e Origem do lead nos campos vazios do lead. Nada é sobrescrito.
+              A cada mensagem nova o Bioma procura o código invisível que o site coloca na mensagem do WhatsApp, os
+              campos de anúncio que o próprio Kommo preenche (Meta) ou, por último, o clique no site logo antes da
+              conversa. Grava utm_*, gclid/fbclid e Origem do lead só nos campos vazios. Nada é sobrescrito.
             </p>
           </div>
           <div className="uvControlGroup">
@@ -153,9 +193,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
             caption={`últimos 30 dias · ${fmtInt(c.sessions_total ?? 0)} no total`}
           />
           <Tile
-            label="REF vinculado a lead"
+            label="Clique do site → lead"
             value={fmtInt(c.sessions_matched ?? 0)}
-            caption="clique do site que virou lead"
+            caption={`${fmtInt(c.leads_ref ?? 0)} pelo código · ${fmtInt(c.leads_site_horario ?? 0)} por horário`}
           />
           <Tile
             label="Meta Click-to-WhatsApp"
@@ -167,6 +207,27 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
             value={fmtInt(c.leads_sem_sinal ?? 0)}
             caption={`${fmtInt(c.leads_kommo_nativo ?? 0)} já tinham UTM no Kommo`}
           />
+        </div>
+      </section>
+
+      <section className="uvCard">
+        <div className="uvCardHeader">
+          <div>
+            <h3 className="uvCardTitle">O que os leads estão trazendo de origem</h3>
+            <p className="uvCardSubtitle">
+              Leitura dos {fmtInt(data.coverage.total)} leads externos da última sincronização
+              {data.snapshot_synced_at ? ` (${formatDateTime(data.snapshot_synced_at)})` : ""}. Só leitura: nada é gravado
+              no Kommo. Sincronize os leads na aba de Operação para atualizar.
+            </p>
+          </div>
+        </div>
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+          <CoverageBar label="Com qualquer dado de anúncio ou UTM" value={data.coverage.any} total={data.coverage.total} hint="UTM, ID de anúncio Meta ou clique Google/Meta" />
+          <CoverageBar label="utm_campaign preenchida" value={data.coverage.utm_campaign} total={data.coverage.total} hint="Liga o lead à campanha no BI" />
+          <CoverageBar label="Anúncio Meta (Kommo nativo)" value={data.coverage.meta_ad} total={data.coverage.total} hint="Meta Ads ad ID: anúncio direto para o WhatsApp" />
+          <CoverageBar label="Campanha Meta (Kommo nativo)" value={data.coverage.meta_campaign} total={data.coverage.total} hint="Exige a autorização de dados de anúncio no Kommo" />
+          <CoverageBar label="Clique Google (gclid)" value={data.coverage.gclid} total={data.coverage.total} hint="Permite devolver vendas ao Google Ads" />
+          <CoverageBar label="Origem do lead preenchida" value={data.coverage.origem} total={data.coverage.total} hint="Campo de lista do Kommo" />
         </div>
       </section>
 
@@ -255,6 +316,7 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
                   <th>Lead</th>
                   <th>Origem</th>
                   <th>Fonte / campanha</th>
+                  <th>Toques</th>
                   <th>Gravado no Kommo</th>
                   <th>Quando</th>
                 </tr>
@@ -290,6 +352,21 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
                           <div style={{ fontSize: 12, color: "var(--uv-text-3)", marginTop: 2 }}>{a.attribution.utm_campaign}</div>
                         )}
                       </td>
+                      <td style={{ fontSize: 12.5 }}>
+                        {(a.touches ?? []).length === 0 ? (
+                          <span style={{ color: "var(--uv-text-3)" }}>—</span>
+                        ) : (a.touches ?? []).length === 1 ? (
+                          touchLabel(a.touches![0])
+                        ) : (
+                          <div style={{ display: "grid", gap: 2 }}>
+                            <span>1º: {touchLabel(a.touches![0])}</span>
+                            <span>
+                              Último: {touchLabel(a.touches![a.touches!.length - 1])}
+                              <span style={{ color: "var(--uv-text-3)" }}> · {a.touches!.length} toques</span>
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       <td>
                         {a.error ? (
                           <span style={{ color: "var(--uv-danger, #ff8a80)", fontSize: 12 }}>Erro: {a.error}</span>
@@ -320,8 +397,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           <div>
             <h3 className="uvCardTitle">Cliques no WhatsApp do site</h3>
             <p className="uvCardSubtitle">
-              Cada clique gera um código REF com as UTMs da visita. Quando a pessoa manda a primeira mensagem, o código
-              liga a conversa à campanha.
+              Cada clique guarda as UTMs da visita e esconde um código na mensagem do WhatsApp (o cliente não vê). Se o
+              código se perder, o Bioma liga pelo horário: clique até 30 min antes da primeira mensagem, sem
+              ambiguidade.
             </p>
           </div>
         </div>
@@ -334,7 +412,7 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
             <table className="uvTable">
               <thead>
                 <tr>
-                  <th>REF</th>
+                  <th>Código</th>
                   <th>Fonte / campanha</th>
                   <th>Página · botão</th>
                   <th>Clique</th>
@@ -379,6 +457,8 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           </div>
         )}
       </section>
+
+      <UnivetEgTrackingConversions slug={slug} portalKey={portalKey} data={data} />
     </>
   );
 }

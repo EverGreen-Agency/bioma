@@ -4358,6 +4358,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/clarity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Clarity Behavior
+         * @description Comportamento no site (Clarity) por página, cruzado com WhatsApp/leads, Search Console e IA.
+         */
+        get: operations["portal_eg_clarity_behavior_portal_api__slug__eg_clarity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/clarity/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Portal Eg Clarity Config
+         * @description Projeto e token da Data Export API do Clarity (token fica cifrado) e primeira coleta.
+         */
+        put: operations["portal_eg_clarity_config_portal_api__slug__eg_clarity_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/apply-batch": {
         parameters: {
             query?: never;
@@ -4865,6 +4905,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/tracking/conversions/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Tracking Conversions Backfill
+         * @description Põe na fila as conversões dos leads ganhos/qualificados no período (sem duplicar).
+         */
+        post: operations["portal_eg_tracking_conversions_backfill_portal_api__slug__eg_tracking_conversions_backfill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/tracking/conversions/google.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Tracking Google Csv
+         * @description CSV de importação manual de conversões off-line no Google Ads.
+         */
+        get: operations["portal_eg_tracking_google_csv_portal_api__slug__eg_tracking_conversions_google_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/tracking/reprocess": {
         parameters: {
             query?: never;
@@ -4879,6 +4959,26 @@ export interface paths {
          * @description Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo.
          */
         post: operations["portal_eg_tracking_reprocess_portal_api__slug__eg_tracking_reprocess_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/tracking/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Portal Eg Tracking Settings
+         * @description Modelo de atribuição do BI, etapas de lead qualificado e destinos de conversão.
+         */
+        put: operations["portal_eg_tracking_settings_portal_api__slug__eg_tracking_settings_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12454,6 +12554,11 @@ export interface components {
         };
         /** KommoDashboard */
         KommoDashboard: {
+            /**
+             * Attribution Model
+             * @default first_touch
+             */
+            attribution_model: string;
             /** Campaigns */
             campaigns: components["schemas"]["KommoRankedItem"][];
             /**
@@ -15063,6 +15168,13 @@ export interface components {
             /** Manual Insights */
             manual_insights?: components["schemas"]["ManualInsightItem"][];
         };
+        /** PortalClarityConfigInput */
+        PortalClarityConfigInput: {
+            /** Api Token */
+            api_token?: string | null;
+            /** Project Id */
+            project_id: string;
+        };
         /** PortalClassificationFeedbackInput */
         PortalClassificationFeedbackInput: {
             /** Corrected Values */
@@ -15104,6 +15216,70 @@ export interface components {
             /** Subdomain */
             subdomain: string;
         };
+        /** PortalTrackingBackfillInput */
+        PortalTrackingBackfillInput: {
+            /**
+             * Days
+             * @default 30
+             */
+            days: number;
+        };
+        /** PortalTrackingGoogleConversions */
+        PortalTrackingGoogleConversions: {
+            /**
+             * Customer Id
+             * @default
+             */
+            customer_id: string;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Login Customer Id
+             * @default
+             */
+            login_customer_id: string;
+            /**
+             * Purchase Action Id
+             * @default
+             */
+            purchase_action_id: string;
+            /**
+             * Purchase Name
+             * @default
+             */
+            purchase_name: string;
+            /**
+             * Qualified Action Id
+             * @default
+             */
+            qualified_action_id: string;
+            /**
+             * Qualified Name
+             * @default
+             */
+            qualified_name: string;
+        };
+        /** PortalTrackingMetaConversions */
+        PortalTrackingMetaConversions: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * Pixel Id
+             * @default
+             */
+            pixel_id: string;
+            /**
+             * Test Event Code
+             * @default
+             */
+            test_event_code: string;
+        };
         /** PortalTrackingReprocessInput */
         PortalTrackingReprocessInput: {
             /**
@@ -15111,6 +15287,18 @@ export interface components {
              * @default 30
              */
             limit: number;
+        };
+        /** PortalTrackingSettingsInput */
+        PortalTrackingSettingsInput: {
+            /**
+             * Attribution Model
+             * @default first_touch
+             */
+            attribution_model: string;
+            google_conversions?: components["schemas"]["PortalTrackingGoogleConversions"];
+            meta_conversions?: components["schemas"]["PortalTrackingMetaConversions"];
+            /** Qualified Status Ids */
+            qualified_status_ids?: number[];
         };
         /** PortalTriangulationWonInput */
         PortalTriangulationWonInput: {
@@ -30148,6 +30336,82 @@ export interface operations {
             };
         };
     };
+    portal_eg_clarity_behavior_portal_api__slug__eg_clarity_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_clarity_config_portal_api__slug__eg_clarity_config_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalClarityConfigInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_classification_apply_batch_portal_api__slug__eg_classification_apply_batch_post: {
         parameters: {
             query?: never;
@@ -31185,6 +31449,78 @@ export interface operations {
             };
         };
     };
+    portal_eg_tracking_conversions_backfill_portal_api__slug__eg_tracking_conversions_backfill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalTrackingBackfillInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_tracking_google_csv_portal_api__slug__eg_tracking_conversions_google_csv_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_eg_tracking_reprocess_portal_api__slug__eg_tracking_reprocess_post: {
         parameters: {
             query?: never;
@@ -31199,6 +31535,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PortalTrackingReprocessInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_tracking_settings_portal_api__slug__eg_tracking_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalTrackingSettingsInput"];
             };
         };
         responses: {

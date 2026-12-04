@@ -1003,6 +1003,8 @@ export type KommoDashboard = {
   campaigns: KommoRankedItem[];
   channels?: AcquisitionChannelItem[];
   insights?: DashboardInsightItem[];
+  /** Toque usado para ligar lead -> campanha no BI. */
+  attribution_model?: "first_touch" | "last_touch" | string;
 };
 
 export type KommoDashboardResponse = {

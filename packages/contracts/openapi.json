@@ -12683,6 +12683,11 @@
       },
       "KommoDashboard": {
         "properties": {
+          "attribution_model": {
+            "default": "first_touch",
+            "title": "Attribution Model",
+            "type": "string"
+          },
           "campaigns": {
             "items": {
               "$ref": "#/components/schemas/KommoRankedItem"
@@ -19575,6 +19580,33 @@
         "title": "PortalBiSettingsIn",
         "type": "object"
       },
+      "PortalClarityConfigInput": {
+        "properties": {
+          "api_token": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Token"
+          },
+          "project_id": {
+            "maxLength": 40,
+            "minLength": 3,
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PortalClarityConfigInput",
+        "type": "object"
+      },
       "PortalClassificationFeedbackInput": {
         "properties": {
           "corrected_values": {
@@ -19673,6 +19705,81 @@
         "title": "PortalKommoConnectInput",
         "type": "object"
       },
+      "PortalTrackingBackfillInput": {
+        "properties": {
+          "days": {
+            "default": 30,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "title": "PortalTrackingBackfillInput",
+        "type": "object"
+      },
+      "PortalTrackingGoogleConversions": {
+        "properties": {
+          "customer_id": {
+            "default": "",
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "login_customer_id": {
+            "default": "",
+            "title": "Login Customer Id",
+            "type": "string"
+          },
+          "purchase_action_id": {
+            "default": "",
+            "title": "Purchase Action Id",
+            "type": "string"
+          },
+          "purchase_name": {
+            "default": "",
+            "title": "Purchase Name",
+            "type": "string"
+          },
+          "qualified_action_id": {
+            "default": "",
+            "title": "Qualified Action Id",
+            "type": "string"
+          },
+          "qualified_name": {
+            "default": "",
+            "title": "Qualified Name",
+            "type": "string"
+          }
+        },
+        "title": "PortalTrackingGoogleConversions",
+        "type": "object"
+      },
+      "PortalTrackingMetaConversions": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "pixel_id": {
+            "default": "",
+            "title": "Pixel Id",
+            "type": "string"
+          },
+          "test_event_code": {
+            "default": "",
+            "title": "Test Event Code",
+            "type": "string"
+          }
+        },
+        "title": "PortalTrackingMetaConversions",
+        "type": "object"
+      },
       "PortalTrackingReprocessInput": {
         "properties": {
           "limit": {
@@ -19684,6 +19791,30 @@
           }
         },
         "title": "PortalTrackingReprocessInput",
+        "type": "object"
+      },
+      "PortalTrackingSettingsInput": {
+        "properties": {
+          "attribution_model": {
+            "default": "first_touch",
+            "title": "Attribution Model",
+            "type": "string"
+          },
+          "google_conversions": {
+            "$ref": "#/components/schemas/PortalTrackingGoogleConversions"
+          },
+          "meta_conversions": {
+            "$ref": "#/components/schemas/PortalTrackingMetaConversions"
+          },
+          "qualified_status_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Qualified Status Ids",
+            "type": "array"
+          }
+        },
+        "title": "PortalTrackingSettingsInput",
         "type": "object"
       },
       "PortalTriangulationWonInput": {
@@ -49786,6 +49917,150 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/clarity": {
+      "get": {
+        "description": "Comportamento no site (Clarity) por página, cruzado com WhatsApp/leads, Search Console e IA.",
+        "operationId": "portal_eg_clarity_behavior_portal_api__slug__eg_clarity_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Clarity Behavior Portal Api  Slug  Eg Clarity Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Clarity Behavior",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/clarity/config": {
+      "put": {
+        "description": "Projeto e token da Data Export API do Clarity (token fica cifrado) e primeira coleta.",
+        "operationId": "portal_eg_clarity_config_portal_api__slug__eg_clarity_config_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalClarityConfigInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Clarity Config Portal Api  Slug  Eg Clarity Config Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Clarity Config",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/classification/apply-batch": {
       "post": {
         "description": "Aprova e envia as decisões de leads sugeridos em lote para o Kommo.",
@@ -51738,6 +52013,134 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/tracking/conversions/backfill": {
+      "post": {
+        "description": "Põe na fila as conversões dos leads ganhos/qualificados no período (sem duplicar).",
+        "operationId": "portal_eg_tracking_conversions_backfill_portal_api__slug__eg_tracking_conversions_backfill_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalTrackingBackfillInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Tracking Conversions Backfill Portal Api  Slug  Eg Tracking Conversions Backfill Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Tracking Conversions Backfill",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/tracking/conversions/google.csv": {
+      "get": {
+        "description": "CSV de importação manual de conversões off-line no Google Ads.",
+        "operationId": "portal_eg_tracking_google_csv_portal_api__slug__eg_tracking_conversions_google_csv_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Tracking Google Csv",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/tracking/reprocess": {
       "post": {
         "description": "Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo.",
@@ -51804,6 +52207,77 @@
           }
         },
         "summary": "Portal Eg Tracking Reprocess",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/tracking/settings": {
+      "put": {
+        "description": "Modelo de atribuição do BI, etapas de lead qualificado e destinos de conversão.",
+        "operationId": "portal_eg_tracking_settings_portal_api__slug__eg_tracking_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalTrackingSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Tracking Settings Portal Api  Slug  Eg Tracking Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Tracking Settings",
         "tags": [
           "portal"
         ]

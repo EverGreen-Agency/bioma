@@ -264,6 +264,15 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
         media_data = _build_portal_media_analytics(conn, org["id"], days)
         portal_settings = kommo_repo.get_portal_settings(conn, org["id"]) if apply_settings else None
+        attribution_model, touch_map = "first_touch", {}
+        try:
+            from bioma_api.repositories import kommo_tracking as tracking_repo
+
+            with conn.transaction():
+                attribution_model = tracking_repo.get_settings(conn, org["id"]).get("attribution_model") or "first_touch"
+                touch_map = tracking_repo.touch_by_model(conn, org["id"], attribution_model)
+        except Exception:  # noqa: BLE001 - sem histórico, o BI segue pelas UTMs do lead
+            logger.warning("Histórico de toques indisponível para o painel de %s", slug)
     response = kommo_crm._dashboard_response(
         snapshot,
         bool(config),
@@ -280,6 +289,10 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
         external_leads = [
             lead for lead in raw_leads if not univet_internal_contacts.is_internal_lead(lead, extra_contacts=extra_contacts)
         ]
+        for lead in external_leads:
+            # Toque escolhido pelo modelo de atribuição (primeiro ou último anúncio do lead).
+            lead["attr_touch"] = touch_map.get(int(lead["id"])) if lead.get("id") is not None else None
+        response["dashboard"]["attribution_model"] = attribution_model
         if slug == "univet":
             try:
                 from bioma_api.services import nomus_service
@@ -306,6 +319,14 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
 def _classify_channel_bucket(lead: dict[str, Any]) -> tuple[str, str, str]:
     """Classifica um lead em canal consolidado para tabela executiva."""
     utm = lead.get("utm") or {}
+    ads = lead.get("ads") or {}
+    touch_platform = (lead.get("attr_touch") or {}).get("platform")
+    if touch_platform == "google" or ads.get("gclid") or ads.get("gbraid") or ads.get("wbraid"):
+        return ("google_ads", "Google Ads", "paga")
+    if touch_platform == "meta" or ads.get("meta_ad_id") or ads.get("meta_campaign_id"):
+        return ("meta_ads", "Meta Ads", "paga")
+    if touch_platform == "ia":
+        return ("ia", "Assistentes de IA (ChatGPT, Perplexity…)", "organica")
     source = (utm.get("source") or "").lower()
     origem = " ".join((lead.get("dims") or {}).get("origem") or []).lower()
     if any(k in source for k in ("google", "adwords")) or "google" in origem:
@@ -552,27 +573,31 @@ def _enrich_executive_dashboard(
             if lid is not None:
                 orders_by_lead.setdefault(lid, []).append(float(pt.get("valor") or 0.0))
 
-        camp_crm: dict[str, dict[str, Any]] = {}
-        for lead in scoped_leads:
-            utm_camp = (lead.get("utm") or {}).get("campaign")
-            if not utm_camp:
-                continue
-            key = utm_camp.strip().lower()
-            entry = camp_crm.setdefault(key, {"leads": 0, "orders": 0, "revenue": 0.0})
-            entry["leads"] += 1
-            for oval in orders_by_lead.get(lead["id"], []):
-                entry["orders"] += 1
-                entry["revenue"] += oval
+        from bioma_api.services import kommo_tracking
+
+        # Cada lead conta uma vez por campanha, pelo toque do modelo de atribuição
+        # (ID e nome da campanha), com fallback para UTM / META_CAMPAIGN_ID do próprio lead.
+        lead_keys = [
+            (lead, kommo_tracking.campaign_keys_for_lead(lead, lead.get("attr_touch"))) for lead in scoped_leads
+        ]
+        lead_keys = [(lead, keys) for lead, keys in lead_keys if keys]
 
         for camp in media_data["campaigns"]:
             cname = (camp.get("campaign_name") or "").strip().lower()
             cid = str(camp.get("campaign_id") or "").strip().lower()
-            matched_keys = [
-                k for k in camp_crm if k == cname or k == cid or (len(k) >= 4 and (k in cname or cname in k))
-            ]
-            camp["crm_leads"] = sum(camp_crm[k]["leads"] for k in matched_keys)
-            camp["crm_orders"] = sum(camp_crm[k]["orders"] for k in matched_keys)
-            camp["crm_revenue"] = round(sum(camp_crm[k]["revenue"] for k in matched_keys), 2)
+
+            def _hit(key: str, cname: str = cname, cid: str = cid) -> bool:
+                if key == cid and cid:
+                    return True
+                if not cname:
+                    return False
+                return key == cname or (len(key) >= 4 and (key in cname or cname in key))
+
+            matched = [lead for lead, keys in lead_keys if any(_hit(k) for k in keys)]
+            orders = [oval for lead in matched for oval in orders_by_lead.get(lead["id"], [])]
+            camp["crm_leads"] = len(matched)
+            camp["crm_orders"] = len(orders)
+            camp["crm_revenue"] = round(sum(orders), 2)
 
     # Canais de aquisição reais (Kommo + Nomus + Mídia)
     channel_acc: dict[str, dict[str, Any]] = {}
@@ -745,6 +770,15 @@ def sync(slug: str, days: int) -> dict:
         kommo_repo.upsert_crm_snapshot(
             conn, org["id"], subdomain, kommo_insights.compact_pipelines(pipelines), compact_leads, None
         )
+        try:
+            from bioma_api.services import kommo_tracking
+
+            # Histórico de toques: guarda o anúncio/campanha atual de cada lead antes que o
+            # Kommo sobrescreva os campos de Estatística num próximo clique.
+            with conn.transaction():
+                kommo_tracking.record_touches_from_snapshot(conn, org["id"], compact_leads)
+        except Exception:  # noqa: BLE001 - toque é complementar; a sincronização não pode falhar
+            logger.exception("Falha ao registrar toques na sincronização")
         _audit(conn, org["id"], "kommo.crm_synced", {"leads": len(compact_leads)})
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
     return kommo_crm._dashboard_response(snapshot, True, subdomain, days, extra_contacts=extra_contacts)
@@ -2481,7 +2515,7 @@ def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
             # Origem do lead (REF do site / Click-to-WhatsApp Meta) -> grava UTMs vazias no Kommo.
             from bioma_api.services import kommo_tracking
 
-            kommo_tracking.attribute_leads(api, organization_id, sorted(lead_ids - internal_ids))
+            kommo_tracking.process_webhook_leads(api, organization_id, sorted(lead_ids - internal_ids))
         except Exception:  # noqa: BLE001 - atribuição nunca derruba o webhook
             logger.exception("Falha na atribuição de origem via webhook")
     finally:
@@ -4591,18 +4625,27 @@ def generate_bi_ai_analysis(slug: str, *, days: int = 0, segment: str = "todos")
         )
 
     compact = _compact_dashboard_for_ai(dashboard)
+    try:
+        from bioma_api.services import clarity_site
+
+        site = clarity_site.ai_summary(slug, days)
+        if site:
+            compact["site_clarity"] = site
+    except Exception:  # noqa: BLE001 - relatório segue sem o comportamento do site
+        logger.warning("Clarity indisponível para a análise de IA de %s", slug)
     settings = get_settings()
     parsed: dict[str, Any] | None = None
     model_used = "deterministic-fallback"
 
     prompt = (
         "Você é o Diretor de Growth e Inteligência Comercial da EverGreen analisando os dados reais da Univet Loupes.\n"
-        "Analise o JSON abaixo (Kommo CRM + Nomus ERP + Google Ads + Meta Ads + Instagram Orgânico + Search Console + GA4).\n"
+        "Analise o JSON abaixo (Kommo CRM + Nomus ERP + Google Ads + Meta Ads + Instagram Orgânico + Search Console + GA4"
+        " + comportamento no site pelo Microsoft Clarity em `site_clarity`, com visitas e leads vindos de assistentes de IA em `ia_geo`).\n"
         "Regras estritas:\n"
         "1. Baseie-se APENAS nos números e nomes presentes no JSON — nunca invente dados ou métricas.\n"
         "2. Escreva em PT-BR objetivo para executivos.\n"
         "3. Retorne JSON válido exatamente no formato:\n"
-        '{"executive_summary":"resumo em 2 frases","markdown_report":"relatório estruturado em markdown com seções: Visão Geral, Mídia Paga & Criativos, Comercial/CRM & Nomus, Orgânico (Instagram & SEO) e Plano de Ação Imediato","suggested_insights":[{"tone":"oportunidade|risco|destaque","title":"título curto","body":"explicação objetiva de 1-2 frases com números reais","metric":"valor curto ex R$ 622 ou 4%","metric_label":"rótulo da métrica"}]}'
+        '{"executive_summary":"resumo em 2 frases","markdown_report":"relatório estruturado em markdown com seções: Visão Geral, Mídia Paga & Criativos, Comercial/CRM & Nomus, Orgânico (Instagram & SEO), Site, SEO & GEO (Clarity, páginas e IA) e Plano de Ação Imediato","suggested_insights":[{"tone":"oportunidade|risco|destaque","title":"título curto","body":"explicação objetiva de 1-2 frases com números reais","metric":"valor curto ex R$ 622 ou 4%","metric_label":"rótulo da métrica"}]}'
         f"\n\nDados reais do recorte:\n{json.dumps(compact, ensure_ascii=False, default=str)}"
     )
 
