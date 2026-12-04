@@ -1167,7 +1167,12 @@ export function KommoDashboardBody({
 
       {/* Campanhas e segmentações */}
       <section className="uvCard">
-        <CardHeader title="Campanhas e segmentações" subtitle="Dados sincronizados de Google Ads e Meta Ads cruzados com UTMs no Kommo">
+        <CardHeader
+          title="Campanhas e segmentações"
+          subtitle={`Google Ads e Meta Ads cruzados com a origem dos leads no Kommo · atribuição por ${
+            data.attribution_model === "last_touch" ? "último toque (o anúncio que fez o cliente voltar)" : "primeiro toque (o anúncio que trouxe o cliente)"
+          }`}
+        >
           <Segmented options={PLATFORM_OPTIONS} value={platformFilter} onChange={setPlatformFilter} label="Plataforma" />
         </CardHeader>
         <div className="uvTableWrap">

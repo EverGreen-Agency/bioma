@@ -621,7 +621,98 @@ export const portalApi = {
       key,
       body: { limit },
     }),
+
+  saveTrackingSettings: (slug: string, key: string, payload: EgTrackingSettingsInput) =>
+    portalRequest<EgTrackingSettings>(`/portal-api/${slug}/eg/tracking/settings`, {
+      method: "PUT",
+      key,
+      body: payload,
+    }),
+
+  backfillConversions: (slug: string, key: string, days = 30) =>
+    portalRequest<{ candidates: number; with_click_id: number; enqueued: number }>(
+      `/portal-api/${slug}/eg/tracking/conversions/backfill`,
+      { method: "POST", key, body: { days } },
+    ),
+
+  /** Baixa o CSV de importação manual de conversões do Google Ads (mesma autenticação do portal). */
+  downloadGoogleConversionsCsv: async (slug: string, key: string): Promise<Blob> => {
+    const headers: Record<string, string> = {};
+    if (key) headers.Authorization = `Portal ${key}`;
+    const response = await fetch(`${apiBaseUrl}/portal-api/${slug}/eg/tracking/conversions/google.csv`, { headers });
+    if (!response.ok) {
+      let detail = `Erro ${response.status}`;
+      try {
+        const payload = await response.json();
+        if (typeof payload?.detail === "string") detail = payload.detail;
+      } catch {
+        // sem corpo JSON
+      }
+      throw new PortalError(detail, response.status);
+    }
+    return response.blob();
+  },
 };
+
+export type EgAttributionModel = "first_touch" | "last_touch";
+
+export interface EgGoogleConversionsConfig {
+  enabled: boolean;
+  customer_id: string;
+  login_customer_id: string;
+  qualified_action_id: string;
+  purchase_action_id: string;
+  qualified_name: string;
+  purchase_name: string;
+}
+
+export interface EgMetaConversionsConfig {
+  enabled: boolean;
+  pixel_id: string;
+  test_event_code: string;
+}
+
+export interface EgTrackingSettingsInput {
+  attribution_model: EgAttributionModel;
+  qualified_status_ids: number[];
+  google_conversions: EgGoogleConversionsConfig;
+  meta_conversions: EgMetaConversionsConfig;
+}
+
+export interface EgTrackingSettings {
+  attribution_model: EgAttributionModel;
+  qualified_status_ids: number[];
+  google_conversions: Partial<EgGoogleConversionsConfig>;
+  meta_conversions: Partial<EgMetaConversionsConfig>;
+  updated_at: string | null;
+}
+
+export interface EgTrackingTouch {
+  platform: string;
+  source: string;
+  campaign_id: string | null;
+  campaign_name: string | null;
+  ad_id: string | null;
+  utm: Record<string, string>;
+  observed_at: string;
+}
+
+export interface EgConversionEvent {
+  id: string;
+  lead_id: number;
+  platform: "google_ads" | "meta_ads";
+  event_name: "qualified_lead" | "purchase";
+  transaction_id: string;
+  event_time: string;
+  value: number | null;
+  currency: string;
+  click_ids: Record<string, string>;
+  status: "pendente" | "enviado" | "erro" | "expirado" | "ignorado";
+  attempts: number;
+  last_error: string | null;
+  sent_at: string | null;
+  created_at: string;
+}
 
 export type EgTrackingMethod = "ref" | "site_horario" | "meta_ctwa" | "kommo_nativo" | "sem_sinal";
 
@@ -647,6 +738,7 @@ export interface EgTrackingAttribution {
   attempts: number;
   error: string | null;
   attributed_at: string;
+  touches?: EgTrackingTouch[];
 }
 
 export interface EgTrackingSession {
@@ -667,6 +759,12 @@ export interface EgTrackingOverview {
   counters: Record<string, number>;
   attributions: EgTrackingAttribution[];
   sessions: EgTrackingSession[];
+  coverage: Record<"total" | "utm_campaign" | "utm_source" | "meta_ad" | "meta_campaign" | "gclid" | "fbclid" | "origem" | "any", number>;
+  snapshot_synced_at: string | null;
+  settings: EgTrackingSettings;
+  pipelines: { id: number; name: string; statuses: { id: number; name: string }[] }[];
+  conversions: { counters: Record<string, Record<string, number>>; recent: EgConversionEvent[] };
+  utm_standard: Record<string, string>;
 }
 
 export interface EgTrackingReprocessResult {

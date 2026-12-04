@@ -3,7 +3,8 @@ import { AlertTriangle, CheckCircle2, CircleDashed, ExternalLink, RefreshCw } fr
 import { useState } from "react";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import { fmtInt } from "../../data/univet/univetPortalData";
-import { portalApi, type EgTrackingMethod } from "../../lib/portalApi";
+import { portalApi, type EgTrackingMethod, type EgTrackingTouch } from "../../lib/portalApi";
+import { UnivetEgTrackingConversions } from "./UnivetEgTrackingConversions";
 
 const METHOD_META: Record<EgTrackingMethod, { label: string; color: string; bg: string; border: string }> = {
   ref: {
@@ -58,6 +59,38 @@ function Tile({ label, value, caption }: { label: string; value: string; caption
       <div className="uvTileFoot">
         <span>{caption}</span>
       </div>
+    </div>
+  );
+}
+
+function touchLabel(t: EgTrackingTouch): string {
+  const platform = t.platform === "meta" ? "Meta" : t.platform === "google" ? "Google" : t.platform === "site" ? "Site direto" : "Outro";
+  const campaign = t.campaign_name || t.utm?.campaign || t.campaign_id;
+  return campaign ? `${platform} · ${campaign}` : platform;
+}
+
+function CoverageBar({ label, value, total, hint }: { label: string; value: number; total: number; hint: string }) {
+  const pct = total > 0 ? Math.round((value / total) * 1000) / 10 : 0;
+  return (
+    <div style={{ display: "grid", gap: 5 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+        <span>{label}</span>
+        <span style={{ fontVariantNumeric: "tabular-nums", color: "var(--uv-text-2)" }}>
+          {fmtInt(value)} <span style={{ color: "var(--uv-text-3)" }}>({pct.toLocaleString("pt-BR")}%)</span>
+        </span>
+      </div>
+      <div style={{ height: 6, borderRadius: 999, background: "var(--uv-surface-2)", overflow: "hidden" }}>
+        <div
+          style={{
+            width: `${Math.min(100, pct)}%`,
+            height: "100%",
+            background: "var(--uv-accent)",
+            borderRadius: 999,
+            transition: "width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)",
+          }}
+        />
+      </div>
+      <span style={{ fontSize: 11.5, color: "var(--uv-text-3)" }}>{hint}</span>
     </div>
   );
 }
@@ -180,6 +213,27 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
       <section className="uvCard">
         <div className="uvCardHeader">
           <div>
+            <h3 className="uvCardTitle">O que os leads estão trazendo de origem</h3>
+            <p className="uvCardSubtitle">
+              Leitura dos {fmtInt(data.coverage.total)} leads externos da última sincronização
+              {data.snapshot_synced_at ? ` (${formatDateTime(data.snapshot_synced_at)})` : ""}. Só leitura: nada é gravado
+              no Kommo. Sincronize os leads na aba de Operação para atualizar.
+            </p>
+          </div>
+        </div>
+        <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+          <CoverageBar label="Com qualquer dado de anúncio ou UTM" value={data.coverage.any} total={data.coverage.total} hint="UTM, ID de anúncio Meta ou clique Google/Meta" />
+          <CoverageBar label="utm_campaign preenchida" value={data.coverage.utm_campaign} total={data.coverage.total} hint="Liga o lead à campanha no BI" />
+          <CoverageBar label="Anúncio Meta (Kommo nativo)" value={data.coverage.meta_ad} total={data.coverage.total} hint="Meta Ads ad ID: anúncio direto para o WhatsApp" />
+          <CoverageBar label="Campanha Meta (Kommo nativo)" value={data.coverage.meta_campaign} total={data.coverage.total} hint="Exige a autorização de dados de anúncio no Kommo" />
+          <CoverageBar label="Clique Google (gclid)" value={data.coverage.gclid} total={data.coverage.total} hint="Permite devolver vendas ao Google Ads" />
+          <CoverageBar label="Origem do lead preenchida" value={data.coverage.origem} total={data.coverage.total} hint="Campo de lista do Kommo" />
+        </div>
+      </section>
+
+      <section className="uvCard">
+        <div className="uvCardHeader">
+          <div>
             <h3 className="uvCardTitle">Campos de tracking encontrados no Kommo</h3>
             <p className="uvCardSubtitle">
               {fmtInt(data.total_lead_fields)} campos de lead lidos (todas as páginas, incluindo o grupo Estatística).
@@ -262,6 +316,7 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
                   <th>Lead</th>
                   <th>Origem</th>
                   <th>Fonte / campanha</th>
+                  <th>Toques</th>
                   <th>Gravado no Kommo</th>
                   <th>Quando</th>
                 </tr>
@@ -295,6 +350,21 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
                         <div>{sourceLabel(a.attribution)}</div>
                         {a.attribution.utm_campaign && (
                           <div style={{ fontSize: 12, color: "var(--uv-text-3)", marginTop: 2 }}>{a.attribution.utm_campaign}</div>
+                        )}
+                      </td>
+                      <td style={{ fontSize: 12.5 }}>
+                        {(a.touches ?? []).length === 0 ? (
+                          <span style={{ color: "var(--uv-text-3)" }}>—</span>
+                        ) : (a.touches ?? []).length === 1 ? (
+                          touchLabel(a.touches![0])
+                        ) : (
+                          <div style={{ display: "grid", gap: 2 }}>
+                            <span>1º: {touchLabel(a.touches![0])}</span>
+                            <span>
+                              Último: {touchLabel(a.touches![a.touches!.length - 1])}
+                              <span style={{ color: "var(--uv-text-3)" }}> · {a.touches!.length} toques</span>
+                            </span>
+                          </div>
                         )}
                       </td>
                       <td>
@@ -387,6 +457,8 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
           </div>
         )}
       </section>
+
+      <UnivetEgTrackingConversions slug={slug} portalKey={portalKey} data={data} />
     </>
   );
 }
