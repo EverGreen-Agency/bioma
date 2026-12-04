@@ -39,6 +39,20 @@ DIMENSIONS: list[tuple[str, str, tuple[str, ...]]] = [
 
 _VISIT_FIELDS = ("data da visita/agendamento", "data da visita")
 _UTM_FIELDS = {"utm_source": "source", "utm_medium": "medium", "utm_campaign": "campaign"}
+# Campos do grupo "Estatística" que identificam o anúncio/clique (preenchidos pelo Kommo
+# no Click-to-WhatsApp da Meta, pelo formulário do site ou pela atribuição do Bioma).
+_AD_CODES = {
+    "META_AD_ID": "meta_ad_id",
+    "META_CAMPAIGN_ID": "meta_campaign_id",
+    "META_ADSET_ID": "meta_adset_id",
+    "META_CREATIVE_ID": "meta_creative_id",
+    "META_SOURCE": "meta_source",
+    "GCLID": "gclid",
+    "GBRAID": "gbraid",
+    "WBRAID": "wbraid",
+    "FBCLID": "fbclid",
+    "_FBC": "fbc",
+}
 _UTM_CODES = {
     "UTM_SOURCE": "source",
     "UTM_MEDIUM": "medium",
@@ -115,6 +129,7 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
     """Reduz um lead da API v4 ao que o painel agrega e chaves para conciliação ERP."""
     dims: dict[str, list[str]] = {}
     utm: dict[str, str] = {}
+    ads: dict[str, str] = {}
     phones: list[str] = []
     emails: list[str] = []
     documents: list[str] = []
@@ -135,6 +150,8 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
             dims.setdefault(_FIELD_TO_DIMENSION[name], []).extend(values)
         elif name in _VISIT_FIELDS:
             has_visit = True
+        elif code in _AD_CODES:
+            ads[_AD_CODES[code]] = values[0]
         elif code in _UTM_CODES:
             utm[_UTM_CODES[code]] = values[0]
         elif name in _UTM_FIELDS:
@@ -176,6 +193,7 @@ def compact_lead(lead: dict[str, Any]) -> dict[str, Any]:
         "dims": dims,
         "has_visit": has_visit,
         "utm": utm,
+        "ads": ads,
         "phones": list(dict.fromkeys(phones)),
         "emails": list(dict.fromkeys(emails)),
         "documents": list(dict.fromkeys(documents)),

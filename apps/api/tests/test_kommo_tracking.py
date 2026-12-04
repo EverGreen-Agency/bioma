@@ -226,3 +226,62 @@ def test_pick_session_by_time_nao_casa_quando_ambiguo_ou_fora_da_janela():
 
     ja_usado = [_sess("UVAAAAAA", first_ts - 60, matched=123)]
     assert kommo_tracking.pick_session_by_time(ja_usado, first_ts, "x") == (None, "janela_vazia")
+
+
+# --- Histórico de toques / cobertura / origem ---------------------------------------------
+
+
+def test_build_touch_mesmo_anuncio_pelo_kommo_e_pelo_site_vira_um_toque_so():
+    kommo = kommo_tracking.touch_from_compact(
+        {"utm": {"source": "meta", "medium": "paid_social", "campaign": "LUPAS TTL", "content": "Video 01"},
+         "ads": {"meta_campaign_id": "1202", "meta_ad_id": "999"}}
+    )
+    depois = kommo_tracking.touch_from_compact(
+        {"utm": {"source": "meta", "campaign": "LUPAS TTL renomeada", "content": "Video 01"},
+         "ads": {"meta_campaign_id": "1202", "meta_ad_id": "999"}}
+    )
+    assert kommo["platform"] == "meta" and kommo["campaign_id"] == "1202"
+    assert kommo["key"] == depois["key"]  # identidade por ID, não pelo nome
+
+    outro = kommo_tracking.touch_from_compact({"utm": {}, "ads": {"meta_campaign_id": "1203", "meta_ad_id": "888"}})
+    assert outro["key"] != kommo["key"]
+
+    site = kommo_tracking.touch_from_session(
+        {"utm_source": "google", "utm_medium": "cpc", "utm_campaign": "23891234567", "gclid": "EAIa"}
+    )
+    assert site["platform"] == "google" and site["campaign_id"] == "23891234567"
+    assert site["click_ids"] == {"gclid": "EAIa"}
+
+    direto = kommo_tracking.touch_from_session({})
+    assert direto["platform"] == "site"
+    assert kommo_tracking.touch_from_compact({"utm": {}, "ads": {}}) is None
+
+
+def test_campaign_keys_usa_toque_do_modelo_e_cai_para_utm_do_lead():
+    lead = {"utm": {"campaign": "HIRATA"}, "ads": {"meta_campaign_id": "120213249061090433"}}
+    assert kommo_tracking.campaign_keys_for_lead(lead, None) == ["hirata", "120213249061090433"]
+    touch = {"campaign_id": "1202", "campaign_name": "TABUSE", "utm": {"campaign": "TABUSE"}}
+    assert kommo_tracking.campaign_keys_for_lead(lead, touch) == ["1202", "tabuse"]
+
+
+def test_field_coverage_conta_cada_tipo_de_dado():
+    cov = kommo_tracking.field_coverage(
+        [
+            {"utm": {"campaign": "x", "source": "meta"}, "ads": {}, "dims": {"origem": ["Site"]}},
+            {"utm": {}, "ads": {"meta_ad_id": "1", "meta_campaign_id": "2"}, "dims": {}},
+            {"utm": {}, "ads": {"gclid": "g"}, "dims": {}},
+            {"utm": {}, "ads": {}, "dims": {}},
+        ]
+    )
+    assert cov == {
+        "total": 4, "utm_campaign": 1, "utm_source": 1, "meta_ad": 1, "meta_campaign": 1,
+        "gclid": 1, "fbclid": 0, "origem": 1, "any": 3,
+    }
+
+
+def test_infer_origin_separa_instagram_organico_de_meta_ads():
+    assert kommo_tracking.infer_origin({"utm_source": "instagram", "utm_medium": "bio"}) == "Instagram orgânico"
+    assert kommo_tracking.infer_origin({"utm_source": "meta", "utm_medium": "paid_social"}) == "Meta Ads"
+    assert kommo_tracking.infer_origin({"utm_source": "google", "utm_medium": "organic"}) == "Site"
+    assert kommo_tracking.infer_origin({"utm_source": "google", "utm_medium": "cpc"}) == "Google Ads"
+    assert kommo_tracking.values_from_meta({"ad_id": "1"}, None)["utm_medium"] == "paid_social"

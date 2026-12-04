@@ -20,7 +20,7 @@ from bioma_api.schemas.kommo import (
     PortalBiAiAnalysisIn,
     PortalBiSettingsIn,
 )
-from bioma_api.services import kommo_portal, kommo_tracking
+from bioma_api.services import ad_conversions, kommo_portal, kommo_tracking
 
 router = APIRouter(prefix="/portal-api/{slug}", tags=["portal"])
 
@@ -111,6 +111,55 @@ def portal_eg_tracking_overview(slug: str) -> dict:
 def portal_eg_tracking_reprocess(slug: str, payload: PortalTrackingReprocessInput) -> dict:
     """Roda a leitura de origem nos leads mais recentes e grava as UTMs vazias no Kommo."""
     return kommo_tracking.reprocess(slug, payload.limit)
+
+
+class PortalTrackingGoogleConversions(BaseModel):
+    enabled: bool = False
+    customer_id: str = ""
+    login_customer_id: str = ""
+    qualified_action_id: str = ""
+    purchase_action_id: str = ""
+    qualified_name: str = ""
+    purchase_name: str = ""
+
+
+class PortalTrackingMetaConversions(BaseModel):
+    enabled: bool = False
+    pixel_id: str = ""
+    test_event_code: str = ""
+
+
+class PortalTrackingSettingsInput(BaseModel):
+    attribution_model: str = "first_touch"
+    qualified_status_ids: list[int] = Field(default_factory=list)
+    google_conversions: PortalTrackingGoogleConversions = Field(default_factory=PortalTrackingGoogleConversions)
+    meta_conversions: PortalTrackingMetaConversions = Field(default_factory=PortalTrackingMetaConversions)
+
+
+class PortalTrackingBackfillInput(BaseModel):
+    days: int = Field(default=30, ge=1, le=90)
+
+
+@router.put("/eg/tracking/settings", dependencies=[Depends(admin_key)])
+def portal_eg_tracking_settings(slug: str, payload: PortalTrackingSettingsInput) -> dict:
+    """Modelo de atribuição do BI, etapas de lead qualificado e destinos de conversão."""
+    return kommo_tracking.save_settings(slug, payload.model_dump())
+
+
+@router.post("/eg/tracking/conversions/backfill", dependencies=[Depends(admin_key)])
+def portal_eg_tracking_conversions_backfill(slug: str, payload: PortalTrackingBackfillInput) -> dict:
+    """Põe na fila as conversões dos leads ganhos/qualificados no período (sem duplicar)."""
+    return ad_conversions.backfill(slug, payload.days)
+
+
+@router.get("/eg/tracking/conversions/google.csv", dependencies=[Depends(admin_key)])
+def portal_eg_tracking_google_csv(slug: str) -> PlainTextResponse:
+    """CSV de importação manual de conversões off-line no Google Ads."""
+    return PlainTextResponse(
+        ad_conversions.export_google_csv(slug),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="conversoes-google-{slug}.csv"'},
+    )
 
 
 @router.get("/eg/status", dependencies=[Depends(admin_key)])

@@ -355,6 +355,8 @@ class KommoDashboard(BaseModel):
     media: MediaAnalyticsSummary | None = None
     channels: list[AcquisitionChannelItem] = []
     insights: list[DashboardInsightItem] = []
+    # Toque usado para ligar lead -> campanha: "first_touch" (quem trouxe) ou "last_touch".
+    attribution_model: str = "first_touch"
 
 
 class KommoDashboardResponse(BaseModel):
