@@ -635,6 +635,16 @@ export const portalApi = {
       { method: "POST", key, body: { days } },
     ),
 
+  siteBehavior: (slug: string, key: string, days = 30) =>
+    portalRequest<EgSiteBehavior>(`/portal-api/${slug}/eg/clarity?days=${days}`, { key }),
+
+  saveClarityConfig: (slug: string, key: string, payload: { project_id: string; api_token?: string }) =>
+    portalRequest<EgClarityConfig & { sync_run_id: string | null }>(`/portal-api/${slug}/eg/clarity/config`, {
+      method: "PUT",
+      key,
+      body: payload,
+    }),
+
   /** Baixa o CSV de importação manual de conversões do Google Ads (mesma autenticação do portal). */
   downloadGoogleConversionsCsv: async (slug: string, key: string): Promise<Blob> => {
     const headers: Record<string, string> = {};
@@ -653,6 +663,50 @@ export const portalApi = {
     return response.blob();
   },
 };
+
+export interface EgClarityConfig {
+  configured: boolean;
+  project_id: string | null;
+  has_token: boolean;
+  status: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface EgClarityMetrics {
+  sessions?: number;
+  days?: number;
+  scroll_depth?: number;
+  engagement_active?: number;
+  engagement_total?: number;
+  quickback_pct?: number;
+  rage_clicks_pct?: number;
+  dead_clicks_pct?: number;
+  pages_per_session?: number;
+}
+
+export interface EgClarityPage extends EgClarityMetrics {
+  path: string;
+  whatsapp_clicks: number;
+  leads: number;
+  search?: { clicks: number; impressions: number; position: number | null };
+}
+
+export interface EgSiteBehavior {
+  config: EgClarityConfig;
+  period_days: number;
+  captured_days: number;
+  first_capture: string | null;
+  last_capture: string | null;
+  totals: EgClarityMetrics & { whatsapp_clicks: number; leads: number };
+  pages: EgClarityPage[];
+  channels: { channel: string; sessions: number; top_sources: { source: string; sessions: number }[] }[];
+  devices: (EgClarityMetrics & { device: string })[];
+  geo: { platform: string; sessions: number; whatsapp_clicks: number; leads: number }[];
+  opportunities: { path: string; kind: "seo" | "conteudo" | "usabilidade" | "conversao"; text: string }[];
+  raw_fields_sample: Record<string, number>;
+  clarity_url: string | null;
+}
 
 export type EgAttributionModel = "first_touch" | "last_touch";
 

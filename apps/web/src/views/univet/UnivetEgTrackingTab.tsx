@@ -64,7 +64,7 @@ function Tile({ label, value, caption }: { label: string; value: string; caption
 }
 
 function touchLabel(t: EgTrackingTouch): string {
-  const platform = t.platform === "meta" ? "Meta" : t.platform === "google" ? "Google" : t.platform === "site" ? "Site direto" : "Outro";
+  const platform = t.platform === "meta" ? "Meta" : t.platform === "google" ? "Google" : t.platform === "site" ? "Site direto" : t.platform === "ia" ? "IA" : "Outro";
   const campaign = t.campaign_name || t.utm?.campaign || t.campaign_id;
   return campaign ? `${platform} · ${campaign}` : platform;
 }
