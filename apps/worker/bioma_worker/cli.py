@@ -56,6 +56,17 @@ def main() -> None:
         if not args.drain:
             break
 
+    # Conversões do Kommo (lead qualificado / venda) de volta para Google Ads e Meta.
+    # Isolado: falha aqui não pode impedir o heartbeat nem a fila de syncs.
+    try:
+        from bioma_worker.ad_conversions import send_pending
+
+        sent = send_pending()
+        if any(sent.values()):
+            print(json.dumps({"ad_conversions": sent}, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        print(json.dumps({"ad_conversions_error": str(exc)[:300]}, ensure_ascii=False))
+
     # Por último e sempre: bater no heartbeat significa "a rodada terminou".
     # Bater antes diria "comecei", que é outra informação e não detecta um
     # worker que morre no meio.

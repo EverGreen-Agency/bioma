@@ -13,6 +13,8 @@ class WorkerSettings(BaseSettings):
     google_request_timeout_seconds: float = 60
     meta_ads_access_token: str | None = None
     meta_ads_api_version: str = "v25.0"
+    # Token com acesso ao pixel/dataset para a Conversions API (cai no META_ADS_ACCESS_TOKEN se vazio).
+    meta_capi_access_token: str | None = None
     linkedin_ads_access_token: str | None = None
     linkedin_ads_api_version: str = "202504"
     instagram_access_token: str | None = None
