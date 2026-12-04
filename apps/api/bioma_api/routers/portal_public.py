@@ -20,7 +20,7 @@ from bioma_api.schemas.kommo import (
     PortalBiAiAnalysisIn,
     PortalBiSettingsIn,
 )
-from bioma_api.services import ad_conversions, kommo_portal, kommo_tracking
+from bioma_api.services import ad_conversions, clarity_site, kommo_portal, kommo_tracking
 
 router = APIRouter(prefix="/portal-api/{slug}", tags=["portal"])
 
@@ -160,6 +160,23 @@ def portal_eg_tracking_google_csv(slug: str) -> PlainTextResponse:
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="conversoes-google-{slug}.csv"'},
     )
+
+
+class PortalClarityConfigInput(BaseModel):
+    project_id: str = Field(..., min_length=3, max_length=40)
+    api_token: str | None = Field(default=None, max_length=4000)
+
+
+@router.get("/eg/clarity", dependencies=[Depends(admin_key)])
+def portal_eg_clarity_behavior(slug: str, days: int = Query(default=30, ge=1, le=365)) -> dict:
+    """Comportamento no site (Clarity) por página, cruzado com WhatsApp/leads, Search Console e IA."""
+    return clarity_site.site_behavior(slug, days)
+
+
+@router.put("/eg/clarity/config", dependencies=[Depends(admin_key)])
+def portal_eg_clarity_config(slug: str, payload: PortalClarityConfigInput) -> dict:
+    """Projeto e token da Data Export API do Clarity (token fica cifrado) e primeira coleta."""
+    return clarity_site.save_config(slug, payload.project_id, payload.api_token)
 
 
 @router.get("/eg/status", dependencies=[Depends(admin_key)])

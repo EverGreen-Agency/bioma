@@ -4358,6 +4358,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/clarity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Clarity Behavior
+         * @description Comportamento no site (Clarity) por página, cruzado com WhatsApp/leads, Search Console e IA.
+         */
+        get: operations["portal_eg_clarity_behavior_portal_api__slug__eg_clarity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/clarity/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Portal Eg Clarity Config
+         * @description Projeto e token da Data Export API do Clarity (token fica cifrado) e primeira coleta.
+         */
+        put: operations["portal_eg_clarity_config_portal_api__slug__eg_clarity_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/apply-batch": {
         parameters: {
             query?: never;
@@ -15127,6 +15167,13 @@ export interface components {
             insights_mode: "hybrid" | "manual_only" | "auto_only";
             /** Manual Insights */
             manual_insights?: components["schemas"]["ManualInsightItem"][];
+        };
+        /** PortalClarityConfigInput */
+        PortalClarityConfigInput: {
+            /** Api Token */
+            api_token?: string | null;
+            /** Project Id */
+            project_id: string;
         };
         /** PortalClassificationFeedbackInput */
         PortalClassificationFeedbackInput: {
@@ -30264,6 +30311,82 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PortalBiSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_clarity_behavior_portal_api__slug__eg_clarity_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_clarity_config_portal_api__slug__eg_clarity_config_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalClarityConfigInput"];
             };
         };
         responses: {

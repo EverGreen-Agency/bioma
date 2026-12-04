@@ -69,6 +69,8 @@ SESSION_KEYS = (
     "_fbp",
     "gclientid",
     "referrer",
+    "ai_source",
+    "landing_page",
 )
 _MAX_VALUE = 255
 
@@ -427,6 +429,7 @@ def values_from_meta(ad: dict[str, str], creative: dict[str, Any] | None) -> dic
 # --- Histórico de toques (funções puras) --------------------------------------------------
 
 _META_TOKENS = ("meta", "facebook", "instagram")
+_AI_TOKENS = ("chatgpt", "openai", "perplexity", "gemini", "copilot", "claude", "deepseek", "grok", "meta_ai")
 _CLICK_KEYS = ("gclid", "gbraid", "wbraid", "fbclid", "fbc", "fbp", "ctwa_clid")
 
 
@@ -446,6 +449,9 @@ def build_touch(utm: dict[str, Any], ads: dict[str, Any], source: str) -> dict[s
         platform = "meta"
     elif ads.get("gclid") or ads.get("gbraid") or ads.get("wbraid") or "google" in src:
         platform = "google"
+    elif ads.get("ai_source") or any(t in src for t in _AI_TOKENS):
+        # GEO: visita mandada por assistente de IA (ChatGPT, Perplexity, Gemini...)
+        platform = "ia"
     elif src:
         platform = "outro"
     else:
@@ -462,7 +468,7 @@ def build_touch(utm: dict[str, Any], ads: dict[str, Any], source: str) -> dict[s
     ad_identity = ad_id or kommo_insights.normalize(utm.get("content"))
     if not identity and not ad_identity:
         # Sem campanha: o próprio clique identifica o toque (ex.: só gclid).
-        identity = next((click_ids[k] for k in ("gclid", "gbraid", "wbraid", "fbclid", "ctwa_clid") if k in click_ids), src)
+        identity = next((click_ids[k] for k in ("gclid", "gbraid", "wbraid", "fbclid", "ctwa_clid") if k in click_ids), src or ads.get("ai_source", ""))
     raw_key = f"{platform}|{identity}|{ad_identity}"
     return {
         "key": hashlib.sha1(raw_key.encode("utf-8")).hexdigest()[:24],
@@ -492,6 +498,7 @@ def touch_from_session(attribution: dict[str, Any]) -> dict[str, Any] | None:
         "fbclid": attribution.get("fbclid"),
         "fbc": attribution.get("_fbc"),
         "fbp": attribution.get("_fbp"),
+        "ai_source": attribution.get("ai_source"),
     }
     touch = build_touch(utm, ads, "site")
     if touch is None:

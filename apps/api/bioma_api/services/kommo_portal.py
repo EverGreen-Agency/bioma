@@ -325,6 +325,8 @@ def _classify_channel_bucket(lead: dict[str, Any]) -> tuple[str, str, str]:
         return ("google_ads", "Google Ads", "paga")
     if touch_platform == "meta" or ads.get("meta_ad_id") or ads.get("meta_campaign_id"):
         return ("meta_ads", "Meta Ads", "paga")
+    if touch_platform == "ia":
+        return ("ia", "Assistentes de IA (ChatGPT, Perplexity…)", "organica")
     source = (utm.get("source") or "").lower()
     origem = " ".join((lead.get("dims") or {}).get("origem") or []).lower()
     if any(k in source for k in ("google", "adwords")) or "google" in origem:
@@ -4623,18 +4625,27 @@ def generate_bi_ai_analysis(slug: str, *, days: int = 0, segment: str = "todos")
         )
 
     compact = _compact_dashboard_for_ai(dashboard)
+    try:
+        from bioma_api.services import clarity_site
+
+        site = clarity_site.ai_summary(slug, days)
+        if site:
+            compact["site_clarity"] = site
+    except Exception:  # noqa: BLE001 - relatório segue sem o comportamento do site
+        logger.warning("Clarity indisponível para a análise de IA de %s", slug)
     settings = get_settings()
     parsed: dict[str, Any] | None = None
     model_used = "deterministic-fallback"
 
     prompt = (
         "Você é o Diretor de Growth e Inteligência Comercial da EverGreen analisando os dados reais da Univet Loupes.\n"
-        "Analise o JSON abaixo (Kommo CRM + Nomus ERP + Google Ads + Meta Ads + Instagram Orgânico + Search Console + GA4).\n"
+        "Analise o JSON abaixo (Kommo CRM + Nomus ERP + Google Ads + Meta Ads + Instagram Orgânico + Search Console + GA4"
+        " + comportamento no site pelo Microsoft Clarity em `site_clarity`, com visitas e leads vindos de assistentes de IA em `ia_geo`).\n"
         "Regras estritas:\n"
         "1. Baseie-se APENAS nos números e nomes presentes no JSON — nunca invente dados ou métricas.\n"
         "2. Escreva em PT-BR objetivo para executivos.\n"
         "3. Retorne JSON válido exatamente no formato:\n"
-        '{"executive_summary":"resumo em 2 frases","markdown_report":"relatório estruturado em markdown com seções: Visão Geral, Mídia Paga & Criativos, Comercial/CRM & Nomus, Orgânico (Instagram & SEO) e Plano de Ação Imediato","suggested_insights":[{"tone":"oportunidade|risco|destaque","title":"título curto","body":"explicação objetiva de 1-2 frases com números reais","metric":"valor curto ex R$ 622 ou 4%","metric_label":"rótulo da métrica"}]}'
+        '{"executive_summary":"resumo em 2 frases","markdown_report":"relatório estruturado em markdown com seções: Visão Geral, Mídia Paga & Criativos, Comercial/CRM & Nomus, Orgânico (Instagram & SEO), Site, SEO & GEO (Clarity, páginas e IA) e Plano de Ação Imediato","suggested_insights":[{"tone":"oportunidade|risco|destaque","title":"título curto","body":"explicação objetiva de 1-2 frases com números reais","metric":"valor curto ex R$ 622 ou 4%","metric_label":"rótulo da métrica"}]}'
         f"\n\nDados reais do recorte:\n{json.dumps(compact, ensure_ascii=False, default=str)}"
     )
 
