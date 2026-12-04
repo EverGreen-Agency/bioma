@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.15.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.14.0...bioma-web-v1.15.0) (2026-12-04)
+
+
+### Features
+
+* **api:** historico de toques, modelo de atribuicao e fila de conversoes ([22103b5](https://github.com/EverGreen-Agency/bioma/commit/22103b53a4b69f346ac17d761c4345db924a5a97))
+* **api:** integrar Microsoft Clarity ao portal da Univet (site, SEO e GEO) ([754e17a](https://github.com/EverGreen-Agency/bioma/commit/754e17a789aa79e9cbf5ca26054209dc1ecae6eb))
+* **web:** aba Site, SEO & GEO (Clarity) na Operacao EG ([d232781](https://github.com/EverGreen-Agency/bioma/commit/d232781aaaddd2745e5da59cbc052980fd0b7423))
+* **web:** cobertura de origem, toques e conversoes na aba Origem dos leads ([771d2b9](https://github.com/EverGreen-Agency/bioma/commit/771d2b9cff01de9b125442a9d2a540dd5ca20497))
+* **web:** mostrar atribuicao por horario na aba Origem dos leads ([c7576a4](https://github.com/EverGreen-Agency/bioma/commit/c7576a43b83a44d89ac9789bbc91d5d35660211c))
+
 ## [1.14.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.13.1...bioma-web-v1.14.0) (2026-12-03)
 
 
