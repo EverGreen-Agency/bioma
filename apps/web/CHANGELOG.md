@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.16.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.15.0...bioma-web-v1.16.0) (2026-12-05)
+
+
+### Features
+
+* **univet:** store meta capi token encrypted per client ([0f8c3a8](https://github.com/EverGreen-Agency/bioma/commit/0f8c3a88aaf29b109489952027b0c667780abc26))
+* **univet:** store meta capi token encrypted per client ([37cc5cc](https://github.com/EverGreen-Agency/bioma/commit/37cc5cc5ec3f4e8fedeef6dac82064601328614d))
+
 ## [1.15.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.14.0...bioma-web-v1.15.0) (2026-12-04)
 
 
