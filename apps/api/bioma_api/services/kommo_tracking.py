@@ -33,6 +33,7 @@ import httpx
 from fastapi import HTTPException, status
 
 from bioma_api import kommo_insights, lead_classifier, univet_internal_contacts
+from bioma_api.crypto import decrypt_secret, encrypt_secret, require_encryption_configured
 from bioma_api.db import connect
 from bioma_api.repositories import kommo as kommo_repo
 from bioma_api.repositories import kommo_tracking as tracking_repo
@@ -878,6 +879,25 @@ def field_coverage(leads: list[dict[str, Any]]) -> dict[str, int]:
 ATTRIBUTION_MODELS = ("first_touch", "last_touch")
 
 
+def _public_settings(row: dict[str, Any]) -> dict[str, Any]:
+    """Remove o segredo criptografado da resposta e expõe apenas status e dica final."""
+    data = dict(row or {})
+    encrypted = data.pop("meta_capi_token_encrypted", None)
+    meta = dict(data.get("meta_conversions") or {})
+    token_hint: str | None = None
+    if encrypted:
+        try:
+            plain = decrypt_secret(encrypted)
+            if plain and len(plain) >= 4:
+                token_hint = f"...{plain[-4:]}"
+        except Exception:
+            token_hint = None
+    meta["has_token"] = bool(encrypted)
+    meta["token_hint"] = token_hint
+    data["meta_conversions"] = meta
+    return _jsonable(data)
+
+
 def save_settings(slug: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Salva modelo de atribuição, etapas de "qualificado" e destinos de conversão."""
     model = payload.get("attribution_model") if payload.get("attribution_model") in ATTRIBUTION_MODELS else "first_touch"
@@ -902,10 +922,26 @@ def save_settings(slug: str, payload: dict[str, Any]) -> dict[str, Any]:
         "pixel_id": digits(m.get("pixel_id")),
         "test_event_code": str(m.get("test_event_code") or "").strip()[:40],
     }
+    raw_token = str(m.get("access_token") or "").strip()
+    clear_token = bool(m.get("clear_token"))
+    encrypted_token: str | None = None
+    if raw_token and not clear_token:
+        require_encryption_configured()
+        encrypted_token = encrypt_secret(raw_token)
+
     with connect() as conn:
         org = _organization(conn, slug)
-        saved = tracking_repo.save_settings(conn, org["id"], model, qualified, google, meta)
-    return _jsonable(saved)
+        saved = tracking_repo.save_settings(
+            conn,
+            org["id"],
+            model,
+            qualified,
+            google,
+            meta,
+            meta_capi_token_encrypted=encrypted_token,
+            clear_meta_capi_token=clear_token,
+        )
+    return _public_settings(saved)
 
 
 def overview(slug: str) -> dict:
@@ -920,7 +956,7 @@ def overview(slug: str) -> dict:
         attributions = [_jsonable(r) for r in tracking_repo.recent_attributions(conn, org["id"], 60)]
         sessions = [_jsonable(r) for r in tracking_repo.recent_sessions(conn, org["id"], 30)]
         touches = tracking_repo.lead_touches(conn, org["id"], [int(a["lead_id"]) for a in attributions])
-        settings = _jsonable(tracking_repo.get_settings(conn, org["id"]))
+        settings = _public_settings(tracking_repo.get_settings(conn, org["id"]))
         conversions = ad_conversions.summary(conn, org["id"])
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
         extra_contacts = kommo_portal._custom_internal_contacts_for_org(conn, org["id"])

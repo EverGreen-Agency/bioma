@@ -254,7 +254,8 @@ def touch_by_model(conn, organization_id: UUID, model: str) -> dict[int, dict[st
 def get_settings(conn, organization_id: UUID) -> dict[str, Any]:
     row = conn.execute(
         """
-        select attribution_model, qualified_status_ids, google_conversions, meta_conversions, updated_at
+        select attribution_model, qualified_status_ids, google_conversions, meta_conversions,
+               meta_capi_token_encrypted, updated_at
         from kommo_tracking_settings where organization_id = %s
         """,
         (organization_id,),
@@ -266,6 +267,7 @@ def get_settings(conn, organization_id: UUID) -> dict[str, Any]:
         "qualified_status_ids": [],
         "google_conversions": {},
         "meta_conversions": {},
+        "meta_capi_token_encrypted": None,
         "updated_at": None,
     }
 
@@ -277,20 +279,31 @@ def save_settings(
     qualified_status_ids: list[int],
     google_conversions: dict[str, Any],
     meta_conversions: dict[str, Any],
+    *,
+    meta_capi_token_encrypted: str | None = None,
+    clear_meta_capi_token: bool = False,
 ) -> dict[str, Any]:
+    token_update = (
+        "null"
+        if clear_meta_capi_token
+        else "coalesce(excluded.meta_capi_token_encrypted, kommo_tracking_settings.meta_capi_token_encrypted)"
+    )
     return dict(
         conn.execute(
-            """
+            f"""
             insert into kommo_tracking_settings
-              (organization_id, attribution_model, qualified_status_ids, google_conversions, meta_conversions)
-            values (%s, %s, %s, %s, %s)
+              (organization_id, attribution_model, qualified_status_ids, google_conversions,
+               meta_conversions, meta_capi_token_encrypted)
+            values (%s, %s, %s, %s, %s, %s)
             on conflict (organization_id) do update set
               attribution_model = excluded.attribution_model,
               qualified_status_ids = excluded.qualified_status_ids,
               google_conversions = excluded.google_conversions,
               meta_conversions = excluded.meta_conversions,
+              meta_capi_token_encrypted = {token_update},
               updated_at = now()
-            returning attribution_model, qualified_status_ids, google_conversions, meta_conversions, updated_at
+            returning attribution_model, qualified_status_ids, google_conversions, meta_conversions,
+                      meta_capi_token_encrypted, updated_at
             """,
             (
                 organization_id,
@@ -298,6 +311,7 @@ def save_settings(
                 Jsonb(qualified_status_ids),
                 Jsonb(google_conversions),
                 Jsonb(meta_conversions),
+                None if clear_meta_capi_token else meta_capi_token_encrypted,
             ),
         ).fetchone()
     )

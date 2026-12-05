@@ -19761,6 +19761,22 @@
       },
       "PortalTrackingMetaConversions": {
         "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Token"
+          },
+          "clear_token": {
+            "default": false,
+            "title": "Clear Token",
+            "type": "boolean"
+          },
           "enabled": {
             "default": false,
             "title": "Enabled",

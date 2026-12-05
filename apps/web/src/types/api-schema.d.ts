@@ -15264,6 +15264,13 @@ export interface components {
         };
         /** PortalTrackingMetaConversions */
         PortalTrackingMetaConversions: {
+            /** Access Token */
+            access_token?: string | null;
+            /**
+             * Clear Token
+             * @default false
+             */
+            clear_token: boolean;
             /**
              * Enabled
              * @default false

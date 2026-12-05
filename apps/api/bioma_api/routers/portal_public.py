@@ -127,6 +127,8 @@ class PortalTrackingMetaConversions(BaseModel):
     enabled: bool = False
     pixel_id: str = ""
     test_event_code: str = ""
+    access_token: str | None = None
+    clear_token: bool = False
 
 
 class PortalTrackingSettingsInput(BaseModel):
