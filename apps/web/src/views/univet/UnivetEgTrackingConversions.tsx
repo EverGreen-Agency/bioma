@@ -21,7 +21,15 @@ const EMPTY_GOOGLE: EgGoogleConversionsConfig = {
   qualified_name: "",
   purchase_name: "",
 };
-const EMPTY_META: EgMetaConversionsConfig = { enabled: false, pixel_id: "", test_event_code: "" };
+const EMPTY_META: EgMetaConversionsConfig = {
+  enabled: false,
+  pixel_id: "",
+  test_event_code: "",
+  has_token: false,
+  token_hint: null,
+  access_token: "",
+  clear_token: false,
+};
 
 const STATUS_META: Record<EgConversionEvent["status"], { label: string; color: string }> = {
   pendente: { label: "Na fila", color: "var(--uv-text-2)" },
@@ -89,7 +97,12 @@ export function UnivetEgTrackingConversions({
       attribution_model: s.attribution_model ?? "first_touch",
       qualified_status_ids: s.qualified_status_ids ?? [],
       google_conversions: { ...EMPTY_GOOGLE, ...(s.google_conversions ?? {}) },
-      meta_conversions: { ...EMPTY_META, ...(s.meta_conversions ?? {}) },
+      meta_conversions: {
+        ...EMPTY_META,
+        ...(s.meta_conversions ?? {}),
+        access_token: "",
+        clear_token: false,
+      },
     });
   }, [data.settings]);
 
@@ -268,6 +281,30 @@ export function UnivetEgTrackingConversions({
               <Field label="ID do pixel / conjunto de dados" hint="O mesmo pixel do site">
                 <input style={inputStyle} value={form.meta_conversions.pixel_id} onChange={(e) => setMeta({ pixel_id: e.target.value })} />
               </Field>
+              <Field
+                label="Token da Conversions API (deste cliente)"
+                hint={
+                  form.meta_conversions.has_token
+                    ? `Token próprio salvo (${form.meta_conversions.token_hint ?? "cifrado"}). Preencha só para substituir.`
+                    : "Opcional: fica criptografado para este cliente. Se vazio, usa o System User da agência."
+                }
+              >
+                <input
+                  type="password"
+                  autoComplete="off"
+                  style={inputStyle}
+                  placeholder={form.meta_conversions.has_token ? "Deixe em branco para manter o salvo" : "EAA..."}
+                  value={form.meta_conversions.access_token ?? ""}
+                  onChange={(e) => setMeta({ access_token: e.target.value, clear_token: false })}
+                />
+              </Field>
+              {form.meta_conversions.has_token && (
+                <Toggle
+                  checked={Boolean(form.meta_conversions.clear_token)}
+                  onChange={(v) => setMeta({ clear_token: v, access_token: v ? "" : form.meta_conversions.access_token })}
+                  label="Remover token próprio ao salvar (voltar para o da agência)"
+                />
+              )}
               <Field label="Código de teste (opcional)" hint="Do Gerenciador de Eventos → Testar eventos. Apague depois de validar.">
                 <input style={inputStyle} value={form.meta_conversions.test_event_code} onChange={(e) => setMeta({ test_event_code: e.target.value })} />
               </Field>

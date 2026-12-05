@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from bioma_worker.config import get_settings
+from bioma_worker.crypto import decrypt_secret
 from bioma_worker.db import connect
 from bioma_worker.google_client import GoogleApiClient
 
@@ -117,7 +118,7 @@ def _pending(conn, limit: int) -> list[dict[str, Any]]:
         """
         select e.id, e.organization_id, e.lead_id, e.platform, e.event_name, e.transaction_id, e.event_time,
                e.value, e.currency, e.click_ids, e.user_data, e.context, e.attempts,
-               s.google_conversions, s.meta_conversions
+               s.google_conversions, s.meta_conversions, s.meta_capi_token_encrypted
         from ad_conversion_events e
         join kommo_tracking_settings s on s.organization_id = e.organization_id
         where e.status in ('pendente', 'erro') and e.attempts < %s
@@ -126,6 +127,22 @@ def _pending(conn, limit: int) -> list[dict[str, Any]]:
         """,
         (MAX_ATTEMPTS, limit),
     ).fetchall()
+
+
+def resolve_meta_token(encrypted_token: str | None, settings) -> tuple[str | None, str | None]:
+    """Usa primeiro o token CAPI criptografado do cliente; cai para o da agência só se vazio."""
+    if encrypted_token:
+        if not settings.secret_encryption_key:
+            return None, "SECRET_ENCRYPTION_KEY não configurada no worker para decifrar token CAPI do cliente."
+        try:
+            plain = decrypt_secret(encrypted_token, settings.secret_encryption_key)
+            cleaned = (plain or "").strip()
+            if cleaned:
+                return cleaned, None
+        except Exception as exc:  # noqa: BLE001 - falha explícita na fila
+            return None, str(exc)[:300]
+    fallback = (settings.meta_capi_access_token or settings.meta_ads_access_token or "").strip()
+    return (fallback or None), None
 
 
 def send_pending(limit: int = 300) -> dict[str, int]:
@@ -165,7 +182,12 @@ def send_pending(limit: int = 300) -> dict[str, int]:
                 stats["erro"] += len(ids)
         elif platform == "meta_ads":
             cfg = events[0].get("meta_conversions") or {}
-            token = (settings.meta_capi_access_token or settings.meta_ads_access_token or "").strip()
+            token, token_error = resolve_meta_token(events[0].get("meta_capi_token_encrypted"), settings)
+            if token_error:
+                with connect() as conn:
+                    _mark(conn, ids, "erro", token_error)
+                stats["erro"] += len(ids)
+                continue
             if not (cfg.get("enabled") and cfg.get("pixel_id") and token):
                 with connect() as conn:
                     _mark(conn, ids, "pendente", "Configure pixel e token da Conversions API.", attempt=False)

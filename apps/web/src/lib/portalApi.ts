@@ -724,6 +724,10 @@ export interface EgMetaConversionsConfig {
   enabled: boolean;
   pixel_id: string;
   test_event_code: string;
+  has_token?: boolean;
+  token_hint?: string | null;
+  access_token?: string;
+  clear_token?: boolean;
 }
 
 export interface EgTrackingSettingsInput {
