@@ -478,8 +478,28 @@ def gemini_generate_endpoint(api_key: str, model: str) -> str:
     """Seleciona AI Studio (`AIza...`) ou Vertex AI Express (`AQ....`) pela forma da chave."""
     clean_key = (api_key or "").strip()
     if clean_key.startswith("AQ."):
-        return f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
+        return f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
     return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+
+def parse_gemini_http_error(exc: httpx.HTTPStatusError) -> tuple[int, str, str, str]:
+    """Extrai status HTTP, reason e mensagem real devolvida pela API do Gemini/Vertex."""
+    detail = ""
+    reason = ""
+    try:
+        err = exc.response.json().get("error") or {}
+        detail = str(err.get("message") or "").strip()
+        for item in err.get("details") or []:
+            if isinstance(item, dict) and item.get("reason"):
+                reason = str(item["reason"]).strip()
+                break
+        if not reason and err.get("status"):
+            reason = str(err.get("status")).strip()
+    except Exception:
+        detail = (exc.response.text or "")[:240].strip()
+    status_code = exc.response.status_code
+    summary = f"Gemini HTTP {status_code}" + (f" ({reason})" if reason else "") + (f": {detail}" if detail else "")
+    return status_code, reason, detail, summary
 
 
 def post_gemini_generate(
@@ -525,19 +545,7 @@ def extract_media_with_gemini(
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
-        detail = ""
-        reason = ""
-        try:
-            err = exc.response.json().get("error") or {}
-            detail = str(err.get("message") or "").strip()
-            for item in err.get("details") or []:
-                if isinstance(item, dict) and item.get("reason"):
-                    reason = str(item["reason"]).strip()
-                    break
-        except Exception:
-            detail = (exc.response.text or "")[:200].strip()
-        status = exc.response.status_code
-        summary = f"Gemini HTTP {status}" + (f" ({reason})" if reason else "") + (f": {detail}" if detail else "")
+        status, reason, detail, summary = parse_gemini_http_error(exc)
         if status in (401, 403) or reason == "API_KEY_INVALID" or "api key not valid" in detail.lower():
             raise GeminiMediaAuthError(summary) from exc
         raise RuntimeError(summary) from exc

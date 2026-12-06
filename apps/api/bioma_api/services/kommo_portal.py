@@ -4716,33 +4716,51 @@ def generate_bi_ai_analysis(slug: str, *, days: int = 0, segment: str = "todos")
     )
 
     if settings.gemini_api_key:
-        try:
-            resp = lead_classifier.post_gemini_generate(
-                settings.gemini_api_key,
-                settings.media_extraction_model,
-                {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.25,
-                        "responseMimeType": "application/json",
-                    },
-                },
-                timeout=45.0,
+        candidate_models = list(
+            dict.fromkeys(
+                [
+                    settings.media_extraction_model,
+                    "gemini-3-flash-preview",
+                    "gemini-3.8-flash",
+                    "gemini-2.5-flash-lite",
+                ]
             )
-            resp.raise_for_status()
-            raw_text = (
-                resp.json()
-                .get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            candidate = json.loads(raw_text)
-            if isinstance(candidate, dict) and candidate.get("markdown_report"):
-                parsed = candidate
-                model_used = settings.media_extraction_model
-        except Exception as exc:
-            logger.warning("Falha na análise executiva com Gemini: %s", exc)
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.25,
+                "responseMimeType": "application/json",
+            },
+        }
+        for model_id in candidate_models:
+            try:
+                resp = lead_classifier.post_gemini_generate(
+                    settings.gemini_api_key,
+                    model_id,
+                    payload,
+                    timeout=45.0,
+                )
+                resp.raise_for_status()
+                raw_text = (
+                    resp.json()
+                    .get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                )
+                candidate = json.loads(raw_text)
+                if isinstance(candidate, dict) and candidate.get("markdown_report"):
+                    parsed = candidate
+                    model_used = model_id
+                    break
+            except httpx.HTTPStatusError as exc:
+                _st, reason, detail, summary = lead_classifier.parse_gemini_http_error(exc)
+                logger.warning("Falha na análise executiva com Gemini (%s): %s", model_id, summary)
+                if reason in {"API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED"} or "api key not valid" in detail.lower():
+                    break
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Falha na análise executiva com Gemini (%s): %s", model_id, exc)
 
     if not parsed:
         parsed = _fallback_bi_report(compact)
