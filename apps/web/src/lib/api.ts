@@ -858,7 +858,47 @@ export type InstagramOrganicSummary = {
   saved: number;
   engagement_total: number;
   reach_series?: number[];
+  post_timeline?: { date: string; reach: number; caption?: string | null; media_type?: string | null }[];
   top_posts: InstagramPostItem[];
+};
+
+export type SiteClaritySummary = {
+  configured?: boolean;
+  captured_days: number;
+  first_capture?: string | null;
+  last_capture?: string | null;
+  clarity_url?: string | null;
+  totals: {
+    sessions: number;
+    scroll_depth?: number | null;
+    engagement_active?: number | null;
+    rage_clicks_pct?: number | null;
+    dead_clicks_pct?: number | null;
+    quickback_pct?: number | null;
+    whatsapp_clicks: number;
+    leads: number;
+  };
+  pages: {
+    path: string;
+    sessions: number;
+    scroll_depth?: number | null;
+    engagement_active?: number | null;
+    rage_clicks_pct?: number | null;
+    dead_clicks_pct?: number | null;
+    quickback_pct?: number | null;
+    whatsapp_clicks: number;
+    leads: number;
+  }[];
+  channels: { channel: string; sessions: number }[];
+  devices: {
+    device: string;
+    sessions: number;
+    scroll_depth?: number | null;
+    engagement_active?: number | null;
+    quickback_pct?: number | null;
+  }[];
+  geo: { platform: string; sessions: number; whatsapp_clicks: number; leads: number }[];
+  opportunities: { path: string; kind: string; text: string }[];
 };
 
 export type Ga4SourceItem = {
@@ -990,6 +1030,7 @@ export type KommoDashboard = {
   reps: KommoRepSummary[];
   nomus?: NomusAnalyticsSummary | null;
   media?: MediaAnalyticsSummary | null;
+  site_clarity?: SiteClaritySummary | null;
   pipelines: {
     id: number;
     name: string;

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  ExternalLink,
   Instagram,
   Minus,
   Play,
@@ -199,6 +200,84 @@ function Segmented<T extends string>({
         </button>
       ))}
     </div>
+  );
+}
+
+interface RailSection {
+  id: string;
+  label: string;
+}
+
+function SectionRail({ sections }: { sections: RailSection[] }) {
+  const [activeId, setActiveId] = useState<string>(sections[0]?.id ?? "");
+
+  useEffect(() => {
+    if (sections.length === 0 || typeof IntersectionObserver === "undefined") return;
+    const elements = sections
+      .map((s) => document.getElementById(s.id))
+      .filter((el): el is HTMLElement => el !== null);
+    if (elements.length === 0) return;
+
+    const ratios = new Map<string, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          ratios.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
+        }
+        let bestId = "";
+        let bestScore = 0;
+        for (const s of sections) {
+          const score = ratios.get(s.id) ?? 0;
+          if (score > bestScore) {
+            bestScore = score;
+            bestId = s.id;
+          }
+        }
+        if (bestId) setActiveId(bestId);
+      },
+      { rootMargin: "-18% 0px -55% 0px", threshold: [0, 0.15, 0.4, 0.7] },
+    );
+
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [sections]);
+
+  if (sections.length < 3) return null;
+
+  return (
+    <nav className="uvSectionRail" aria-label="Navegação rápida das seções">
+      <div className="uvSectionRailBars" aria-hidden="true">
+        {sections.map((sec) => (
+          <span
+            key={`bar-${sec.id}`}
+            className={`uvSectionRailTick${activeId === sec.id ? " is-active" : ""}`}
+          />
+        ))}
+      </div>
+      <div className="uvSectionRailPanel">
+        <span className="uvSectionRailHead">Seções do painel</span>
+        <ul>
+          {sections.map((sec) => (
+            <li key={sec.id}>
+              <a
+                href={`#${sec.id}`}
+                className={activeId === sec.id ? "is-active" : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  const target = document.getElementById(sec.id);
+                  if (target) {
+                    target.scrollIntoView({ behavior: "smooth", block: "start" });
+                    setActiveId(sec.id);
+                  }
+                }}
+              >
+                {sec.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </nav>
   );
 }
 
@@ -625,13 +704,37 @@ export function KommoDashboardBody({
 
   const ig = media?.instagram;
   const igEngagementRate = ig && ig.reach > 0 ? ig.engagement_total / ig.reach : null;
+  const siteClarity = data.site_clarity;
   const rankedDimTabs = RANKED_DIMENSIONS.map((key) => data.dimensions.find((d) => d.key === key)).filter(Boolean) as NonNullable<
     typeof data.dimensions[number]
   >[];
   const currentDim = rankedDimTabs.find((d) => d.key === activeDim) ?? rankedDimTabs[0];
 
+  const railSections = useMemo<RailSection[]>(() => {
+    const items: RailSection[] = [{ id: "sec-kpis", label: "Indicadores principais" }];
+    if ((data.insights?.length ?? 0) > 0) items.push({ id: "sec-insights", label: "Leituras do período" });
+    items.push({ id: "sec-funnel", label: "Receita & Funil" });
+    if (data.pipelines.length > 0) items.push({ id: "sec-stages", label: "Etapas do CRM" });
+    items.push(
+      { id: "sec-geo", label: "Geografia & Consultores" },
+      { id: "sec-channels", label: "Canais & Dispersão" },
+      { id: "sec-campaigns", label: "Campanhas" },
+      { id: "sec-creatives", label: "Criativos" },
+      { id: "sec-products", label: "Produtos & Segmentos" },
+      { id: "sec-instagram", label: "Perdas & Instagram" },
+    );
+    if (nomus?.triangulation && totalOrders > 0) items.push({ id: "sec-triangulation", label: "Auditoria ERP ⟷ CRM" });
+    items.push(
+      { id: "sec-site", label: "Site, Clarity & Busca" },
+      { id: "sec-quality", label: "Qualidade & Rankings" },
+    );
+    return items;
+  }, [data.insights?.length, data.pipelines.length, nomus?.triangulation, totalOrders]);
+
   return (
     <div className="uvScope">
+      <SectionRail sections={railSections} />
+
       {/* Fontes conectadas */}
       <Sources data={data} subdomain={subdomain} />
 
@@ -647,7 +750,7 @@ export function KommoDashboardBody({
       )}
 
       {/* Indicadores principais */}
-      <section className="uvKpiBand" aria-label="Indicadores principais">
+      <section id="sec-kpis" className="uvKpiBand" aria-label="Indicadores principais">
         <div className="uvHeroTile">
           <div className="uvTileLabel">{hasNomus ? "Faturamento (Nomus ERP)" : "Valor ganho (Kommo CRM)"}</div>
           <div className="uvHeroValue">{fmtBRL(hasNomus ? totalRevenue : data.totals.won_value)}</div>
@@ -670,7 +773,11 @@ export function KommoDashboardBody({
             </div>
           </dl>
           <Sparkline
-            values={hasAnyRevenueSeries ? timeline.map((b) => b.revenue ?? 0) : timeline.map((b) => b.leads)}
+            points={timeline.map((b) => ({
+              label: b.range_label || b.label,
+              value: hasAnyRevenueSeries ? (b.revenue ?? 0) : b.leads,
+            }))}
+            format={hasAnyRevenueSeries ? fmtBRL : fmtInt}
             label="Evolução no período"
           />
         </div>
@@ -736,7 +843,7 @@ export function KommoDashboardBody({
 
       {/* Leituras do período (geradas exclusivamente sobre os dados reais) */}
       {(data.insights?.length ?? 0) > 0 && (
-        <section className="uvInsights" aria-label="Leituras do período">
+        <section id="sec-insights" className="uvInsights" aria-label="Leituras do período">
           <h3 className="uvInsightsTitle">Leituras do período</h3>
           <div className="uvInsightsGrid">
             {data.insights!.map((insight) => {
@@ -761,7 +868,7 @@ export function KommoDashboardBody({
       )}
 
       {/* Evolução + Funil */}
-      <div className="uvRow uvRow-7-5">
+      <div id="sec-funnel" className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader title="Receita faturada + investimento em mídia" subtitle="Evolução cruzada de faturamento Nomus e investimento pago no período">
             <ul className="uvLegend">
@@ -870,7 +977,7 @@ export function KommoDashboardBody({
 
       {/* Etapas detalhadas dos funis dentro do Kommo CRM */}
       {data.pipelines.length > 0 && (
-        <section className="uvCard" aria-label="Etapas dos funis no Kommo CRM">
+        <section id="sec-stages" className="uvCard" aria-label="Etapas dos funis no Kommo CRM">
           <CardHeader
             title="Etapas dos leads nos funis (Kommo CRM)"
             subtitle="Distribuição exata de onde cada oportunidade do recorte está agora dentro dos pipelines do Kommo"
@@ -914,7 +1021,7 @@ export function KommoDashboardBody({
       )}
 
       {/* Geografia + Consultores */}
-      <section className="uvCard">
+      <section id="sec-geo" className="uvCard">
         <CardHeader
           title="Onde vendemos e quem atende"
           subtitle="Mapa geográfico em tempo real (Nomus + Kommo) e carteira unificada de consultores"
@@ -1063,7 +1170,7 @@ export function KommoDashboardBody({
       </section>
 
       {/* Canais de aquisição + Dispersão de campanhas */}
-      <div className="uvRow uvRow-7-5">
+      <div id="sec-channels" className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader title="Canais de aquisição" subtitle="Origem real no Kommo CRM triangulada com pedidos do Nomus e mídia" />
           <div className="uvTableWrap">
@@ -1140,7 +1247,7 @@ export function KommoDashboardBody({
       </div>
 
       {/* Campanhas e segmentações */}
-      <section className="uvCard">
+      <section id="sec-campaigns" className="uvCard">
         <CardHeader
           title="Campanhas e segmentações"
           subtitle={`Google Ads e Meta Ads cruzados com a origem dos leads no Kommo · atribuição por ${
@@ -1210,7 +1317,7 @@ export function KommoDashboardBody({
       </section>
 
       {/* Criativos em veiculação */}
-      <section className="uvCard">
+      <section id="sec-creatives" className="uvCard">
         <CardHeader title="Criativos em veiculação" subtitle="Anúncios individuais do Meta Ads e Google Ads sincronizados pelo Bioma Worker (últimos 90d)">
           <div className="uvControlGroup">
             <Segmented options={CREATIVE_STATUS_OPTIONS} value={creativeStatusFilter} onChange={setCreativeStatusFilter} label="Status dos criativos" />
@@ -1244,7 +1351,7 @@ export function KommoDashboardBody({
       </section>
 
       {/* Produtos e Segmentos */}
-      <div className="uvRow uvRow-7-5">
+      <div id="sec-products" className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader title="Produtos mais vendidos" subtitle="Pedidos faturados no Nomus ERP por receita" />
           {topProducts.length > 0 ? (
@@ -1295,7 +1402,7 @@ export function KommoDashboardBody({
       </div>
 
       {/* Perdas e Instagram */}
-      <div className="uvRow uvRow-7-5">
+      <div id="sec-instagram" className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader title="Por que perdemos oportunidades" subtitle={`${fmtInt(data.totals.lost)} negociações perdidas no Kommo neste recorte`} />
           {data.loss_reasons.length > 0 ? (
@@ -1328,8 +1435,16 @@ export function KommoDashboardBody({
             <div><dt>Visitas ao perfil (28d)</dt><dd>{ig?.profile_views != null ? fmtInt(ig.profile_views) : "n/d"}</dd></div>
             <div><dt>Cliques no link (28d)</dt><dd>{ig?.website_clicks != null ? fmtInt(ig.website_clicks) : "n/d"}</dd></div>
           </dl>
-          {(ig?.reach_series?.length ?? 0) >= 2 && (
-            <Sparkline values={ig!.reach_series!} label="Evolução do alcance orgânico no período" />
+          {(ig?.post_timeline?.length ?? 0) >= 2 && (
+            <Sparkline
+              points={ig!.post_timeline!.map((pt) => ({
+                label: pt.date,
+                value: pt.reach,
+                meta: pt.caption ?? undefined,
+              }))}
+              format={(v) => `${fmtInt(v)} alcance`}
+              label="Alcance orgânico por post publicado"
+            />
           )}
           <div className="uvSideTitle">Conteúdos de maior alcance</div>
           {(ig?.top_posts.length ?? 0) > 0 ? (
@@ -1395,7 +1510,7 @@ export function KommoDashboardBody({
 
       {/* Auditoria de Triangulação (Kommo CRM <-> Nomus ERP) */}
       {nomus?.triangulation && totalOrders > 0 && (
-        <section className="uvCard">
+        <section id="sec-triangulation" className="uvCard">
           <CardHeader
             title="Auditoria de atribuição · Kommo CRM ⟷ Nomus ERP"
             subtitle="Cruzamento determinístico por documento, telefone, e-mail, nome/UF e janela temporal entre vendas faturadas e leads do CRM"
@@ -1432,7 +1547,104 @@ export function KommoDashboardBody({
         </section>
       )}
 
-      {/* Tráfego do site (GA4) & Busca Orgânica (Google Search Console) */}
+      {/* Comportamento no Site (Clarity), GA4 & Busca Orgânica */}
+      <div id="sec-site" style={{ display: "flex", flexDirection: "column", gap: "var(--uv-gap)" }}>
+        {siteClarity && (
+          <section className="uvCard" aria-label="Comportamento no site e mapa de calor">
+            <CardHeader
+              title="Site, Landing Pages & Mapas de Calor (Microsoft Clarity)"
+              subtitle={
+                siteClarity.captured_days > 0
+                  ? `Comportamento real de leitura, retenção e cliques de WhatsApp (${siteClarity.first_capture ?? ""} a ${siteClarity.last_capture ?? ""})`
+                  : "Cliques no WhatsApp por página e comportamento dos visitantes no site"
+              }
+            >
+              {siteClarity.clarity_url && (
+                <a
+                  href={siteClarity.clarity_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="uvBtnSecondary"
+                  style={{ fontSize: 12, padding: "5px 10px" }}
+                >
+                  Mapas de calor <ExternalLink size={12} />
+                </a>
+              )}
+            </CardHeader>
+
+            <dl className="uvStatGrid" style={{ marginBottom: 16 }}>
+              <div>
+                <dt>Sessões no site</dt>
+                <dd>{fmtInt(siteClarity.totals.sessions)}</dd>
+              </div>
+              <div>
+                <dt>Rolagem média (scroll)</dt>
+                <dd>{siteClarity.totals.scroll_depth != null ? `${Math.round(siteClarity.totals.scroll_depth)}%` : "n/d"}</dd>
+              </div>
+              <div>
+                <dt>Tempo ativo médio</dt>
+                <dd>{siteClarity.totals.engagement_active != null ? `${Math.round(siteClarity.totals.engagement_active)}s` : "n/d"}</dd>
+              </div>
+              <div>
+                <dt>Cliques WhatsApp (site)</dt>
+                <dd>{fmtInt(siteClarity.totals.whatsapp_clicks)}</dd>
+              </div>
+              <div>
+                <dt>Retorno rápido / Raiva</dt>
+                <dd>
+                  {siteClarity.totals.quickback_pct != null ? `${Math.round(siteClarity.totals.quickback_pct)}%` : "n/d"}
+                  {siteClarity.totals.rage_clicks_pct != null ? ` · ${siteClarity.totals.rage_clicks_pct.toFixed(1)}% raiva` : ""}
+                </dd>
+              </div>
+            </dl>
+
+            {(siteClarity.devices.length > 0 || siteClarity.geo.length > 0) && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                {siteClarity.devices.map((d) => (
+                  <span key={d.device} className="uvTag">
+                    {d.device}: {fmtInt(d.sessions)} sessões
+                    {d.scroll_depth != null ? ` · ${Math.round(d.scroll_depth)}% scroll` : ""}
+                  </span>
+                ))}
+                {siteClarity.geo.map((g) => (
+                  <span key={g.platform} className="uvTag" style={{ borderColor: "var(--uv-accent)", color: "var(--uv-accent-ink)" }}>
+                    IA ({g.platform}): {fmtInt(g.sessions)} visitas · {fmtInt(g.whatsapp_clicks)} WhatsApp
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {siteClarity.pages.length > 0 && (
+              <div className="uvTableWrap">
+                <table className="uvTable">
+                  <thead>
+                    <tr>
+                      <th>Página no site</th>
+                      <th className="uvNum">Sessões</th>
+                      <th className="uvNum">Scroll médio</th>
+                      <th className="uvNum">Tempo ativo</th>
+                      <th className="uvNum">Cliques WhatsApp</th>
+                      <th className="uvNum">Leads CRM</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {siteClarity.pages.slice(0, 8).map((p) => (
+                      <tr key={p.path}>
+                        <td><strong>{p.path}</strong></td>
+                        <td className="uvNum">{fmtInt(p.sessions)}</td>
+                        <td className="uvNum">{p.scroll_depth != null ? `${Math.round(p.scroll_depth)}%` : "—"}</td>
+                        <td className="uvNum">{p.engagement_active != null ? `${Math.round(p.engagement_active)}s` : "—"}</td>
+                        <td className="uvNum">{fmtInt(p.whatsapp_clicks)}</td>
+                        <td className="uvNum">{fmtInt(p.leads)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
       <div className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader
@@ -1527,9 +1739,10 @@ export function KommoDashboardBody({
           )}
         </section>
       </div>
+      </div>
 
       {/* Governança CRM: Qualidade do cadastro + Rankings detalhados */}
-      <div className="uvRow uvRow-7-5">
+      <div id="sec-quality" className="uvRow uvRow-7-5">
         <section className="uvCard">
           <CardHeader title="Qualidade do cadastro" subtitle="Quanto dos campos obrigatórios está preenchido nos leads do período" />
           <ul style={{ display: "flex", flexDirection: "column" }}>

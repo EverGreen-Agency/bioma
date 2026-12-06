@@ -11095,6 +11095,14 @@
             "title": "Likes",
             "type": "integer"
           },
+          "post_timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InstagramReachPoint"
+            },
+            "title": "Post Timeline",
+            "type": "array"
+          },
           "posts_count": {
             "default": 0,
             "title": "Posts Count",
@@ -11413,6 +11421,46 @@
           "plays"
         ],
         "title": "InstagramPostSummary",
+        "type": "object"
+      },
+      "InstagramReachPoint": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "media_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Type"
+          },
+          "reach": {
+            "default": 0,
+            "title": "Reach",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "InstagramReachPoint",
         "type": "object"
       },
       "IntegrationsStatusResponse": {
@@ -12775,6 +12823,16 @@
             "default": "todos",
             "title": "Segment",
             "type": "string"
+          },
+          "site_clarity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteClaritySummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stale_after_days": {
             "default": 7,
@@ -30041,6 +30099,375 @@
           "created_at"
         ],
         "title": "SeoSnapshotSummary",
+        "type": "object"
+      },
+      "SiteClarityChannelItem": {
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "title": "SiteClarityChannelItem",
+        "type": "object"
+      },
+      "SiteClarityDeviceItem": {
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "engagement_active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engagement Active"
+          },
+          "quickback_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quickback Pct"
+          },
+          "scroll_depth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Depth"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "SiteClarityDeviceItem",
+        "type": "object"
+      },
+      "SiteClarityGeoItem": {
+        "properties": {
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "whatsapp_clicks": {
+            "default": 0,
+            "title": "Whatsapp Clicks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "title": "SiteClarityGeoItem",
+        "type": "object"
+      },
+      "SiteClarityOpportunityItem": {
+        "properties": {
+          "kind": {
+            "default": "",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "default": "/",
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "SiteClarityOpportunityItem",
+        "type": "object"
+      },
+      "SiteClarityPageItem": {
+        "properties": {
+          "dead_clicks_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dead Clicks Pct"
+          },
+          "engagement_active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engagement Active"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "quickback_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quickback Pct"
+          },
+          "rage_clicks_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rage Clicks Pct"
+          },
+          "scroll_depth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Depth"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "whatsapp_clicks": {
+            "default": 0,
+            "title": "Whatsapp Clicks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "SiteClarityPageItem",
+        "type": "object"
+      },
+      "SiteClaritySummary": {
+        "properties": {
+          "captured_days": {
+            "default": 0,
+            "title": "Captured Days",
+            "type": "integer"
+          },
+          "channels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SiteClarityChannelItem"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "clarity_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clarity Url"
+          },
+          "configured": {
+            "default": false,
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "devices": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SiteClarityDeviceItem"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "first_capture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Capture"
+          },
+          "geo": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SiteClarityGeoItem"
+            },
+            "title": "Geo",
+            "type": "array"
+          },
+          "last_capture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Capture"
+          },
+          "opportunities": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SiteClarityOpportunityItem"
+            },
+            "title": "Opportunities",
+            "type": "array"
+          },
+          "pages": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SiteClarityPageItem"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SiteClarityTotals"
+          }
+        },
+        "title": "SiteClaritySummary",
+        "type": "object"
+      },
+      "SiteClarityTotals": {
+        "properties": {
+          "dead_clicks_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dead Clicks Pct"
+          },
+          "engagement_active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engagement Active"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "quickback_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quickback Pct"
+          },
+          "rage_clicks_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rage Clicks Pct"
+          },
+          "scroll_depth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Depth"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "whatsapp_clicks": {
+            "default": 0,
+            "title": "Whatsapp Clicks",
+            "type": "integer"
+          }
+        },
+        "title": "SiteClarityTotals",
         "type": "object"
       },
       "SocialDailyMetric": {

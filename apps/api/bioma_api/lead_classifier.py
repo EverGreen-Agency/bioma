@@ -474,6 +474,32 @@ def extract_message_media(message: dict[str, Any]) -> MediaAttachment | None:
     return None
 
 
+def gemini_generate_endpoint(api_key: str, model: str) -> str:
+    """Seleciona AI Studio (`AIza...`) ou Vertex AI Express (`AQ....`) pela forma da chave."""
+    clean_key = (api_key or "").strip()
+    if clean_key.startswith("AQ."):
+        return f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+
+def post_gemini_generate(
+    api_key: str,
+    model: str,
+    payload: dict[str, Any],
+    *,
+    timeout: float = 45.0,
+) -> httpx.Response:
+    """Envia `generateContent` ao endpoint compatível sem expor a chave na URL."""
+    clean_key = (api_key or "").strip()
+    endpoint = gemini_generate_endpoint(clean_key, model)
+    return httpx.post(
+        endpoint,
+        headers={"x-goog-api-key": clean_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=timeout,
+    )
+
+
 def extract_media_with_gemini(
     content: bytes,
     mime_type: str,
@@ -484,7 +510,6 @@ def extract_media_with_gemini(
     """Transcreve áudio ou resume foto/vídeo via API REST do Gemini sem dependências extras."""
     prompt = _MEDIA_PROMPTS.get(media_kind, _MEDIA_PROMPTS["image"])
     resolved_mime = normalize_gemini_mime(mime_type, media_kind)
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [
             {
@@ -496,12 +521,7 @@ def extract_media_with_gemini(
         ],
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 400},
     }
-    response = httpx.post(
-        endpoint,
-        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-        json=payload,
-        timeout=45,
-    )
+    response = post_gemini_generate(api_key, model, payload, timeout=45.0)
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -786,7 +806,6 @@ def extract_profile_fields_with_gemini(
         '"tipo_comprador": "PF"|"PJ"|null}\n\n'
         f"Conversa:\n{transcript[:16000]}"
     )
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -795,12 +814,7 @@ def extract_profile_fields_with_gemini(
             "responseMimeType": "application/json",
         },
     }
-    response = httpx.post(
-        endpoint,
-        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-        json=payload,
-        timeout=30,
-    )
+    response = post_gemini_generate(api_key, model, payload, timeout=30.0)
     response.raise_for_status()
     candidates = response.json().get("candidates") or []
     if not candidates:

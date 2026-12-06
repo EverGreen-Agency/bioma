@@ -69,6 +69,56 @@ def _meta_creative_format(object_type: str | None, creative: dict[str, Any]) -> 
     return "imagem"
 
 
+def _is_low_res_thumb(url: str | None) -> bool:
+    return bool(url and ("_p64x64_" in url or "_p128x128_" in url or "p64x64" in url))
+
+
+def _resolve_creative_thumbnail(
+    client: httpx.Client,
+    api_version: str,
+    access_token: str,
+    creative: dict[str, Any],
+    ig_covers: dict[str, str],
+    creative_cache: dict[str, str | None],
+) -> str | None:
+    """Resolve a capa na maior resolução disponível (image_url, story_spec, post IG ou creative HD)."""
+    story = creative.get("object_story_spec") if isinstance(creative.get("object_story_spec"), dict) else {}
+    video_img = (story.get("video_data") or {}).get("image_url") if isinstance(story.get("video_data"), dict) else None
+    link_img = (story.get("link_data") or {}).get("picture") if isinstance(story.get("link_data"), dict) else None
+    photo_img = (story.get("photo_data") or {}).get("url") if isinstance(story.get("photo_data"), dict) else None
+    ig_media_id = str(creative.get("effective_instagram_media_id") or "").strip()
+    ig_img = ig_covers.get(ig_media_id) if ig_media_id else None
+
+    for candidate in (creative.get("image_url"), video_img, photo_img, ig_img, link_img):
+        if candidate and not _is_low_res_thumb(candidate):
+            return str(candidate)
+
+    fallback = creative.get("thumbnail_url")
+    creative_id = str(creative.get("id") or "").strip()
+    if creative_id and (not fallback or _is_low_res_thumb(fallback)):
+        if creative_id not in creative_cache:
+            hd_url: str | None = None
+            try:
+                resp = client.get(
+                    f"https://graph.facebook.com/{api_version}/{creative_id}",
+                    params={
+                        "access_token": access_token,
+                        "fields": "image_url,thumbnail_url",
+                        "thumbnail_width": "720",
+                        "thumbnail_height": "720",
+                    },
+                )
+                if resp.status_code == 200:
+                    data = resp.json() or {}
+                    hd_url = data.get("image_url") or data.get("thumbnail_url")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Falha ao buscar miniatura HD do criativo %s: %s", creative_id, exc)
+            creative_cache[creative_id] = hd_url
+        if creative_cache[creative_id]:
+            return creative_cache[creative_id]
+    return fallback or link_img or ig_img
+
+
 def _sync_creatives(
     conn,
     client: httpx.Client,
@@ -89,7 +139,11 @@ def _sync_creatives(
             f"{base}/ads",
             {
                 "access_token": access_token,
-                "fields": "id,name,effective_status,campaign_id,campaign{name},creative{object_type,title,body,thumbnail_url,image_url,asset_feed_spec}",
+                "fields": (
+                    "id,name,effective_status,campaign_id,campaign{name},"
+                    "creative{id,object_type,title,body,thumbnail_url,image_url,asset_feed_spec,"
+                    "effective_instagram_media_id,object_story_spec{video_data{image_url},link_data{picture},photo_data{url}}}"
+                ),
                 "limit": "100",
             },
         )
@@ -111,6 +165,18 @@ def _sync_creatives(
     ads_meta = {str(a["id"]): a for a in ad_items if a.get("id")}
     ins_by_ad = {str(i["ad_id"]): i for i in insight_items if i.get("ad_id")}
     all_ad_ids = list(dict.fromkeys([*ins_by_ad.keys(), *ads_meta.keys()]))
+    ig_covers: dict[str, str] = {}
+    if all_ad_ids:
+        ig_rows = conn.execute(
+            """
+            select ig_media_id, coalesce(thumbnail_url, media_url) as cover_url
+            from workspace_instagram_posts
+            where workspace_id = %s and coalesce(thumbnail_url, media_url) is not null
+            """,
+            (workspace_id,),
+        ).fetchall()
+        ig_covers = {str(r["ig_media_id"]): str(r["cover_url"]) for r in ig_rows if r.get("cover_url")}
+    creative_cache: dict[str, str | None] = {}
     rows: list[dict[str, Any]] = []
 
     for ad_id in all_ad_ids:
@@ -145,7 +211,14 @@ def _sync_creatives(
                 "status": status,
                 "headline": (creative.get("title") or ad_name)[:200],
                 "body": (creative.get("body") or "")[:500] or None,
-                "thumbnail_url": creative.get("image_url") or creative.get("thumbnail_url"),
+                "thumbnail_url": _resolve_creative_thumbnail(
+                    client,
+                    settings.meta_ads_api_version,
+                    access_token,
+                    creative,
+                    ig_covers,
+                    creative_cache,
+                ),
                 "impressions": impressions,
                 "clicks": clicks,
                 "spend_cents": spend_cents,

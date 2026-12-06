@@ -311,6 +311,61 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
             nomus_data=nomus_data,
             media_data=media_data,
         )
+        try:
+            from bioma_api.services import clarity_site
+
+            behavior = clarity_site.site_behavior(slug, days or 30)
+            cfg = behavior.get("config") or {}
+            totals_c = behavior.get("totals") or {}
+            if cfg.get("configured") or behavior.get("captured_days") or (totals_c.get("whatsapp_clicks") or 0) > 0:
+                response["dashboard"]["site_clarity"] = {
+                    "configured": bool(cfg.get("configured")),
+                    "captured_days": int(behavior.get("captured_days") or 0),
+                    "first_capture": behavior.get("first_capture"),
+                    "last_capture": behavior.get("last_capture"),
+                    "clarity_url": behavior.get("clarity_url"),
+                    "totals": totals_c,
+                    "pages": [
+                        {
+                            "path": p.get("path") or "/",
+                            "sessions": int(p.get("sessions") or 0),
+                            "scroll_depth": p.get("scroll_depth"),
+                            "engagement_active": p.get("engagement_active"),
+                            "rage_clicks_pct": p.get("rage_clicks_pct"),
+                            "dead_clicks_pct": p.get("dead_clicks_pct"),
+                            "quickback_pct": p.get("quickback_pct"),
+                            "whatsapp_clicks": int(p.get("whatsapp_clicks") or 0),
+                            "leads": int(p.get("leads") or 0),
+                        }
+                        for p in (behavior.get("pages") or [])[:10]
+                    ],
+                    "channels": [
+                        {"channel": c.get("channel") or "Desconhecido", "sessions": int(c.get("sessions") or 0)}
+                        for c in (behavior.get("channels") or [])[:6]
+                    ],
+                    "devices": [
+                        {
+                            "device": d.get("device") or "Desconhecido",
+                            "sessions": int(d.get("sessions") or 0),
+                            "scroll_depth": d.get("scroll_depth"),
+                            "engagement_active": d.get("engagement_active"),
+                            "quickback_pct": d.get("quickback_pct"),
+                        }
+                        for d in (behavior.get("devices") or [])[:4]
+                    ],
+                    "geo": [
+                        {
+                            "platform": g.get("platform") or "",
+                            "sessions": int(g.get("sessions") or 0),
+                            "whatsapp_clicks": int(g.get("whatsapp_clicks") or 0),
+                            "leads": int(g.get("leads") or 0),
+                        }
+                        for g in (behavior.get("geo") or [])
+                    ],
+                    "opportunities": (behavior.get("opportunities") or [])[:4],
+                }
+        except Exception as exc:  # noqa: BLE001 - painel segue sem Clarity se indisponível
+            logger.warning("Falha ao injetar Clarity no painel executivo de %s: %s", slug, exc)
         if apply_settings:
             _apply_portal_settings_to_dashboard(response["dashboard"], portal_settings)
     return response
@@ -3045,6 +3100,7 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "saved": 0,
         "engagement_total": 0,
         "reach_series": [],
+        "post_timeline": [],
         "top_posts": [],
         "_post_points": [],
     }
@@ -3092,7 +3148,7 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         ).fetchall()
         ig_post_points = conn.execute(
             f"""
-            select posted_at, reach
+            select posted_at, reach, caption, media_type
             from workspace_instagram_posts
             where workspace_id = any(%s){ig_date_clause}
             order by posted_at asc
@@ -3118,6 +3174,16 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                 "saved": saved,
                 "engagement_total": likes + comments + shares + saved,
                 "reach_series": [],
+                "post_timeline": [
+                    {
+                        "date": r["posted_at"].strftime("%d/%m") if hasattr(r["posted_at"], "strftime") else str(r["posted_at"])[:10],
+                        "reach": int(r["reach"] or 0),
+                        "caption": ((r.get("caption") or "").strip()[:72] or None),
+                        "media_type": r.get("media_type"),
+                    }
+                    for r in ig_post_points[-14:]
+                    if r.get("posted_at") is not None
+                ],
                 "_post_points": [{"posted_at": r["posted_at"], "reach": int(r["reach"] or 0)} for r in ig_post_points],
                 "top_posts": [
                     {
@@ -4651,33 +4717,30 @@ def generate_bi_ai_analysis(slug: str, *, days: int = 0, segment: str = "todos")
 
     if settings.gemini_api_key:
         try:
-            url = (
-                f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{settings.media_extraction_model}:generateContent?key={settings.gemini_api_key}"
-            )
-            with httpx.Client(timeout=45) as client:
-                resp = client.post(
-                    url,
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.25,
-                            "responseMimeType": "application/json",
-                        },
+            resp = lead_classifier.post_gemini_generate(
+                settings.gemini_api_key,
+                settings.media_extraction_model,
+                {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.25,
+                        "responseMimeType": "application/json",
                     },
-                )
-                resp.raise_for_status()
-                raw_text = (
-                    resp.json()
-                    .get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
-                candidate = json.loads(raw_text)
-                if isinstance(candidate, dict) and candidate.get("markdown_report"):
-                    parsed = candidate
-                    model_used = settings.media_extraction_model
+                },
+                timeout=45.0,
+            )
+            resp.raise_for_status()
+            raw_text = (
+                resp.json()
+                .get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+            )
+            candidate = json.loads(raw_text)
+            if isinstance(candidate, dict) and candidate.get("markdown_report"):
+                parsed = candidate
+                model_used = settings.media_extraction_model
         except Exception as exc:
             logger.warning("Falha na análise executiva com Gemini: %s", exc)
 
