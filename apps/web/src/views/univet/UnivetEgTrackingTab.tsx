@@ -1,6 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, CircleDashed, ExternalLink, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, CheckCircle2, CircleDashed, ExternalLink } from "lucide-react";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import { fmtInt } from "../../data/univet/univetPortalData";
 import { portalApi, type EgTrackingMethod, type EgTrackingTouch } from "../../lib/portalApi";
@@ -104,26 +103,9 @@ function sourceLabel(attribution: Record<string, string>): string {
 }
 
 export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalKey: string }) {
-  const queryClient = useQueryClient();
-  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const overview = useQuery({
     queryKey: ["eg-tracking", slug, portalKey],
     queryFn: () => portalApi.trackingOverview(slug, portalKey),
-  });
-
-  const reprocess = useMutation({
-    mutationFn: () => portalApi.trackingReprocess(slug, portalKey, 30),
-    onSuccess: (res) => {
-      const parts = Object.entries(res.by_method)
-        .map(([method, total]) => `${METHOD_META[method as EgTrackingMethod]?.label ?? method}: ${total}`)
-        .join(" · ");
-      setFeedback({
-        ok: true,
-        text: `${fmtInt(res.processed)} leads lidos, ${fmtInt(res.fields_written)} campos gravados no Kommo.${parts ? ` ${parts}.` : ""}`,
-      });
-      void queryClient.invalidateQueries({ queryKey: ["eg-tracking", slug] });
-    },
-    onError: (err) => setFeedback({ ok: false, text: err instanceof Error ? err.message : "Falha ao reprocessar." }),
   });
 
   if (overview.isLoading) {
@@ -153,14 +135,6 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
 
   return (
     <>
-      {feedback && (
-        <div className={`uvNotice ${feedback.ok ? "uvNoticeOk" : "uvNoticeError"}`} role="status">
-          <p>
-            {feedback.ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />} {feedback.text}
-          </p>
-        </div>
-      )}
-
       <section className="uvCard">
         <div className="uvCardHeader">
           <div>
@@ -171,20 +145,9 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
               conversa. Grava utm_*, gclid/fbclid e Origem do lead só nos campos vazios. Nada é sobrescrito.
             </p>
           </div>
-          <div className="uvControlGroup">
-            <button
-              type="button"
-              className="uvBtnPrimary"
-              disabled={reprocess.isPending}
-              onClick={() => {
-                setFeedback(null);
-                reprocess.mutate();
-              }}
-            >
-              <RefreshCw size={14} className={reprocess.isPending ? "uvSpin" : undefined} />
-              {reprocess.isPending ? "Lendo conversas..." : "Reprocessar últimos 30 leads"}
-            </button>
-          </div>
+          <span className="uvTag" style={{ borderColor: "var(--uv-good)", color: "var(--uv-good)" }}>
+            <CheckCircle2 size={13} /> Automático via webhook
+          </span>
         </div>
         <div className="uvKpiRow">
           <Tile
@@ -305,8 +268,8 @@ export function UnivetEgTrackingTab({ slug, portalKey }: { slug: string; portalK
         </div>
         {data.attributions.length === 0 ? (
           <p className="uvEmpty">
-            Nenhum lead lido ainda. Os próximos leads entram sozinhos pelo webhook; use "Reprocessar" para ler os mais
-            recentes agora.
+            Nenhum lead lido ainda. Assim que os próximos leads enviarem mensagem, a atribuição roda automaticamente via
+            webhook.
           </p>
         ) : (
           <div className="uvTableWrap">
