@@ -1129,6 +1129,16 @@ button.uvBarListRow:hover {
   min-width: 0;
 }
 
+.uvPipelineStages .uvBarListTrack {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.uvPipelineStages .uvInlineBar {
+  height: 10px;
+}
+
 .uvBarListValue {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2035,59 +2045,6 @@ button.uvBarListRow:hover {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-/* ---------- Gráfico de etapas dos funis (Kommo) ---------- */
-.uvStageChart {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
-  gap: 8px;
-  padding: 12px 10px 8px;
-  border-radius: 10px;
-  background: var(--uv-surface-2);
-  border: 1px solid var(--uv-line);
-  margin-bottom: 6px;
-}
-
-.uvStageCol {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.uvStageColCount {
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--uv-text-2);
-  font-variant-numeric: tabular-nums;
-}
-
-.uvStageColTrack {
-  width: 100%;
-  max-width: 28px;
-  height: 70px;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-}
-
-.uvStageColFill {
-  width: 100%;
-  border-radius: 4px 4px 2px 2px;
-  transition: height 0.25s var(--uv-ease);
-}
-
-.uvStageColLabel {
-  font-size: 10px;
-  color: var(--uv-text-3);
-  text-align: center;
-  line-height: 1.15;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---------- Sub-abas e Relatório IA na Operação EG ---------- */

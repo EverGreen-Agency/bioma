@@ -215,11 +215,14 @@ function CardHeader({ title, subtitle, children }: { title: string; subtitle?: s
 }
 
 function InlineBar({ share, color = "var(--uv-accent)" }: { share: number; color?: string }) {
-  const width = Math.max(0, Math.min(100, share * 100));
+  const pct = Number.isFinite(share) ? Math.max(0, Math.min(100, share * 100)) : 0;
+  const width = pct > 0 ? Math.max(pct, 2) : 0;
   return (
-    <span className="uvInlineBar" aria-hidden="true">
-      <span style={{ width: `${width}%`, background: color }} />
-    </span>
+    <span
+      className="uvInlineBar"
+      style={{ width: `${width}%`, background: color }}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -881,36 +884,7 @@ export function KommoDashboardBody({
                     <strong style={{ fontSize: 14 }}>{pipeline.name}</strong>
                     <span style={{ fontSize: 12, color: "var(--uv-text-3)" }}>{fmtInt(pipeline.leads)} leads</span>
                   </div>
-                  {pipeline.stages.length > 0 && (
-                    <div className="uvStageChart" role="img" aria-label={`Gráfico das etapas de ${pipeline.name}`}>
-                      {pipeline.stages.map((stage) => {
-                        const barColor =
-                          stage.kind === "won"
-                            ? "var(--uv-good)"
-                            : stage.kind === "lost"
-                              ? "var(--uv-critical)"
-                              : "var(--uv-accent)";
-                        const barH = Math.max(stage.count > 0 ? 12 : 4, Math.round((stage.count / pipeMax) * 68));
-                        return (
-                          <div
-                            key={`chart-${stage.id}`}
-                            className="uvStageCol"
-                            title={`${stage.name}: ${fmtInt(stage.count)} leads`}
-                          >
-                            <span className="uvStageColCount">{fmtInt(stage.count)}</span>
-                            <div className="uvStageColTrack">
-                              <span
-                                className="uvStageColFill"
-                                style={{ height: `${barH}px`, background: barColor }}
-                              />
-                            </div>
-                            <span className="uvStageColLabel">{stage.name}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <ul className="uvBarList uvBarListStatic">
+                  <ul className="uvBarList uvBarListStatic uvPipelineStages">
                     {pipeline.stages.map((stage) => {
                       const barColor =
                         stage.kind === "won"
