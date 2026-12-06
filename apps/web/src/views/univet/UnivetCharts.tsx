@@ -48,18 +48,104 @@ function ChartTooltip({ tip, containerWidth }: { tip: TooltipState | null; conta
   );
 }
 
-export function Sparkline({ values, label }: { values: number[]; label: string }) {
-  if (values.length < 2) return null;
-  const max = Math.max(...values);
-  const min = Math.min(...values);
+export interface SparklinePoint {
+  label: string;
+  value: number;
+  meta?: string;
+}
+
+export function Sparkline({
+  values,
+  points,
+  label,
+  format,
+}: {
+  values?: number[];
+  points?: SparklinePoint[];
+  label: string;
+  format?: (value: number) => string;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const series: SparklinePoint[] = useMemo(() => {
+    if (points && points.length >= 2) return points;
+    return (values ?? []).map((v, i) => ({ label: `#${i + 1}`, value: v }));
+  }, [points, values]);
+
+  if (series.length < 2) return null;
+  const nums = series.map((p) => p.value);
+  const max = Math.max(...nums);
+  const min = Math.min(...nums);
   const span = max - min || 1;
-  const points = values.map((v, i) => [(i / (values.length - 1)) * 100, 28 - ((v - min) / span) * 24] as const);
-  const line = points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`).join('');
+  const coords = series.map((p, i) => [(i / (series.length - 1)) * 100, 28 - ((p.value - min) / span) * 24] as const);
+  const line = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`).join('');
+  const activeIdx = hoverIdx !== null && hoverIdx >= 0 && hoverIdx < series.length ? hoverIdx : null;
+  const activePoint = activeIdx !== null ? series[activeIdx] : null;
+  const activeCoord = activeIdx !== null ? coords[activeIdx] : null;
+  const hasNamedPoints = Boolean(points && points.length >= 2);
+  const fmt = format ?? ((v: number) => v.toLocaleString('pt-BR'));
+
   return (
-    <svg className="uvSparkline" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={label}>
-      <path d={`${line}L100,32L0,32Z`} className="uvSparklineArea" />
-      <path d={line} className="uvSparklineLine" vectorEffect="non-scaling-stroke" />
-    </svg>
+    <div className="uvSparklineWrap">
+      <svg
+        className="uvSparkline"
+        viewBox="0 0 100 32"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={label}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <path d={`${line}L100,32L0,32Z`} className="uvSparklineArea" />
+        <path d={line} className="uvSparklineLine" vectorEffect="non-scaling-stroke" />
+        {activeCoord && (
+          <line
+            x1={activeCoord[0]}
+            x2={activeCoord[0]}
+            y1={0}
+            y2={32}
+            className="uvSparklineGuide"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {coords.map(([x], i) => {
+          const prevX = i === 0 ? 0 : (coords[i - 1][0] + x) / 2;
+          const nextX = i === coords.length - 1 ? 100 : (x + coords[i + 1][0]) / 2;
+          return (
+            <rect
+              key={`${series[i].label}-${i}`}
+              x={prevX}
+              y={0}
+              width={Math.max(0.5, nextX - prevX)}
+              height={32}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+            />
+          );
+        })}
+      </svg>
+      {activeCoord && (
+        <span
+          className="uvSparklineDot"
+          style={{ left: `${activeCoord[0]}%`, top: `${(activeCoord[1] / 32) * 100}%` }}
+          aria-hidden="true"
+        />
+      )}
+      {hasNamedPoints && (
+        <div className="uvSparklineMeta">
+          {activePoint ? (
+            <span className="uvSparklineHoverText">
+              <strong>{activePoint.label}</strong> · {fmt(activePoint.value)}
+              {activePoint.meta ? ` · ${activePoint.meta}` : ''}
+            </span>
+          ) : (
+            <>
+              <span>{series[0].label}</span>
+              <span>passe o mouse para detalhar</span>
+              <span>{series[series.length - 1].label}</span>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

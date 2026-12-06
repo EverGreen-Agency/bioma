@@ -11927,6 +11927,11 @@ export interface components {
              */
             likes: number;
             /**
+             * Post Timeline
+             * @default []
+             */
+            post_timeline: components["schemas"]["InstagramReachPoint"][];
+            /**
              * Posts Count
              * @default 0
              */
@@ -12054,6 +12059,20 @@ export interface components {
             thumbnail_url?: string | null;
             /** Transcript */
             transcript?: string | null;
+        };
+        /** InstagramReachPoint */
+        InstagramReachPoint: {
+            /** Caption */
+            caption?: string | null;
+            /** Date */
+            date: string;
+            /** Media Type */
+            media_type?: string | null;
+            /**
+             * Reach
+             * @default 0
+             */
+            reach: number;
         };
         /** IntegrationsStatusResponse */
         IntegrationsStatusResponse: {
@@ -12593,6 +12612,7 @@ export interface components {
              * @default todos
              */
             segment: string;
+            site_clarity?: components["schemas"]["SiteClaritySummary"] | null;
             /**
              * Stale After Days
              * @default 7
@@ -18902,6 +18922,173 @@ export interface components {
              * Format: uuid
              */
             workspace_id: string;
+        };
+        /** SiteClarityChannelItem */
+        SiteClarityChannelItem: {
+            /** Channel */
+            channel: string;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+        };
+        /** SiteClarityDeviceItem */
+        SiteClarityDeviceItem: {
+            /** Device */
+            device: string;
+            /** Engagement Active */
+            engagement_active?: number | null;
+            /** Quickback Pct */
+            quickback_pct?: number | null;
+            /** Scroll Depth */
+            scroll_depth?: number | null;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+        };
+        /** SiteClarityGeoItem */
+        SiteClarityGeoItem: {
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /** Platform */
+            platform: string;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /**
+             * Whatsapp Clicks
+             * @default 0
+             */
+            whatsapp_clicks: number;
+        };
+        /** SiteClarityOpportunityItem */
+        SiteClarityOpportunityItem: {
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /**
+             * Path
+             * @default /
+             */
+            path: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** SiteClarityPageItem */
+        SiteClarityPageItem: {
+            /** Dead Clicks Pct */
+            dead_clicks_pct?: number | null;
+            /** Engagement Active */
+            engagement_active?: number | null;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /** Path */
+            path: string;
+            /** Quickback Pct */
+            quickback_pct?: number | null;
+            /** Rage Clicks Pct */
+            rage_clicks_pct?: number | null;
+            /** Scroll Depth */
+            scroll_depth?: number | null;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /**
+             * Whatsapp Clicks
+             * @default 0
+             */
+            whatsapp_clicks: number;
+        };
+        /** SiteClaritySummary */
+        SiteClaritySummary: {
+            /**
+             * Captured Days
+             * @default 0
+             */
+            captured_days: number;
+            /**
+             * Channels
+             * @default []
+             */
+            channels: components["schemas"]["SiteClarityChannelItem"][];
+            /** Clarity Url */
+            clarity_url?: string | null;
+            /**
+             * Configured
+             * @default false
+             */
+            configured: boolean;
+            /**
+             * Devices
+             * @default []
+             */
+            devices: components["schemas"]["SiteClarityDeviceItem"][];
+            /** First Capture */
+            first_capture?: string | null;
+            /**
+             * Geo
+             * @default []
+             */
+            geo: components["schemas"]["SiteClarityGeoItem"][];
+            /** Last Capture */
+            last_capture?: string | null;
+            /**
+             * Opportunities
+             * @default []
+             */
+            opportunities: components["schemas"]["SiteClarityOpportunityItem"][];
+            /**
+             * Pages
+             * @default []
+             */
+            pages: components["schemas"]["SiteClarityPageItem"][];
+            totals?: components["schemas"]["SiteClarityTotals"];
+        };
+        /** SiteClarityTotals */
+        SiteClarityTotals: {
+            /** Dead Clicks Pct */
+            dead_clicks_pct?: number | null;
+            /** Engagement Active */
+            engagement_active?: number | null;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /** Quickback Pct */
+            quickback_pct?: number | null;
+            /** Rage Clicks Pct */
+            rage_clicks_pct?: number | null;
+            /** Scroll Depth */
+            scroll_depth?: number | null;
+            /**
+             * Sessions
+             * @default 0
+             */
+            sessions: number;
+            /**
+             * Whatsapp Clicks
+             * @default 0
+             */
+            whatsapp_clicks: number;
         };
         /** SocialDailyMetric */
         SocialDailyMetric: {

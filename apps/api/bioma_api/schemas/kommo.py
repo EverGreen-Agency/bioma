@@ -230,6 +230,13 @@ class InstagramPostItem(BaseModel):
     saved: int = 0
 
 
+class InstagramReachPoint(BaseModel):
+    date: str
+    reach: int = 0
+    caption: str | None = None
+    media_type: str | None = None
+
+
 class InstagramOrganicSummary(BaseModel):
     username: str | None = None
     followers_count: int | None = None
@@ -244,6 +251,7 @@ class InstagramOrganicSummary(BaseModel):
     saved: int = 0
     engagement_total: int = 0
     reach_series: list[int] = []
+    post_timeline: list[InstagramReachPoint] = []
     top_posts: list[InstagramPostItem] = []
 
 
@@ -339,6 +347,69 @@ class DashboardInsightItem(BaseModel):
     metric_label: str
 
 
+class SiteClarityTotals(BaseModel):
+    sessions: int = 0
+    scroll_depth: float | None = None
+    engagement_active: float | None = None
+    rage_clicks_pct: float | None = None
+    dead_clicks_pct: float | None = None
+    quickback_pct: float | None = None
+    whatsapp_clicks: int = 0
+    leads: int = 0
+
+
+class SiteClarityPageItem(BaseModel):
+    path: str
+    sessions: int = 0
+    scroll_depth: float | None = None
+    engagement_active: float | None = None
+    rage_clicks_pct: float | None = None
+    dead_clicks_pct: float | None = None
+    quickback_pct: float | None = None
+    whatsapp_clicks: int = 0
+    leads: int = 0
+
+
+class SiteClarityChannelItem(BaseModel):
+    channel: str
+    sessions: int = 0
+
+
+class SiteClarityDeviceItem(BaseModel):
+    device: str
+    sessions: int = 0
+    scroll_depth: float | None = None
+    engagement_active: float | None = None
+    quickback_pct: float | None = None
+
+
+class SiteClarityGeoItem(BaseModel):
+    platform: str
+    sessions: int = 0
+    whatsapp_clicks: int = 0
+    leads: int = 0
+
+
+class SiteClarityOpportunityItem(BaseModel):
+    path: str = "/"
+    kind: str = ""
+    text: str = ""
+
+
+class SiteClaritySummary(BaseModel):
+    configured: bool = False
+    captured_days: int = 0
+    first_capture: str | None = None
+    last_capture: str | None = None
+    clarity_url: str | None = None
+    totals: SiteClarityTotals = Field(default_factory=SiteClarityTotals)
+    pages: list[SiteClarityPageItem] = []
+    channels: list[SiteClarityChannelItem] = []
+    devices: list[SiteClarityDeviceItem] = []
+    geo: list[SiteClarityGeoItem] = []
+    opportunities: list[SiteClarityOpportunityItem] = []
+
+
 class KommoDashboard(BaseModel):
     period_days: int
     segment: str = "todos"
@@ -353,6 +424,7 @@ class KommoDashboard(BaseModel):
     reps: list[KommoRepSummary] = []
     nomus: NomusAnalyticsSummary | None = None
     media: MediaAnalyticsSummary | None = None
+    site_clarity: SiteClaritySummary | None = None
     channels: list[AcquisitionChannelItem] = []
     insights: list[DashboardInsightItem] = []
     # Toque usado para ligar lead -> campanha: "first_touch" (quem trouxe) ou "last_touch".

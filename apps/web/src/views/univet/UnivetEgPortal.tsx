@@ -164,6 +164,7 @@ export function UnivetEgPortal() {
   const [liveStream, setLiveStream] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+  const [showKommoActionsFor, setShowKommoActionsFor] = useState<number | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
   const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
@@ -852,6 +853,33 @@ export function UnivetEgPortal() {
             <span className="uvLatencyBadge">
               <Activity size={10} /> {lead.engine === "modelo" ? "Laya AI (ModernBERT)" : "Regras + DDD"}
             </span>
+            {!inDrawer && activeLeadIdx >= 0 && feedList.length > 1 && (
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <button
+                  type="button"
+                  className="uvBtnGhost"
+                  style={{ fontSize: 11, padding: "2px 8px" }}
+                  disabled={activeLeadIdx <= 0}
+                  onClick={() => goToRelativeLead(-1)}
+                  title="Lead anterior"
+                >
+                  <ChevronLeft size={13} /> Anterior
+                </button>
+                <span style={{ fontSize: 11, color: "var(--uv-text-3)", fontFamily: "monospace" }}>
+                  {activeLeadIdx + 1}/{feedList.length}
+                </span>
+                <button
+                  type="button"
+                  className="uvBtnGhost"
+                  style={{ fontSize: 11, padding: "2px 8px" }}
+                  disabled={activeLeadIdx + 1 >= feedList.length}
+                  onClick={() => goToRelativeLead(1)}
+                  title="Próximo lead"
+                >
+                  Próximo <ChevronRight size={13} />
+                </button>
+              </div>
+            )}
             {!inDrawer && (
               <button
                 type="button"
@@ -909,26 +937,49 @@ export function UnivetEgPortal() {
                 {lead.fields_written} campos sincronizados com a conta da Univet.
               </p>
             </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {hasNextLead && (
+                <button
+                  type="button"
+                  className="uvBtnSecondary"
+                  style={{ fontSize: 12, padding: "6px 12px" }}
+                  onClick={() => goToRelativeLead(1)}
+                  title="Avançar para o próximo lead da fila"
+                >
+                  Próximo lead <ArrowRight size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 className="uvBtnGhost"
-                disabled={busy !== null}
-                onClick={() => handleApplyLead(lead.lead_id, false)}
-                title="Reenvia as decisões para o Kommo caso queira sincronizar novamente"
+                style={{ fontSize: 11, color: "var(--uv-text-3)" }}
+                onClick={() => setShowKommoActionsFor((cur) => (cur === lead.lead_id ? null : lead.lead_id))}
               >
-                <RefreshCw size={12} /> {busy === "apply_lead" ? "Enviando..." : "Reenviar ao Kommo"}
+                {showKommoActionsFor === lead.lead_id ? "Ocultar opções" : "Opções do Kommo"}
               </button>
-              <button
-                type="button"
-                className="uvBtnGhost"
-                style={{ color: "var(--uv-critical)", borderColor: "rgba(239, 68, 68, 0.3)" }}
-                disabled={busy !== null}
-                onClick={() => handleClearLead(lead.lead_id)}
-                title="Limpa e apaga os campos deste lead no Kommo CRM (volta para vazio)"
-              >
-                <Trash2 size={12} /> {busy === "clear_lead" ? "Limpando..." : "Limpar no Kommo"}
-              </button>
+              {showKommoActionsFor === lead.lead_id && (
+                <>
+                  <button
+                    type="button"
+                    className="uvBtnGhost"
+                    disabled={busy !== null}
+                    onClick={() => handleApplyLead(lead.lead_id, false)}
+                    title="Reenvia as decisões para o Kommo caso queira sincronizar novamente"
+                  >
+                    <RefreshCw size={12} /> {busy === "apply_lead" ? "Enviando..." : "Reenviar ao Kommo"}
+                  </button>
+                  <button
+                    type="button"
+                    className="uvBtnGhost"
+                    style={{ color: "var(--uv-critical)", borderColor: "rgba(239, 68, 68, 0.3)" }}
+                    disabled={busy !== null}
+                    onClick={() => handleClearLead(lead.lead_id)}
+                    title="Limpa e apaga os campos deste lead no Kommo CRM (volta para vazio)"
+                  >
+                    <Trash2 size={12} /> {busy === "clear_lead" ? "Limpando..." : "Limpar no Kommo"}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         ) : lead.status === "aguardando_cliente" ? (
