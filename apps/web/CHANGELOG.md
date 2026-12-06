@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.17.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.16.0...bioma-web-v1.17.0) (2026-12-06)
+
+
+### Features
+
+* **univet:** clarity in BI, rail nav, hd creative covers, lead nav and gemini AQ ([9f6afbe](https://github.com/EverGreen-Agency/bioma/commit/9f6afbee8c22a986ec03a4faa8fe032bd23f01bf))
+* **univet:** clarity in BI, rail nav, hd creative covers, lead nav and gemini AQ ([f6a291e](https://github.com/EverGreen-Agency/bioma/commit/f6a291ec5eb9ba908f58211eb33c66b93f72922c))
+
+
+### Bug Fixes
+
+* **web:** unify horizontal bars in funnel stages and fix InlineBar ([7d33ff8](https://github.com/EverGreen-Agency/bioma/commit/7d33ff876f73b2c7ce5c0925f99365b4652844ea))
+* **web:** unify horizontal bars in funnel stages and fix InlineBar ([cf13808](https://github.com/EverGreen-Agency/bioma/commit/cf138083761172dc409ed2e0149062476f873799))
+
 ## [1.16.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.15.0...bioma-web-v1.16.0) (2026-12-05)
 
 
