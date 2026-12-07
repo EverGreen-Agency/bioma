@@ -39,6 +39,7 @@ TARGET_FIELDS: dict[str, str] = {
     "tipo_comprador": "O cliente comprará como Pessoa Física (PF) ou Pessoa Jurídica (PJ)?",
     "origem": "Por onde o cliente disse que conheceu ou chegou até a empresa?",
     "uf": "Em qual estado brasileiro o cliente está?",
+    "representante": "Para qual representante comercial ou região este lead foi encaminhado?",
 }
 
 # Campos cadastrais/livres distribuídos entre Lead, Contato e Empresa no Kommo CRM.
@@ -880,8 +881,8 @@ def build_questions(specs: list[FieldSpec]) -> dict[str, dict[str, Any]]:
     """Perguntas no formato TypeSafe (`/v1/systemone`): uma escolha por campo."""
     questions = {}
     for spec in specs:
-        if spec.key == "uf":
-            continue  # estado vem do texto/DDD; 27 opções também estouram o orçamento do Laya
+        if spec.key in ("uf", "representante"):
+            continue  # estado e representante vêm de regras determinísticas (DDD/telefones/texto)
         criteria = {option: f"O cliente procura ou solicitou: {option}" for option in spec.options}
         criteria[UNDECIDED] = "O cliente não deixou isso claro na conversa, não mencionou ou a demanda não é essa"
         instructions = (
@@ -1006,6 +1007,45 @@ def payload_for_kommo(decisions: dict[str, dict[str, Any]], specs: list[FieldSpe
             continue
         payload.append({"field_id": spec.field_id, "values": enum_items})
     return payload
+
+
+def classify_representative_from_transcript(
+    transcript: str | None,
+    specs: list[FieldSpec],
+    current_stage: "StageInfo | None" = None,
+    stage_targets: "list[StageInfo] | None" = None,
+) -> dict[str, dict[str, Any]]:
+    """Identifica representante encaminhado na conversa e sugere campo + etapa 06 Representante."""
+    from bioma_api.univet_representatives import (
+        extract_representative_from_transcript,
+        match_kommo_rep_option,
+    )
+
+    hit = extract_representative_from_transcript(transcript)
+    if not hit:
+        return {}
+
+    rep, conf, detail = hit
+    decisions: dict[str, dict[str, Any]] = {}
+    rep_spec = next((spec for spec in specs if spec.key == "representante"), None)
+    if rep_spec:
+        option = match_kommo_rep_option(rep, rep_spec.options)
+        if option:
+            decisions["representante"] = {"values": [option], "confidence": conf, "source": "regra"}
+
+    # Quando a equipe literalmente enviou o WhatsApp de um representante na conversa,
+    # sugere avançar para 06_representante se o estágio atual permitir.
+    if conf >= 0.99 and current_stage and stage_targets and current_stage.code != "05_pos_venda":
+        rep_stage = next((t for t in stage_targets if t.code == "06_representante"), None)
+        if rep_stage:
+            decisions[STAGE_FIELD_KEY] = {
+                "values": [rep_stage.name],
+                "confidence": 0.96,
+                "source": "regra",
+                "from_stage": current_stage.name,
+                "reason": f"Encaminhamento via {detail} -> {rep['name']} ({rep['nomus_vendor']}).",
+            }
+    return decisions
 
 
 # --- Classificação de Transição de Etapas (dentro do mesmo funil) -------------

@@ -884,6 +884,59 @@ def test_classification_results_orders_by_kommo_arrival_and_filters_status(monke
     assert [r["lead_id"] for r in waiting["results"]] == [400]
 
 
+def test_representante_seed_classifier_and_two_tag_scanner():
+    from bioma_api.lead_classifier import FieldSpec, StageInfo, classify_representative_from_transcript
+    from bioma_api.services import kommo_portal
+    from bioma_api.univet_internal_contacts import is_internal_lead
+
+    specs = [
+        FieldSpec(
+            key="representante",
+            field_id=77,
+            name="Regiao/Representante Indicado",
+            multiple=False,
+            options={"São Paulo - DVDENT": 701, "MG - Kau DK": 702, "SP - Lucas Portela": 703},
+        )
+    ]
+    current_stage = StageInfo(status_id=3, pipeline_id=1, name="03 Clientes em dúvida", code="03_duvida", sort=3)
+    targets = [
+        StageInfo(status_id=6, pipeline_id=1, name="06 Representante", code="06_representante", sort=6),
+    ]
+
+    transcript = "Cliente: Quero atendimento em BH.\nAtendente: Vou passar o WhatsApp do Kau: +55 31 99109-5280."
+    rep_dec = classify_representative_from_transcript(transcript, specs, current_stage=current_stage, stage_targets=targets)
+    assert rep_dec["representante"]["values"] == ["MG - Kau DK"]
+    assert rep_dec["representante"]["source"] == "regra"
+    assert rep_dec["etapa"]["values"] == ["06 Representante"]
+
+    # Lucas Portela é representante externo: lead direto dele é excluído dos KPIs de cliente
+    assert is_internal_lead({"phones": ["+55 11 94146-2995"], "tags": []}) is True
+    # Lead de cliente que apenas cita representante NÃO é excluído
+    assert is_internal_lead({"phones": ["+55 31 99888-0001"], "tags": []}) is False
+
+    class FakeRepScanApi:
+        def request(self, method: str, path: str, **_kw):
+            if path == "/api/v4/contacts":
+                return {
+                    "_embedded": {
+                        "contacts": [
+                            {"id": 11, "name": "Lucas Portela", "custom_fields_values": [{"field_code": "PHONE", "values": [{"value": "+55 11 94146-2995"}]}], "_embedded": {"tags": [], "leads": []}},
+                            {"id": 12, "name": "Mayara", "custom_fields_values": [{"field_code": "PHONE", "values": [{"value": "+55 11 91429-3601"}]}], "_embedded": {"tags": [], "leads": []}},
+                        ]
+                    },
+                    "_links": {},
+                }
+            return {"_embedded": {"leads": []}, "_links": {}}
+
+    scan = kommo_portal._collect_internal_contacts(FakeRepScanApi(), custom_contacts=[])
+    by_id = {m["contact_id"]: m for m in scan["matches"]}
+    assert by_id[11]["contact_type"] == "representative"
+    assert by_id[11]["expected_tag"] == "UNIVET_REPRESENTANTE"
+    assert by_id[12]["contact_type"] == "internal"
+    assert by_id[12]["expected_tag"] == "UNIVET_INTERNO"
+
+
+
 
 
 

@@ -32,7 +32,7 @@ import httpx
 from fastapi import HTTPException, status
 from psycopg.types.json import Jsonb
 
-from bioma_api import kommo_insights, lead_classifier, univet_internal_contacts
+from bioma_api import kommo_insights, lead_classifier, univet_internal_contacts, univet_representatives
 from bioma_api.config import get_settings
 from bioma_api.crypto import decrypt_secret, encrypt_secret, require_encryption_configured
 from bioma_api.db import connect
@@ -1536,9 +1536,14 @@ def _classify_lead(
         stages_by_pipeline = {}
     _pid, pipeline_stages, current_stage = _resolve_lead_stage(lead, stages_by_pipeline)
     stage_targets = lead_classifier.allowed_stage_targets(current_stage, pipeline_stages)
+    rep_decisions = lead_classifier.classify_representative_from_transcript(
+        transcript, specs, current_stage=current_stage, stage_targets=stage_targets
+    )
+    if "representante" in rep_decisions:
+        decisions["representante"] = rep_decisions["representante"]
 
     # O modelo Laya só é consultado se houver sinal real do cliente (evita contaminação por PDFs/boas-vindas do atendente)
-    if settings.decision_model_api_key and transcript and has_signal:
+    if settings.decision_model_api_key and transcript and (has_signal or bool(rep_decisions)):
         questions = lead_classifier.build_questions(specs)
         if current_stage and stage_targets:
             questions[lead_classifier.STAGE_FIELD_KEY] = lead_classifier.build_stage_question(current_stage, stage_targets)
@@ -1565,6 +1570,13 @@ def _classify_lead(
         except httpx.HTTPError as exc:
             model_error = exc.response.text[:160] if isinstance(exc, httpx.HTTPStatusError) else str(exc)[:160]
 
+    # Se a equipe literalmente passou o telefone do representante e o estágio ainda não foi definido pelo modelo, aplica 06_representante
+    if (
+        lead_classifier.STAGE_FIELD_KEY in rep_decisions
+        and lead_classifier.STAGE_FIELD_KEY not in decisions
+    ):
+        decisions[lead_classifier.STAGE_FIELD_KEY] = rep_decisions[lead_classifier.STAGE_FIELD_KEY]
+
     # Mescla decisões cadastrais (regra determinística Módulo 11 tem precedência para PF/PJ sobre LLM)
     for pkey, pdec in profile_decisions.items():
         if pkey == "tipo_comprador":
@@ -1573,8 +1585,8 @@ def _classify_lead(
         elif pkey not in decisions:
             decisions[pkey] = pdec
 
-    # Se havia documentos/dados cadastrais mesmo com poucas palavras, promove sinal suficiente para sugerir
-    if not has_signal and profile_decisions:
+    # Se havia documentos/dados cadastrais ou encaminhamento de representante mesmo com poucas palavras, promove sinal suficiente
+    if not has_signal and (profile_decisions or rep_decisions):
         has_signal = True
 
     if write:
@@ -3801,13 +3813,45 @@ def _collect_internal_contacts(
             contacts_by_id[cid] = contact
             phones = _extract_phones(contact)
             sheet_match = univet_internal_contacts.match_internal_contact(phones, extra_contacts=custom_contacts)
+            rep_match = (
+                None if sheet_match else univet_representatives.match_representative_contact(phones)
+            )
             existing_tags = _extract_tags(contact)
             has_internal_tag = any(
                 t.lower() == univet_internal_contacts.INTERNAL_TAG_NAME.lower() for t in existing_tags
             )
+            has_rep_tag = any(
+                univet_representatives.is_representative_tag_name(t) for t in existing_tags
+            )
             has_excluded = univet_internal_contacts.has_excluded_tag(existing_tags)
-            if not sheet_match and not has_excluded:
+            if not sheet_match and not rep_match and not has_excluded:
                 continue
+
+            if rep_match:
+                contact_type = "representative"
+                expected_tag = univet_representatives.REPRESENTATIVE_TAG_NAME
+                origin_label = f"Representante · {rep_match['name']} ({rep_match['nomus_vendor']})"
+                contact_has_tag = has_rep_tag or has_internal_tag
+                fallback_phone = rep_match["phone"]
+            elif sheet_match:
+                contact_type = "internal"
+                expected_tag = univet_internal_contacts.INTERNAL_TAG_NAME
+                origin_label = sheet_match["name"]
+                contact_has_tag = has_internal_tag
+                fallback_phone = sheet_match["phone"]
+            else:
+                contact_type = "representative" if has_rep_tag else "internal"
+                expected_tag = (
+                    univet_representatives.REPRESENTATIVE_TAG_NAME
+                    if has_rep_tag
+                    else univet_internal_contacts.INTERNAL_TAG_NAME
+                )
+                excluded_tags = [t for t in existing_tags if univet_internal_contacts.is_excluded_tag_name(t)]
+                origin_label = (
+                    f"Tag no contato ({', '.join(excluded_tags) or expected_tag})"
+                )
+                contact_has_tag = has_internal_tag or has_rep_tag or has_excluded
+                fallback_phone = None
 
             lead_ids = [
                 int(l["id"])
@@ -3815,21 +3859,17 @@ def _collect_internal_contacts(
                 if isinstance(l, dict) and l.get("id")
             ]
             all_lead_ids.extend(lead_ids)
-            excluded_tags = [t for t in existing_tags if univet_internal_contacts.is_excluded_tag_name(t)]
             matched_by_contact[cid] = {
                 "contact_id": cid,
                 "kommo_name": contact.get("name") or "Sem nome",
-                "sheet_name": (
-                    sheet_match["name"]
-                    if sheet_match
-                    else f"Tag no contato ({', '.join(excluded_tags) or univet_internal_contacts.INTERNAL_TAG_NAME})"
-                ),
+                "sheet_name": origin_label,
+                "contact_type": contact_type,
+                "expected_tag": expected_tag,
                 "phone_masked": univet_internal_contacts.mask_phone(
-                    phones[0] if phones else (sheet_match["phone"] if sheet_match else None)
+                    phones[0] if phones else fallback_phone
                 ),
                 "existing_tags": existing_tags,
-                # Contatos encontrados apenas por tag TESTE*/UNIVET_INTERNO não precisam receber UNIVET_INTERNO se já têm tag excluída
-                "has_tag": has_internal_tag or (not sheet_match and has_excluded),
+                "has_tag": contact_has_tag,
                 "lead_ids": lead_ids,
             }
         if not (res.get("_links") or {}).get("next"):
@@ -3869,10 +3909,17 @@ def _collect_internal_contacts(
                 contact = contacts_by_id.get(cid) or {}
                 phones = _extract_phones(contact) if contact else []
                 existing_tags = _extract_tags(contact) if contact else []
+                has_rep = any(univet_representatives.is_representative_tag_name(t) for t in excluded_l_tags)
                 matched_by_contact[cid] = {
                     "contact_id": cid,
                     "kommo_name": contact.get("name") or lead.get("name") or f"Contato #{cid}",
                     "sheet_name": f"Tag no lead ({', '.join(excluded_l_tags)})",
+                    "contact_type": "representative" if has_rep else "internal",
+                    "expected_tag": (
+                        univet_representatives.REPRESENTATIVE_TAG_NAME
+                        if has_rep
+                        else univet_internal_contacts.INTERNAL_TAG_NAME
+                    ),
                     "phone_masked": univet_internal_contacts.mask_phone(phones[0] if phones else None),
                     "existing_tags": existing_tags,
                     "has_tag": True,
@@ -3901,6 +3948,16 @@ def _collect_internal_contacts(
                 "contact_id": -lid,
                 "kommo_name": lead.get("name") or f"Lead #{lid}",
                 "sheet_name": f"Lead sem contato ({', '.join(item['excluded'])})",
+                "contact_type": (
+                    "representative"
+                    if any(univet_representatives.is_representative_tag_name(t) for t in item["excluded"])
+                    else "internal"
+                ),
+                "expected_tag": (
+                    univet_representatives.REPRESENTATIVE_TAG_NAME
+                    if any(univet_representatives.is_representative_tag_name(t) for t in item["excluded"])
+                    else univet_internal_contacts.INTERNAL_TAG_NAME
+                ),
                 "phone_masked": "—",
                 "existing_tags": [],
                 "has_tag": True,
@@ -3919,7 +3976,11 @@ def _collect_internal_contacts(
         leads_missing_total += len(missing_lids)
         matches.append({**item, "leads_missing_tag_ids": missing_lids})
 
-    total_list_size = len(univet_internal_contacts.UNIVET_INTERNAL_CONTACTS) + len(custom_contacts or [])
+    total_list_size = (
+        len(univet_internal_contacts.UNIVET_INTERNAL_CONTACTS)
+        + len(univet_representatives.UNIVET_REPRESENTATIVES)
+        + len(custom_contacts or [])
+    )
     return {
         "internal_list_size": total_list_size,
         "contacts_scanned": contacts_scanned,
@@ -3963,6 +4024,8 @@ def scan_internal_contacts(slug: str, extra_contacts: list[dict[str, str]] | Non
                 "contact_id": m["contact_id"],
                 "kommo_name": m["kommo_name"],
                 "sheet_name": m["sheet_name"],
+                "contact_type": m.get("contact_type", "internal"),
+                "expected_tag": m.get("expected_tag", univet_internal_contacts.INTERNAL_TAG_NAME),
                 "phone_masked": m["phone_masked"],
                 "has_tag": m["has_tag"],
                 "lead_ids": m["lead_ids"],
@@ -4005,7 +4068,10 @@ def apply_internal_tags(
         contacts_payload = [
             {
                 "id": m["contact_id"],
-                "_embedded": {"tags": [{"name": t} for t in m["existing_tags"]] + [{"name": tag_name}]},
+                "_embedded": {
+                    "tags": [{"name": t} for t in m["existing_tags"]]
+                    + [{"name": m.get("expected_tag") or tag_name}]
+                },
             }
             for m in target_matches
             if not m["has_tag"] and int(m["contact_id"]) > 0
@@ -4019,13 +4085,19 @@ def apply_internal_tags(
                 errors.append(f"Contatos: {str(exc)[:140]}")
 
         lead_tags_by_id = scan["lead_tags_by_id"]
-        pending_lids = list(
-            dict.fromkeys(lid for m in target_matches for lid in m["leads_missing_tag_ids"])
-        )
+        lead_expected_tag: dict[int, str] = {}
+        for m in target_matches:
+            t_name = m.get("expected_tag") or tag_name
+            for lid in m["leads_missing_tag_ids"]:
+                lead_expected_tag.setdefault(lid, t_name)
+        pending_lids = list(lead_expected_tag.keys())
         leads_payload = [
             {
                 "id": lid,
-                "_embedded": {"tags": [{"name": t} for t in lead_tags_by_id.get(lid, [])] + [{"name": tag_name}]},
+                "_embedded": {
+                    "tags": [{"name": t} for t in lead_tags_by_id.get(lid, [])]
+                    + [{"name": lead_expected_tag[lid]}]
+                },
             }
             for lid in pending_lids
         ]

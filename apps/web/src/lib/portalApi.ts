@@ -336,6 +336,8 @@ export type EgInternalContactMatch = {
   contact_id: number;
   kommo_name: string;
   sheet_name: string;
+  contact_type?: "internal" | "representative";
+  expected_tag?: string;
   phone_masked: string;
   has_tag: boolean;
   lead_ids: number[];

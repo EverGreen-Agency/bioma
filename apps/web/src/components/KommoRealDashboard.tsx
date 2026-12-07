@@ -449,6 +449,33 @@ function normalizeRepKey(name: string) {
   return name.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
 }
 
+const CANONICAL_REP_GROUPS: [string, string[]][] = [
+  ["dvdent", ["dvdent", "dv dent", "edicarlos", "vitor guerino", "vanessa"]],
+  ["w de faria rj", ["w de faria", "faria", "william", "roberta costa"]],
+  ["federal doctor", ["federal doctor", "federal", "anderson rodor", "lucas rodor", "rodor"]],
+  ["odontosul rs", ["odontosul", "doctor sul", "sulivan", "sandro jorge", "sandro", "renata"]],
+  ["kau - dk representacoes ltda", ["kau", "dk", "carol lamego"]],
+  ["somar recife", ["somar recife", "somar", "elis"]],
+  ["vigor odonto", ["vigor odonto", "vigor", "claudecio"]],
+  ["doctor master cuiaba", ["doctor master", "milton"]],
+  ["lucas portela", ["lucas portela", "portela"]],
+  ["bruno loupes", ["bruno loupes", "bruno lupas"]],
+  ["mayara galhardo", ["mayara galhardo", "mayara"]],
+];
+
+function canonicalRepGroupKey(name: string) {
+  const norm = normalizeRepKey(name);
+  if (!norm) return norm;
+  if (norm.includes("congresso")) return norm;
+  for (const [group, aliases] of CANONICAL_REP_GROUPS) {
+    if (norm.includes(group)) return group;
+    if (aliases.some((a) => new RegExp(`(?<![a-z0-9])${a}(?![a-z0-9])`).test(norm))) {
+      return group;
+    }
+  }
+  return norm;
+}
+
 export function KommoDashboardBody({
   data,
   subdomain,
@@ -571,12 +598,27 @@ export function KommoDashboardBody({
         wonCrm: number;
         staleOpen: number;
         orders: number;
+        conciliatedOrders: number;
+        conciliatedRevenue: number;
+        directOrders: number;
         revenue: number;
         color: string;
       }
     >();
     data.reps.forEach((rep, idx) => {
-      const k = normalizeRepKey(rep.label);
+      const k = canonicalRepGroupKey(rep.label);
+      const existing = byKey.get(k);
+      if (existing) {
+        existing.leads += rep.leads;
+        existing.open += rep.open;
+        existing.wonCrm += rep.won;
+        existing.staleOpen += rep.stale_open;
+        for (const u of rep.ufs) {
+          const code = toUfCode(u.label) ?? u.label;
+          if (!existing.ufs.includes(code)) existing.ufs.push(code);
+        }
+        return;
+      }
       byKey.set(k, {
         name: rep.label,
         territory: rep.ufs.slice(0, 3).map((u) => toUfCode(u.label) ?? u.label).join(", ") || "Carteira CRM",
@@ -586,13 +628,16 @@ export function KommoDashboardBody({
         wonCrm: rep.won,
         staleOpen: rep.stale_open,
         orders: 0,
+        conciliatedOrders: 0,
+        conciliatedRevenue: 0,
+        directOrders: 0,
         revenue: 0,
         color: TERRITORY_COLORS[idx % TERRITORY_COLORS.length],
       });
     });
 
     (nomus?.reps ?? []).forEach((nr, idx) => {
-      const k = normalizeRepKey(nr.label);
+      const k = canonicalRepGroupKey(nr.label);
       const matchKey =
         byKey.has(k)
           ? k
@@ -600,6 +645,9 @@ export function KommoDashboardBody({
       if (matchKey) {
         const entry = byKey.get(matchKey)!;
         entry.orders += nr.pedidos;
+        entry.conciliatedOrders += nr.conciliated_pedidos ?? 0;
+        entry.conciliatedRevenue += nr.conciliated_faturamento ?? 0;
+        entry.directOrders += nr.direct_pedidos ?? 0;
         entry.revenue += nr.faturamento;
         if (nr.territorio && entry.territory === "Carteira CRM") entry.territory = nr.territorio;
       } else {
@@ -612,6 +660,9 @@ export function KommoDashboardBody({
           wonCrm: 0,
           staleOpen: 0,
           orders: nr.pedidos,
+          conciliatedOrders: nr.conciliated_pedidos ?? 0,
+          conciliatedRevenue: nr.conciliated_faturamento ?? 0,
+          directOrders: nr.direct_pedidos ?? 0,
           revenue: nr.faturamento,
           color: TERRITORY_COLORS[(data.reps.length + idx) % TERRITORY_COLORS.length],
         });
@@ -1150,7 +1201,12 @@ export function KommoDashboardBody({
                       <span className="uvCellSub">{rep.territory}</span>
                     </td>
                     <td className="uvNum">{fmtInt(rep.leads)}</td>
-                    <td className="uvNum">{fmtInt(rep.orders)}</td>
+                    <td className="uvNum" title={rep.orders > 0 ? `${fmtInt(rep.conciliatedOrders)} conciliados com CRM · ${fmtInt(rep.directOrders)} diretos` : undefined}>
+                      {fmtInt(rep.orders)}
+                      {rep.conciliatedOrders > 0 && (
+                        <span className="uvCellSub">{fmtInt(rep.conciliatedOrders)} CRM</span>
+                      )}
+                    </td>
                     <td className="uvNum"><strong>{rep.revenue > 0 ? fmtBRL(rep.revenue) : "n/d"}</strong></td>
                     <td className="uvNum">{conv != null ? fmtPct(conv) : "n/d"}</td>
                     <td className="uvNum">
