@@ -2848,7 +2848,7 @@ button.uvBarListRow:hover {
   inset: 0;
   background: rgba(5, 8, 12, 0.58);
   backdrop-filter: blur(2px);
-  z-index: 90;
+  z-index: 200;
   display: flex;
   justify-content: flex-end;
 }

@@ -51153,6 +51153,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "status_filter",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "pending",
+                "gravado",
+                "waiting"
+              ],
+              "title": "Status Filter",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
