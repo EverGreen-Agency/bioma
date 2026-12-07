@@ -257,3 +257,43 @@ def test_nomus_reconcilia_razao_social_via_hash_e_ignora_lead_interno():
     assert method == "nome_territorio"
 
 
+def test_reconcile_desempata_por_representante_e_expoe_conciliados_por_rep():
+    leads = [
+        {"id": 801, "status_id": 142, "created_at": 1700000000, "dims": {"uf": ["MG"], "representante": ["Odontosul"]}, "utm": {"source": "meta"}},
+        {"id": 802, "status_id": 142, "created_at": 1699900000, "dims": {"uf": ["MG"], "representante": ["Kau / MG"]}, "utm": {"source": "google"}},
+    ]
+    indices = index_kommo_leads(leads)
+    st, lid, origem, method = reconcile_order_with_kommo(
+        client={"nome": "Cliente MG", "uf": "MG"},
+        indices=indices,
+        order_ts=1700500000,
+        order_val=12000.0,
+        vendedor_nome="KAU - DK REPRESENTACOES LTDA",
+    )
+    assert st == "conciliado"
+    assert lid == 802
+    assert method == "territorio_temporal"
+    assert "Google Ads" in origem
+
+    mock_data = {
+        "pedidos": [
+            {"id": 10, "codigoPedido": "PD 10", "valorTotal": "10.000,00", "idPessoaCliente": 1, "idPessoaVendedor": 200, "dataEmissao": "10/11/2026 10:00:00", "itensPedido": []},
+            {"id": 11, "codigoPedido": "PD 11", "valorTotal": "4.000,00", "idPessoaCliente": 2, "idPessoaVendedor": 200, "dataEmissao": "10/11/2026 11:00:00", "itensPedido": []},
+        ],
+        "representantes": [{"id": 200, "nome": "KAU - DK REPRESENTACOES LTDA"}],
+        "vendedores": [],
+        "clients_cache": {
+            1: {"id": 1, "nome": "Dra. Ana", "uf": "MG", "cpf": "52998224725"},
+            2: {"id": 2, "nome": "Balcao MG", "uf": "SP"},
+        },
+    }
+    with patch("bioma_api.services.nomus_service.get_cached_nomus_data", return_value=mock_data):
+        res = compute_nomus_analytics(days=0, leads=[{"id": 901, "documents": ["52998224725"], "utm": {}, "created_at": 1700000000}])
+        rep = res["reps"][0]
+        assert rep["pedidos"] == 2
+        assert rep["conciliated_pedidos"] == 1
+        assert rep["direct_pedidos"] == 1
+        assert rep["conciliated_faturamento"] == 10000.0
+
+
+

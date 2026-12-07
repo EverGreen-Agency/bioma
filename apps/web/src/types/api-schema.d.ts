@@ -14041,6 +14041,21 @@ export interface components {
         };
         /** NomusRepSales */
         NomusRepSales: {
+            /**
+             * Conciliated Faturamento
+             * @default 0
+             */
+            conciliated_faturamento: number;
+            /**
+             * Conciliated Pedidos
+             * @default 0
+             */
+            conciliated_pedidos: number;
+            /**
+             * Direct Pedidos
+             * @default 0
+             */
+            direct_pedidos: number;
             /** Faturamento */
             faturamento: number;
             /** Label */

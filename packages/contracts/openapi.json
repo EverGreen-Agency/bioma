@@ -16513,6 +16513,21 @@
       },
       "NomusRepSales": {
         "properties": {
+          "conciliated_faturamento": {
+            "default": 0.0,
+            "title": "Conciliated Faturamento",
+            "type": "number"
+          },
+          "conciliated_pedidos": {
+            "default": 0,
+            "title": "Conciliated Pedidos",
+            "type": "integer"
+          },
+          "direct_pedidos": {
+            "default": 0,
+            "title": "Direct Pedidos",
+            "type": "integer"
+          },
           "faturamento": {
             "title": "Faturamento",
             "type": "number"

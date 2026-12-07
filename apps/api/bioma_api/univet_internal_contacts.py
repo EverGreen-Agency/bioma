@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 INTERNAL_TAG_NAME = "UNIVET_INTERNO"
-EXCLUDED_TAG_NAMES = {"univet_interno", "teste_eg", "teste_maia", "teste"}
+EXCLUDED_TAG_NAMES = {"univet_interno", "univet_representante", "teste_eg", "teste_maia", "teste"}
 _EXCLUDED_TAG_PREFIXES = ("teste_", "teste-", "teste ")
 
 UNIVET_INTERNAL_CONTACTS: list[dict[str, str]] = [
@@ -123,10 +123,15 @@ def has_excluded_tag(tags: list[str] | None) -> bool:
 
 
 def is_internal_lead(lead: dict[str, Any], extra_contacts: list[dict[str, str]] | None = None) -> bool:
-    """Identifica leads internos ou de teste que não devem poluir KPIs do BI."""
+    """Identifica leads internos, de teste ou de contato direto de representante para não poluir KPIs do BI."""
     if has_excluded_tag(lead.get("tags")):
         return True
-    return match_internal_contact(lead.get("phones"), extra_contacts=extra_contacts) is not None
+    phones = lead.get("phones")
+    if match_internal_contact(phones, extra_contacts=extra_contacts) is not None:
+        return True
+    from bioma_api.univet_representatives import match_representative_contact
+
+    return match_representative_contact(phones) is not None
 
 
 def mask_phone(raw: str | None) -> str:

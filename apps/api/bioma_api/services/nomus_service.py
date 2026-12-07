@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bioma_api.univet_internal_contacts import is_internal_lead
+from bioma_api.univet_representatives import canonical_nomus_vendor_for_label
 
 from bioma_api.integrations.nomus import (
     NomusClient,
@@ -164,18 +165,30 @@ def get_nomus_status() -> dict[str, Any]:
 _REPRESENTANTE_TERRITORIOS: dict[str, str] = {
     "bruno": "São Paulo - SP (Univet)",
     "mayara": "São Paulo - SP (Univet)",
+    "lucas portela": "São Paulo - SP (Lucas Portela)",
     "dvdent": "São Paulo - SP (DVDENT / Edicarlos)",
-    "edicarlos": "São Paulo - SP (DVDENT)",
-    "vitor": "São Paulo - SP (DVDENT)",
+    "edicarlos": "São Paulo - SP (DVDENT / Edicarlos)",
+    "vitor": "São Paulo - SP (DVDENT / Edicarlos)",
+    "vanessa": "São Paulo - SP (DVDENT / Edicarlos)",
     "faria": "Rio de Janeiro – RJ (W de Faria)",
+    "william": "Rio de Janeiro – RJ (W de Faria)",
+    "roberta": "Rio de Janeiro – RJ (W de Faria)",
     "federal": "Brasília – DF / Goiânia – GO (Federal Doctor)",
+    "rodor": "Brasília – DF / Goiânia – GO (Federal Doctor)",
     "master": "Cuiabá – MT (Doctor Master)",
+    "milton": "Cuiabá – MT (Doctor Master)",
     "dk": "Belo Horizonte – MG (Kau - Dk)",
     "kau": "Belo Horizonte – MG (Kau - Dk)",
+    "carol lamego": "Belo Horizonte – MG (Kau - Dk)",
     "somar": "Recife – PE (Somar Recife)",
+    "elis": "Recife – PE (Somar Recife)",
     "vigor": "Fortaleza – CE / Mossoró – RN (Vigor Odonto)",
+    "claudecio": "Fortaleza – CE / Mossoró – RN (Vigor Odonto)",
     "odontosul": "RS / SC (Odontosul)",
-    "doctor sul": "Criciúma – SC (Doctor Sul / Odontosul)",
+    "doctor sul": "RS / SC (Odontosul)",
+    "sulivan": "RS / SC (Odontosul)",
+    "sandro": "RS / SC (Odontosul)",
+    "renata": "RS / SC (Odontosul)",
 }
 
 
@@ -376,6 +389,7 @@ def reconcile_order_with_kommo(
     order_ts: float | None,
     assigned_lead_ids: set[int] | None = None,
     order_val: float = 0.0,
+    vendedor_nome: str = "",
 ) -> tuple[str, int | None, str, str]:
     """Executa a cascata de conciliação determinística entre o cliente do ERP e os leads do Kommo.
 
@@ -400,6 +414,13 @@ def reconcile_order_with_kommo(
     cli_email = normalize_email_address(client.get("email"))
     cli_nome = normalize_client_name(client.get("nome") or client.get("razaoSocial"))
     cli_uf = (client.get("uf") or "").strip().upper()
+    order_vendor_key = canonical_nomus_vendor_for_label(vendedor_nome)
+
+    def _lead_matches_order_vendor(lead: dict[str, Any]) -> bool:
+        if not order_vendor_key:
+            return False
+        rep_vals = (lead.get("dims") or {}).get("representante") or []
+        return any(canonical_nomus_vendor_for_label(rv) == order_vendor_key for rv in rep_vals)
 
     # Tier 1: Match por Documento
     if cli_cpf and cli_cpf in by_doc:
@@ -436,7 +457,7 @@ def reconcile_order_with_kommo(
                 if (lkey, cli_uf) in by_name_uf:
                     candidates = [l for l in by_name_uf[(lkey, cli_uf)] if l.get("id") not in assigned]
                     if candidates:
-                        matched = candidates[0]
+                        matched = next((c for c in candidates if _lead_matches_order_vendor(c)), candidates[0])
                         return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "nome_territorio"
 
     # Tier 5: Aproximação Temporal no mesmo Estado / Território (apenas leads ganhos não associados, valor >= 1000)
@@ -448,7 +469,7 @@ def reconcile_order_with_kommo(
             and 0 <= (order_ts - (l.get("created_at") or 0)) <= (90 * 86400)
         ]
         if won_candidates:
-            matched = max(won_candidates, key=lambda x: x.get("created_at") or 0)
+            matched = max(won_candidates, key=lambda x: (1 if _lead_matches_order_vendor(x) else 0, x.get("created_at") or 0))
             return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "territorio_temporal"
 
     # Venda Direta / Balcão ERP sem cruzamento com o CRM
@@ -532,6 +553,7 @@ def compute_nomus_analytics(
             order_ts=emissao_ts,
             assigned_lead_ids=assigned_lead_ids,
             order_val=valor,
+            vendedor_nome=vendedor_nome,
         )
         if status_tri == "conciliado" and matched_lead_id:
             assigned_lead_ids.add(matched_lead_id)
@@ -548,6 +570,9 @@ def compute_nomus_analytics(
     faturamento_total = 0.0
     rep_faturamento: Counter[str] = Counter()
     rep_pedidos: Counter[str] = Counter()
+    rep_conciliated_pedidos: Counter[str] = Counter()
+    rep_conciliated_faturamento: Counter[str] = Counter()
+    rep_direct_pedidos: Counter[str] = Counter()
     product_counts: Counter[str] = Counter()
     product_values: Counter[str] = Counter()
     orders_by_uf: dict[str, dict[str, float | int]] = {}
@@ -598,11 +623,14 @@ def compute_nomus_analytics(
         if status_tri == "conciliado":
             conciliated_orders_count += 1
             conciliated_revenue += valor
+            rep_conciliated_pedidos[rep_display] += 1
+            rep_conciliated_faturamento[rep_display] += valor
             if "Ads" in origem:
                 marketing_revenue += valor
         else:
             direct_orders_count += 1
             direct_revenue += valor
+            rep_direct_pedidos[rep_display] += 1
 
         order_points.append({"ts": emissao_ts, "valor": valor, "conciliated": status_tri == "conciliado", "lead_id": matched_lead_id, "origem": origem})
 
@@ -643,6 +671,9 @@ def compute_nomus_analytics(
             "faturamento": rep_faturamento[rep_name],
             "pedidos": rep_pedidos[rep_name],
             "share": (rep_faturamento[rep_name] / faturamento_total) if faturamento_total > 0 else 0.0,
+            "conciliated_pedidos": rep_conciliated_pedidos[rep_name],
+            "conciliated_faturamento": rep_conciliated_faturamento[rep_name],
+            "direct_pedidos": rep_direct_pedidos[rep_name],
         }
         for rep_name, _ in rep_faturamento.most_common()
     ]

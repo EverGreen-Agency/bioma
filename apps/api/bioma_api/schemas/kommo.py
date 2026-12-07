@@ -95,6 +95,9 @@ class NomusRepSales(BaseModel):
     faturamento: float
     pedidos: int
     share: float
+    conciliated_pedidos: int = 0
+    conciliated_faturamento: float = 0.0
+    direct_pedidos: int = 0
 
 
 class NomusTopProduct(BaseModel):

@@ -2031,10 +2031,10 @@ export function UnivetEgPortal() {
                   <div>
                     <h3 className="uvCardTitle" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <ShieldCheck size={16} style={{ color: "var(--uv-accent-ink)" }} />
-                      Contatos Internos Univet (UNIVET_INTERNO)
+                      Contatos Internos &amp; Representantes (<code>UNIVET_INTERNO</code> / <code>UNIVET_REPRESENTANTE</code>)
                     </h3>
                     <p className="uvCardSubtitle">
-                      36 números canônicos da Univet + {customContacts.length} números adicionais monitorados. Exclusão automática das tags <code>UNIVET_INTERNO</code>, <code>TESTE_EG</code>, <code>TESTE_MAIA</code> e <code>TESTE*</code> (em contatos ou leads) na IA, BI e painel real.
+                      36 internos da matriz + 17 telefones de representantes comerciais + {customContacts.length} adicionais monitorados. Separa tags <code>UNIVET_INTERNO</code> e <code>UNIVET_REPRESENTANTE</code> (além de <code>TESTE*</code>) para excluir conversas internas/parceiros dos KPIs sem remover clientes encaminhados.
                     </p>
                   </div>
                   <div className="uvControlGroup">
@@ -2049,7 +2049,7 @@ export function UnivetEgPortal() {
                       onClick={() => handleApplyInternalTags()}
                     >
                       <Tag size={13} />
-                      {busy === "internal_tag" ? "Aplicando tag..." : "Aplicar tag UNIVET_INTERNO no Kommo"}
+                      {busy === "internal_tag" ? "Aplicando tags..." : "Aplicar tags UNIVET_INTERNO / REPRESENTANTE"}
                     </button>
                   </div>
                 </div>
@@ -2062,7 +2062,7 @@ export function UnivetEgPortal() {
                       Cadastrar Novo Número Interno / Teste:
                     </strong>
                     <span style={{ fontSize: 11, color: "var(--uv-text-3)" }}>
-                      Total: {36 + customContacts.length} números ({customContacts.length > 0 ? `36 da lista oficial + ${customContacts.length} adicionais` : "36 da lista oficial"})
+                      Total: {36 + 17 + customContacts.length} números (36 internos + 17 representantes{customContacts.length > 0 ? ` + ${customContacts.length} adicionais` : ""})
                     </span>
                   </div>
 
@@ -2167,14 +2167,29 @@ export function UnivetEgPortal() {
                               <th>Contato no Kommo</th>
                               <th>Telefone</th>
                               <th className="uvNum">Leads</th>
-                              <th>Tag UNIVET_INTERNO</th>
+                              <th>Tag esperada</th>
                               <th>Ação Rápida</th>
                             </tr>
                           </thead>
                           <tbody>
                             {internalScan.matches.map((m) => (
                               <tr key={m.contact_id}>
-                                <td><strong>{m.sheet_name}</strong></td>
+                                <td>
+                                  <strong>{m.sheet_name}</strong>
+                                  {m.expected_tag && (
+                                    <span
+                                      className="uvTriggerBadge"
+                                      style={{
+                                        marginLeft: 6,
+                                        fontSize: 10,
+                                        background: m.contact_type === "representative" ? "rgba(56, 189, 248, 0.14)" : undefined,
+                                        color: m.contact_type === "representative" ? "#38bdf8" : undefined,
+                                      }}
+                                    >
+                                      {m.expected_tag}
+                                    </span>
+                                  )}
+                                </td>
                                 <td>
                                   <a className="uvLink" href={`${kommoUrl}/contacts/detail/${m.contact_id}`} target="_blank" rel="noreferrer">
                                     {m.kommo_name} <ExternalLink size={11} />

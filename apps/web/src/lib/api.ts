@@ -718,6 +718,9 @@ export type NomusRepSales = {
   faturamento: number;
   pedidos: number;
   share: number;
+  conciliated_pedidos?: number;
+  conciliated_faturamento?: number;
+  direct_pedidos?: number;
 };
 
 export type NomusTopProduct = {
