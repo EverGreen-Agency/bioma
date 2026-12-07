@@ -335,12 +335,11 @@ def index_kommo_leads(
     leads: list[dict[str, Any]],
     extra_contacts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Cria índices em memória para busca O(1) de leads por documento, telefone, e-mail e território."""
+    """Cria índices em memória para busca O(1) de leads por documento, telefone, e-mail e Nome + UF."""
     by_doc: dict[str, dict[str, Any]] = {}
     by_phone: dict[str, dict[str, Any]] = {}
     by_email: dict[str, dict[str, Any]] = {}
     by_name_uf: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    by_uf: dict[str, list[dict[str, Any]]] = {}
 
     for l in leads:
         lid = l.get("id")
@@ -366,7 +365,6 @@ def index_kommo_leads(
         ufs = dims.get("uf") or []
         for uf in ufs:
             uf_upper = uf.strip().upper()
-            by_uf.setdefault(uf_upper, []).append(l)
 
             lead_name = normalize_client_name(l.get("name") or l.get("client_name"))
             if lead_name:
@@ -379,7 +377,6 @@ def index_kommo_leads(
         "by_phone": by_phone,
         "by_email": by_email,
         "by_name_uf": by_name_uf,
-        "by_uf": by_uf,
     }
 
 
@@ -398,14 +395,12 @@ def reconcile_order_with_kommo(
     2. Telefone / Celular / WhatsApp normalizado (E.164 e equivalência 8/9 dígitos)
     3. E-mail exato
     4. Nome + UF (mesmo cliente em estado coincidente)
-    5. Proximidade territorial e temporal (lead ganho não associado na mesma UF nos 90 dias anteriores)
     Fallback: Venda Direta ERP
     """
     by_doc = indices["by_doc"]
     by_phone = indices["by_phone"]
     by_email = indices["by_email"]
     by_name_uf = indices["by_name_uf"]
-    by_uf = indices["by_uf"]
     assigned = assigned_lead_ids or set()
 
     cli_cpf = clean_document_digits(client.get("cpf"))
@@ -459,18 +454,6 @@ def reconcile_order_with_kommo(
                     if candidates:
                         matched = next((c for c in candidates if _lead_matches_order_vendor(c)), candidates[0])
                         return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "nome_territorio"
-
-    # Tier 5: Aproximação Temporal no mesmo Estado / Território (apenas leads ganhos não associados, valor >= 1000)
-    if cli_uf and cli_uf in by_uf and order_ts and order_val >= 1000.0:
-        won_candidates = [
-            l for l in by_uf[cli_uf]
-            if l.get("id") not in assigned
-            and l.get("status_id") == 142
-            and 0 <= (order_ts - (l.get("created_at") or 0)) <= (90 * 86400)
-        ]
-        if won_candidates:
-            matched = max(won_candidates, key=lambda x: (1 if _lead_matches_order_vendor(x) else 0, x.get("created_at") or 0))
-            return "conciliado", matched["id"], resolve_marketing_channel_from_lead(matched), "territorio_temporal"
 
     # Venda Direta / Balcão ERP sem cruzamento com o CRM
     return "direto_erp", None, "Venda Direta / Representante", "direto_erp"

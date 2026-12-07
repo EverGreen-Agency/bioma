@@ -1583,7 +1583,7 @@ export function UnivetEgPortal() {
                                   </a>
                                   {order.match_method && order.match_method !== "direto_erp" && (
                                     <span style={{ fontSize: 10, color: "var(--uv-text-3)", paddingLeft: 16 }}>
-                                      via {order.match_method === "cpf_cnpj" ? "CPF/CNPJ" : order.match_method === "telefone" ? "Telefone/WhatsApp" : order.match_method === "email" ? "E-mail" : order.match_method === "nome_territorio" ? "Nome e UF" : "Território"}
+                                      via {order.match_method === "cpf_cnpj" ? "CPF/CNPJ" : order.match_method === "telefone" ? "Telefone/WhatsApp" : order.match_method === "email" ? "E-mail" : order.match_method === "nome_territorio" ? "Nome e UF" : order.match_method}
                                     </span>
                                   )}
                                 </div>
