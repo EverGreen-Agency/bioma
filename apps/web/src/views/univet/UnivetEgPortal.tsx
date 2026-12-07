@@ -2565,7 +2565,6 @@ export function UnivetEgPortal() {
                         caption="apenas saudação ('Bom dia')"
                       />
                     </div>
-                    <Progress done={classification?.total ?? 0} total={leadsTotal} />
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
                     )}
