@@ -259,8 +259,8 @@ def test_nomus_reconcilia_razao_social_via_hash_e_ignora_lead_interno():
 
 def test_reconcile_desempata_por_representante_e_expoe_conciliados_por_rep():
     leads = [
-        {"id": 801, "status_id": 142, "created_at": 1700000000, "dims": {"uf": ["MG"], "representante": ["Odontosul"]}, "utm": {"source": "meta"}},
-        {"id": 802, "status_id": 142, "created_at": 1699900000, "dims": {"uf": ["MG"], "representante": ["Kau / MG"]}, "utm": {"source": "google"}},
+        {"id": 801, "name": "Cliente MG", "status_id": 142, "created_at": 1700000000, "dims": {"uf": ["MG"], "representante": ["Odontosul"]}, "utm": {"source": "meta"}},
+        {"id": 802, "name": "Cliente MG", "status_id": 142, "created_at": 1699900000, "dims": {"uf": ["MG"], "representante": ["Kau / MG"]}, "utm": {"source": "google"}},
     ]
     indices = index_kommo_leads(leads)
     st, lid, origem, method = reconcile_order_with_kommo(
@@ -272,8 +272,20 @@ def test_reconcile_desempata_por_representante_e_expoe_conciliados_por_rep():
     )
     assert st == "conciliado"
     assert lid == 802
-    assert method == "territorio_temporal"
+    assert method == "nome_territorio"
     assert "Google Ads" in origem
+
+    # Sem match por documento, telefone, e-mail ou Nome+UF: não concilia apenas por UF
+    st_no, lid_no, _orig_no, method_no = reconcile_order_with_kommo(
+        client={"nome": "Elisa Guimaraes", "uf": "MG"},
+        indices=indices,
+        order_ts=1700500000,
+        order_val=14000.0,
+        vendedor_nome="KAU - DK REPRESENTACOES LTDA",
+    )
+    assert st_no == "direto_erp"
+    assert lid_no is None
+    assert method_no == "direto_erp"
 
     mock_data = {
         "pedidos": [
