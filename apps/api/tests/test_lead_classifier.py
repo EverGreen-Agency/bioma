@@ -826,6 +826,65 @@ def test_extract_profile_fields_rules_modulo11_e_anti_colisao_celular():
     assert att is not None and att.kind == "document" and att.mime_type == "application/pdf"
 
 
+def test_classification_results_orders_by_kommo_arrival_and_filters_status(monkeypatch):
+    from contextlib import contextmanager
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal.kommo_repo, "get_config_public", lambda _conn, _oid: {"subdomain": "univet"})
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_crm_snapshot",
+        lambda _conn, _oid: {
+            "leads": [
+                {"id": 100, "created_at": 1000},
+                {"id": 200, "created_at": 2000},
+                {"id": 300, "created_at": 3000},
+            ]
+        },
+    )
+    monkeypatch.setattr(kommo_portal, "_custom_internal_contacts_for_org", lambda _conn, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_internal_snapshot_lead_ids", lambda _snap, _extra: [])
+    monkeypatch.setattr(kommo_portal.kommo_repo, "classification_summary", lambda _conn, _oid, **_kw: {"total": 4})
+    monkeypatch.setattr(kommo_portal.kommo_repo, "count_classification_feedback", lambda _conn, _oid, **_kw: 1)
+
+    t1 = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+
+    # Note: lead 100 has newer classified_at (t2) simulating human edit, yet older Kommo arrival (1000)
+    rows = [
+        {"lead_id": 100, "status": "sugerido", "engine": "modelo", "trigger": "historico", "messages_count": 3, "fields_written": 0, "error": None, "classified_at": t2, "fields": {}},
+        {"lead_id": 200, "status": "gravado", "engine": "modelo", "trigger": "historico", "messages_count": 4, "fields_written": 2, "error": None, "classified_at": t1, "fields": {}},
+        {"lead_id": 300, "status": "sugerido", "engine": "modelo", "trigger": "webhook", "messages_count": 5, "fields_written": 2, "error": None, "classified_at": t1, "fields": {}},
+        {"lead_id": 400, "status": "aguardando_cliente", "engine": "regras", "trigger": "webhook", "messages_count": 1, "fields_written": 0, "error": None, "classified_at": t2, "fields": {}},
+    ]
+    monkeypatch.setattr(kommo_portal.kommo_repo, "list_all_lead_classifications", lambda _conn, _oid, **_kw: rows)
+
+    pending = kommo_portal.classification_results("univet", 1, 15, status_filter="pending")
+    # Lead 400 is waiting, Lead 200 is gravado -> only [300, 100] in pending, ordered by Kommo arrival (300 desc before 100)!
+    assert [r["lead_id"] for r in pending["results"]] == [300, 100]
+    assert pending["results"][0]["reclassified"] is True
+    assert pending["results"][1]["reclassified"] is False
+    assert pending["filter_counts"] == {"all": 4, "pending": 2, "gravado": 1, "waiting": 1}
+
+    gravado = kommo_portal.classification_results("univet", 1, 15, status_filter="gravado")
+    assert [r["lead_id"] for r in gravado["results"]] == [200]
+
+    waiting = kommo_portal.classification_results("univet", 1, 15, status_filter="waiting")
+    assert [r["lead_id"] for r in waiting["results"]] == [400]
+
+
+
 
 
 

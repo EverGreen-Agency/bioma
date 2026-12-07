@@ -2356,7 +2356,23 @@ def clear_classification_batch(slug: str, limit: int = 50) -> dict:
         api.close()
 
 
-def classification_results(slug: str, page: int, page_size: int) -> dict:
+def _classification_bucket(row: dict[str, Any]) -> str:
+    st = str(row.get("status") or "")
+    written = int(row.get("fields_written") or 0)
+    if st == "sugerido" or (st == "classificado" and written == 0):
+        return "pending"
+    if st in ("gravado", "classificado") or written > 0:
+        return "gravado"
+    return "waiting"
+
+
+def classification_results(
+    slug: str,
+    page: int,
+    page_size: int,
+    status_filter: str = "all",
+) -> dict:
+    normalized_filter = status_filter if status_filter in ("all", "pending", "gravado", "waiting") else "all"
     with connect() as conn:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
@@ -2364,8 +2380,8 @@ def classification_results(slug: str, page: int, page_size: int) -> dict:
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
         internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
         summary = kommo_repo.classification_summary(conn, org["id"], excluded_lead_ids=internal_ids)
-        rows = kommo_repo.list_lead_classifications(
-            conn, org["id"], page_size, (page - 1) * page_size, excluded_lead_ids=internal_ids
+        all_rows = kommo_repo.list_all_lead_classifications(
+            conn, org["id"], excluded_lead_ids=internal_ids
         )
         try:
             feedback_count = kommo_repo.count_classification_feedback(
@@ -2373,12 +2389,47 @@ def classification_results(slug: str, page: int, page_size: int) -> dict:
             )
         except Exception:
             feedback_count = 0
+
+    created_map: dict[int, int] = {}
+    for item in (snapshot.get("leads") or []):
+        if isinstance(item, dict) and item.get("id") is not None:
+            try:
+                created_map[int(item["id"])] = int(item.get("created_at") or 0)
+            except (TypeError, ValueError):
+                continue
+    max_snapshot_id = max(created_map.keys(), default=0)
+
+    def _sort_key(row: dict[str, Any]) -> tuple[int, int]:
+        lid = int(row["lead_id"])
+        if lid in created_map and created_map[lid] > 0:
+            ts = created_map[lid]
+        elif max_snapshot_id and lid > max_snapshot_id and hasattr(row.get("classified_at"), "timestamp"):
+            ts = int(row["classified_at"].timestamp())
+        else:
+            ts = 0
+        return (-ts, -lid)
+
+    filter_counts = {"all": len(all_rows), "pending": 0, "gravado": 0, "waiting": 0}
+    filtered_rows: list[dict[str, Any]] = []
+    for row in all_rows:
+        bucket = _classification_bucket(row)
+        filter_counts[bucket] += 1
+        if normalized_filter == "all" or bucket == normalized_filter:
+            filtered_rows.append(row)
+
+    filtered_rows.sort(key=_sort_key)
+    start = max(0, (page - 1) * page_size)
+    rows = filtered_rows[start : start + page_size]
+
     labels = _field_labels()
     return {
         "subdomain": config["subdomain"] if config else None,
         "summary": {**dict(summary), **_engine_info(), "feedback_count": feedback_count},
         "page": page,
         "page_size": page_size,
+        "total_filtered": len(filtered_rows),
+        "status_filter": normalized_filter,
+        "filter_counts": filter_counts,
         "results": [
             {
                 "lead_id": row["lead_id"],
@@ -2389,6 +2440,11 @@ def classification_results(slug: str, page: int, page_size: int) -> dict:
                 "fields_written": row["fields_written"],
                 "error": row["error"],
                 "classified_at": row["classified_at"],
+                "lead_created_at": created_map.get(int(row["lead_id"])) or None,
+                "reclassified": bool(
+                    int(row.get("fields_written") or 0) > 0
+                    and str(row.get("status") or "") in ("sugerido", "classificado")
+                ),
                 "fields": [
                     {"key": key, "label": labels.get(key, key), **value} for key, value in (row["fields"] or {}).items()
                 ],

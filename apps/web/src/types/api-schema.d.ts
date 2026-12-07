@@ -30943,6 +30943,7 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                status_filter?: "all" | "pending" | "gravado" | "waiting";
             };
             header?: {
                 authorization?: string | null;

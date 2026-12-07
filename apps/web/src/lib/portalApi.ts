@@ -352,6 +352,8 @@ export type EgInternalContactsScan = {
   matches: EgInternalContactMatch[];
 };
 
+export type EgClassificationStatusFilter = "all" | "pending" | "gravado" | "waiting";
+
 export type EgClassificationResults = {
   subdomain: string | null;
   summary: EgStatus["classification"] & {
@@ -362,6 +364,14 @@ export type EgClassificationResults = {
   };
   page: number;
   page_size: number;
+  total_filtered?: number;
+  status_filter?: EgClassificationStatusFilter;
+  filter_counts?: {
+    all: number;
+    pending: number;
+    gravado: number;
+    waiting: number;
+  };
   results: {
     lead_id: number;
     status: "classificado" | "sugerido" | "gravado" | "aguardando_cliente" | "sem_conversa" | "sem_sinal" | "erro";
@@ -371,6 +381,8 @@ export type EgClassificationResults = {
     fields_written: number;
     error: string | null;
     classified_at: string;
+    lead_created_at?: number | null;
+    reclassified?: boolean;
     fields: EgClassificationField[];
   }[];
 };
@@ -425,8 +437,16 @@ export const portalApi = {
       key,
       body: { limit, write },
     }),
-  classificationResults: (slug: string, key: string, page: number) =>
-    portalRequest<EgClassificationResults>(`/portal-api/${slug}/eg/classification/results?page=${page}&page_size=15`, { key }),
+  classificationResults: (
+    slug: string,
+    key: string,
+    page: number,
+    statusFilter: EgClassificationStatusFilter = "pending",
+  ) =>
+    portalRequest<EgClassificationResults>(
+      `/portal-api/${slug}/eg/classification/results?page=${page}&page_size=15&status_filter=${statusFilter}`,
+      { key },
+    ),
 
   classificationReset: (slug: string, key: string) =>
     portalRequest<{ status: string; deleted: number }>(`/portal-api/${slug}/eg/classification/reset`, { method: "POST", key }),

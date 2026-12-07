@@ -6,6 +6,7 @@ O painel devolve sÃ³ agregados. As rotas `/eg` exigem a chave do portal no cabeÃ
 
 import json
 import time
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
@@ -239,8 +240,9 @@ def portal_eg_classification_results(
     slug: str,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    status_filter: Literal["all", "pending", "gravado", "waiting"] = Query(default="all"),
 ) -> dict:
-    return kommo_portal.classification_results(slug, page, page_size)
+    return kommo_portal.classification_results(slug, page, page_size, status_filter=status_filter)
 
 
 @router.post("/eg/classification/test", dependencies=[Depends(admin_key)])

@@ -450,6 +450,33 @@ def list_lead_classifications(
     ).fetchall()
 
 
+def list_all_lead_classifications(
+    conn,
+    organization_id: UUID,
+    excluded_lead_ids: list[int] | None = None,
+):
+    """Lista todas as classificações da organização sem fatiamento SQL para filtro e ordenação estável por chegada."""
+    if excluded_lead_ids:
+        return conn.execute(
+            """
+            select lead_id, status, engine, messages_count, fields, fields_written, error, trigger, classified_at
+            from kommo_lead_classifications
+            where organization_id = %s and not (lead_id = any(%s))
+            order by classified_at desc
+            """,
+            (organization_id, excluded_lead_ids),
+        ).fetchall()
+    return conn.execute(
+        """
+        select lead_id, status, engine, messages_count, fields, fields_written, error, trigger, classified_at
+        from kommo_lead_classifications
+        where organization_id = %s
+        order by classified_at desc
+        """,
+        (organization_id,),
+    ).fetchall()
+
+
 def clear_lead_classifications(conn, organization_id: UUID) -> int:
     cursor = conn.execute(
         "delete from kommo_lead_classifications where organization_id = %s",
@@ -597,7 +624,7 @@ def update_lead_classification_fields(
         conn.execute(
             """
             update kommo_lead_classifications
-            set fields = %s, status = %s, classified_at = now()
+            set fields = %s, status = %s
             where organization_id = %s and lead_id = %s
             """,
             (Jsonb(fields), new_status, organization_id, lead_id),
@@ -606,7 +633,7 @@ def update_lead_classification_fields(
         conn.execute(
             """
             update kommo_lead_classifications
-            set fields = %s, classified_at = now()
+            set fields = %s
             where organization_id = %s and lead_id = %s
             """,
             (Jsonb(fields), organization_id, lead_id),

@@ -45,6 +45,7 @@ import {
   type CustomInternalContact,
   type EgApplyProgress,
   type EgClassificationField,
+  type EgClassificationStatusFilter,
   type EgClassifyProgress,
   type EgFieldOptionSpec,
   type EgInternalContactsScan,
@@ -160,6 +161,7 @@ export function UnivetEgPortal() {
   const [applyProgress, setApplyProgress] = useState<EgApplyProgress | null>(null);
 
   const [resultsPage, setResultsPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState<EgClassificationStatusFilter>("pending");
   const [classifyProgress, setClassifyProgress] = useState<EgClassifyProgress | null>(null);
   const [liveStream, setLiveStream] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
@@ -247,8 +249,8 @@ export function UnivetEgPortal() {
     placeholderData: (previous) => previous,
   });
   const results = useQuery({
-    queryKey: ["eg-classification", SLUG, key, resultsPage],
-    queryFn: () => portalApi.classificationResults(SLUG, key, resultsPage),
+    queryKey: ["eg-classification", SLUG, key, resultsPage, statusFilter],
+    queryFn: () => portalApi.classificationResults(SLUG, key, resultsPage, statusFilter),
     enabled: Boolean(data?.kommo.configured),
     placeholderData: (previous) => previous,
     refetchInterval: liveStream ? 4000 : false,
@@ -507,15 +509,17 @@ export function UnivetEgPortal() {
 
   const handleApplyLead = (leadId: number, advanceToNext = false) =>
     run("apply_lead", async () => {
+      const idx = feedList.findIndex((r) => r.lead_id === leadId);
+      const nextLeadId =
+        advanceToNext && idx >= 0 && idx + 1 < feedList.length
+          ? feedList[idx + 1].lead_id
+          : null;
       const res = await portalApi.applyClassificationLead(SLUG, key, leadId);
-      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      if (advanceToNext) {
-        const idx = feedList.findIndex((r) => r.lead_id === leadId);
-        if (idx >= 0 && idx + 1 < feedList.length) {
-          setSelectedLeadId(feedList[idx + 1].lead_id);
-          setEditingField(null);
-        }
+      if (nextLeadId !== null) {
+        setSelectedLeadId(nextLeadId);
+        setEditingField(null);
       }
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
       const stageNote = res.stage_moved ? " (incluindo transição de etapa no funil)" : "";
       return `Gravado com sucesso! Lead #${leadId} atualizado no Kommo com ${res.fields_written} atualização(ões)${stageNote}.`;
     });
@@ -845,11 +849,26 @@ export function UnivetEgPortal() {
             <span className={`uvVerdict ${lead.status === "gravado" || lead.status === "classificado" ? "uvVerdictGood" : lead.status === "sugerido" ? "sugerido" : lead.status === "aguardando_cliente" ? "aguardando" : "uvVerdictWarn"}`}>
               {STATUS_LABEL[lead.status] ?? lead.status}
             </span>
+            {lead.reclassified && (
+              <span
+                className="uvLatencyBadge"
+                style={{ background: "rgba(56, 189, 248, 0.14)", color: "#38bdf8", borderColor: "rgba(56, 189, 248, 0.35)" }}
+                title="Este lead já teve campos gravados no Kommo anteriormente, mas recebeu uma nova sugestão/reclassificação pendente."
+              >
+                Nova sugestão (já gravado antes)
+              </span>
+            )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--uv-text-3)", flexWrap: "wrap" }}>
             <span>{lead.messages_count} mensagens analisadas</span>
+            {lead.lead_created_at ? (
+              <>
+                <span>·</span>
+                <span>Chegada Kommo: {formatDateTime(new Date(lead.lead_created_at * 1000).toISOString())}</span>
+              </>
+            ) : null}
             <span>·</span>
-            <span>{formatDateTime(lead.classified_at)}</span>
+            <span>Classificado: {formatDateTime(lead.classified_at)}</span>
             <span className="uvLatencyBadge">
               <Activity size={10} /> {lead.engine === "modelo" ? "Laya AI (ModernBERT)" : "Regras + DDD"}
             </span>
@@ -2551,8 +2570,39 @@ export function UnivetEgPortal() {
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
                     )}
 
-                    {/* Diagnóstico em Tempo Real · Laya AI Inspector */}
-                    {activeLead && !inspectorDrawerOpen && renderInspectorCard(activeLead, false)}
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
+                      {(
+                        [
+                          { id: "pending", label: "Pendentes de gravação", count: results.data?.filter_counts?.pending },
+                          { id: "gravado", label: "Já gravados no Kommo", count: results.data?.filter_counts?.gravado },
+                          { id: "waiting", label: "Aguardando / Sem conversa", count: results.data?.filter_counts?.waiting },
+                          { id: "all", label: "Todos", count: results.data?.filter_counts?.all },
+                        ] as { id: EgClassificationStatusFilter; label: string; count: number | undefined }[]
+                      ).map((tab) => {
+                        const active = statusFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            className={active ? "uvBtnSecondary" : "uvBtnGhost"}
+                            style={{ fontSize: 12, padding: "5px 10px" }}
+                            onClick={() => {
+                              setStatusFilter(tab.id);
+                              setResultsPage(1);
+                              setSelectedLeadIds(new Set());
+                              setSelectedLeadId(null);
+                              setEditingField(null);
+                            }}
+                          >
+                            {tab.label}
+                            {tab.count !== undefined ? ` (${fmtInt(tab.count)})` : ""}
+                          </button>
+                        );
+                      })}
+                      <span style={{ fontSize: 11, color: "var(--uv-text-3)", marginLeft: "auto" }}>
+                        Ordenado por chegada do lead no Kommo (mais recentes primeiro)
+                      </span>
+                    </div>
 
                     {results.data && results.data.results.length > 0 ? (
                       <>
@@ -2601,6 +2651,12 @@ export function UnivetEgPortal() {
                             <div
                               key={row.lead_id}
                               className={`uvFeedItem ${row.status === "gravado" || row.status === "classificado" ? "good" : row.status === "sugerido" ? "sugerido" : row.status === "erro" ? "error" : "warn"} ${activeLead?.lead_id === row.lead_id ? "selected" : ""}`}
+                              style={{ cursor: "pointer" }}
+                              onClick={() => {
+                                setSelectedLeadId(row.lead_id);
+                                setEditingField(null);
+                                setInspectorDrawerOpen(true);
+                              }}
                             >
                               <div className="uvFeedItemHeader">
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -2608,6 +2664,7 @@ export function UnivetEgPortal() {
                                     <input
                                       type="checkbox"
                                       checked={selectedLeadIds.has(row.lead_id)}
+                                      onClick={(e) => e.stopPropagation()}
                                       onChange={(e) => {
                                         e.stopPropagation();
                                         setSelectedLeadIds((prev) => {
@@ -2627,6 +2684,7 @@ export function UnivetEgPortal() {
                                     href={`${kommoUrl}/leads/detail/${row.lead_id}`}
                                     target="_blank"
                                     rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
                                   >
                                     Lead #{row.lead_id} <ExternalLink size={11} />
                                   </a>
@@ -2634,7 +2692,8 @@ export function UnivetEgPortal() {
                                     type="button"
                                     className="uvBtnGhost"
                                     style={{ fontSize: 11, padding: "2px 8px", display: "inline-flex", alignItems: "center", gap: 4 }}
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                      e.stopPropagation();
                                       setSelectedLeadId(row.lead_id);
                                       setEditingField(null);
                                       setInspectorDrawerOpen(true);
@@ -2648,7 +2707,10 @@ export function UnivetEgPortal() {
                                     type="button"
                                     className="uvBtnActionQuick"
                                     disabled={busy !== null}
-                                    onClick={() => handleApplyLead(row.lead_id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleApplyLead(row.lead_id);
+                                    }}
                                     title="Gravar decisões deste lead no Kommo"
                                   >
                                     <Check size={11} /> Gravar no Kommo
@@ -2657,6 +2719,15 @@ export function UnivetEgPortal() {
                                 <span className={`uvVerdict ${row.status === "gravado" || row.status === "classificado" ? "uvVerdictGood" : row.status === "sugerido" ? "sugerido" : row.status === "aguardando_cliente" ? "aguardando" : row.status === "erro" ? "uvVerdictWarn" : ""}`} title={row.error ?? undefined}>
                                   {STATUS_LABEL[row.status] ?? row.status}
                                 </span>
+                                {row.reclassified && (
+                                  <span
+                                    className="uvTriggerBadge"
+                                    style={{ background: "rgba(56, 189, 248, 0.14)", color: "#38bdf8", borderColor: "rgba(56, 189, 248, 0.35)" }}
+                                    title="Lead já gravado anteriormente que recebeu nova sugestão após nova mensagem ou correção"
+                                  >
+                                    Nova sugestão (já gravado)
+                                  </span>
+                                )}
                                 <span className={`uvTriggerBadge ${row.trigger === "webhook" ? "webhook" : ""}`}>
                                   {row.trigger === "webhook" ? "Webhook" : "Lote"}
                                 </span>
@@ -2664,8 +2735,14 @@ export function UnivetEgPortal() {
 
                               <div className="uvFeedMeta">
                                 <span>{fmtInt(row.messages_count)} mensagens lidas</span>
+                                {row.lead_created_at ? (
+                                  <>
+                                    <span>·</span>
+                                    <span>Chegada: {formatDateTime(new Date(row.lead_created_at * 1000).toISOString())}</span>
+                                  </>
+                                ) : null}
                                 <span>·</span>
-                                <span>{formatDateTime(row.classified_at)}</span>
+                                <span>Classificado: {formatDateTime(row.classified_at)}</span>
                               </div>
                             </div>
 
@@ -2741,15 +2818,37 @@ export function UnivetEgPortal() {
                       </div>
                     </>
                     ) : (
-                      <p className="uvEmpty">Nenhum lead classificado ainda. Clique em "Classificar leads com IA" acima ou aguarde mensagens pelo webhook.</p>
+                      <p className="uvEmpty">
+                        {statusFilter === "pending"
+                          ? "Nenhum lead pendente de gravação no Kommo no momento. Use os filtros acima para ver os já gravados ou aguardando cliente."
+                          : statusFilter === "gravado"
+                          ? "Nenhum lead gravado no Kommo ainda."
+                          : statusFilter === "waiting"
+                          ? "Nenhum lead neste status no momento."
+                          : 'Nenhum lead classificado ainda. Clique em "Classificar leads com IA" acima ou aguarde mensagens pelo webhook.'}
+                      </p>
                     )}
 
                     {results.data && results.data.results.length > 0 && (
                       <div className="uvPager" style={{ marginTop: 16 }}>
-                        <span>página {results.data.page}</span>
+                        <span>
+                          página {results.data.page}
+                          {results.data.total_filtered !== undefined ? ` · ${fmtInt(results.data.total_filtered)} neste filtro` : ""}
+                        </span>
                         <div>
                           <button type="button" className="uvBtnGhost" disabled={resultsPage <= 1} onClick={() => setResultsPage((p) => p - 1)}>Anterior</button>
-                          <button type="button" className="uvBtnGhost" disabled={results.data.results.length < results.data.page_size} onClick={() => setResultsPage((p) => p + 1)}>Próxima</button>
+                          <button
+                            type="button"
+                            className="uvBtnGhost"
+                            disabled={
+                              results.data.total_filtered !== undefined
+                                ? resultsPage * results.data.page_size >= results.data.total_filtered
+                                : results.data.results.length < results.data.page_size
+                            }
+                            onClick={() => setResultsPage((p) => p + 1)}
+                          >
+                            Próxima
+                          </button>
                         </div>
                       </div>
                     )}
