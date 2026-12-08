@@ -227,7 +227,7 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -366,6 +366,23 @@ export function UnivetEgPortal() {
     enabled: Boolean(data?.kommo.configured),
     staleTime: 30_000,
   });
+  const reevaluateJobQuery = useQuery({
+    queryKey: ["eg-reevaluate-status", SLUG, key],
+    queryFn: () => portalApi.reevaluateStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2500 : false),
+  });
+  const reevaluateJob = reevaluateJobQuery.data;
+  const lastReevalProcessedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!reevaluateJob) return;
+    if (reevaluateJob.processed !== lastReevalProcessedRef.current) {
+      lastReevalProcessedRef.current = reevaluateJob.processed;
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG] });
+    }
+  }, [reevaluateJob, queryClient]);
 
   const feedList = results.data?.results ?? [];
   const activeLead =
@@ -794,8 +811,23 @@ export function UnivetEgPortal() {
       const res = await portalApi.vegaCalibrate(SLUG, key);
       setCalibrationResult(res);
       void queryClient.invalidateQueries({ queryKey: ["eg-vega-status", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
       const servingList = res.report.serving?.length ? res.report.serving.join(", ") : "nenhuma head superou o modelo base ainda";
-      return `Calibração Laya-Vega concluída (${fmtInt(res.report.n_rows)} leads) · Heads ativas: ${servingList}.`;
+      return `Calibração Laya-Vega concluída (${fmtInt(res.report.n_rows)} leads) · Heads ativas: ${servingList}. Reclassificação automática dos leads não gravados iniciada em 2º plano.`;
+    });
+
+  const handleResumeReevaluate = () =>
+    run("reevaluate", async () => {
+      const st = await portalApi.reevaluateStart(SLUG, key, true);
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
+      return `Reclassificação retomada em segundo plano (${fmtInt(st.processed)}/${fmtInt(st.total)} verificados).`;
+    });
+
+  const handleStopReevaluate = () =>
+    run("reevaluate", async () => {
+      const st = await portalApi.reevaluateStop(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
+      return `Reclassificação pausada em ${fmtInt(st.processed)}/${fmtInt(st.total)} leads não gravados.`;
     });
 
   const handleBenchmarkVega = () => {
@@ -2736,6 +2768,37 @@ export function UnivetEgPortal() {
                     </div>
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
+                    )}
+                    {reevaluateJob && (reevaluateJob.status === "running" || ((reevaluateJob.status === "paused" || reevaluateJob.status === "error") && reevaluateJob.remaining > 0)) && (
+                      <div style={{ margin: "10px 0 12px", padding: "10px 12px", borderRadius: 8, background: "var(--uv-surface-2)", border: "1px solid var(--uv-line)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                          <span style={{ fontSize: 12.5, color: "var(--uv-text)" }}>
+                            {reevaluateJob.status === "running" ? (
+                              <>
+                                <strong>Reclassificando leads não gravados com modelo recalibrado (2º plano):</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} verificados · {fmtInt(reevaluateJob.remaining)} restantes. Pode fechar ou atualizar a página.
+                              </>
+                            ) : reevaluateJob.status === "paused" ? (
+                              <>
+                                <strong>Reclassificação pós-calibração pausada:</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} verificados · {fmtInt(reevaluateJob.remaining)} restantes.
+                              </>
+                            ) : (
+                              <>
+                                <strong>Reclassificação pós-calibração interrompida</strong> em {fmtInt(reevaluateJob.processed)}/{fmtInt(reevaluateJob.total)} ({reevaluateJob.error ?? "erro inesperado"}).
+                              </>
+                            )}
+                          </span>
+                          {reevaluateJob.status === "running" ? (
+                            <button type="button" className="uvBtnGhost" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleStopReevaluate}>
+                              <Square size={12} /> Pausar
+                            </button>
+                          ) : (
+                            <button type="button" className="uvBtnSecondary" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleResumeReevaluate}>
+                              <Play size={12} /> Continuar ({fmtInt(reevaluateJob.remaining)})
+                            </button>
+                          )}
+                        </div>
+                        <Progress done={reevaluateJob.processed} total={reevaluateJob.total} />
+                      </div>
                     )}
 
                     <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>

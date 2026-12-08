@@ -1175,6 +1175,52 @@ def test_segmento_classificador_restringe_a_dental_e_medico():
     assert "segmento" not in decs
 
 
+def test_reevaluate_only_unwritten_ignora_gravados(monkeypatch):
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    class FakeApi:
+        def close(self):
+            return None
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal, "_custom_internal_contacts_for_org", lambda _conn, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_api", lambda _conn, _oid: FakeApi())
+    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda _api, _oid: [])
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "list_all_lead_classifications",
+        lambda _conn, _oid, **_kw: [
+            {"lead_id": 10, "status": "gravado", "trigger": "historico", "fields_written": 2, "fields": {}},
+            {"lead_id": 30, "status": "sugerido", "trigger": "webhook", "fields_written": 0, "fields": {}},
+            {"lead_id": 20, "status": "aguardando_cliente", "trigger": "historico", "fields_written": 0, "fields": {}},
+        ],
+    )
+
+    seen: list[int] = []
+
+    def fake_store(_oid, _api, _specs, lid, **_kw):
+        seen.append(lid)
+        return {"status": "sugerido"}
+
+    monkeypatch.setattr(kommo_portal, "_classify_and_store", fake_store)
+
+    res = kommo_portal.reevaluate_existing_classifications("univet", limit=10, delay_seconds=0, only_unwritten=True)
+    assert res["total"] == 2
+    assert res["processed"] == 2
+    assert seen == [30, 20]
+
+
+
 
 
 

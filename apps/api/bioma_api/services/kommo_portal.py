@@ -1813,13 +1813,17 @@ def reevaluate_existing_classifications(
     limit: int | None = None,
     after_lead_id: int | None = None,
     delay_seconds: float = 0.05,
+    only_unwritten: bool = False,
 ) -> dict[str, Any]:
     """Reavalia leads já classificados sem zerar o histórico nem perder leads gravados/edições humanas."""
     with connect() as conn:
         org = _organization(conn, slug)
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        rows = kommo_repo.list_all_lead_classifications(conn, org["id"])
+        if only_unwritten:
+            rows = [r for r in rows if r.get("status") != "gravado"]
         all_rows = sorted(
-            kommo_repo.list_all_lead_classifications(conn, org["id"]),
+            rows,
             key=lambda r: int(r["lead_id"]),
             reverse=True,
         )
@@ -1904,6 +1908,7 @@ def _normalize_reevaluate_job(raw: dict | None, *, total_default: int = 0) -> di
         "updated_at": data.get("updated_at"),
         "finished_at": data.get("finished_at"),
         "error": data.get("error"),
+        "only_unwritten": bool(data.get("only_unwritten", False)),
     }
 
 
@@ -1936,6 +1941,7 @@ def _run_reevaluate_job_worker(
                 limit=chunk_limit,
                 after_lead_id=state["last_lead_id"],
                 delay_seconds=delay_seconds,
+                only_unwritten=bool(state.get("only_unwritten", False)),
             )
             now = _now_iso()
             state["total"] = max(int(state["total"]), int(chunk["total"]))
@@ -2007,13 +2013,17 @@ def start_reevaluate_job(
     resume: bool = True,
     chunk_limit: int = 10,
     delay_seconds: float = 0.05,
+    only_unwritten: bool = False,
 ) -> dict[str, Any]:
     """Inicia ou retoma em segundo plano no servidor a reavaliação dos leads."""
     with _REEVALUATE_LOCK:
         with connect() as conn:
             org = _organization(conn, slug)
             raw = kommo_repo.get_background_job(conn, org["id"], _REEVALUATE_JOB_NAME)
-            total_now = len(kommo_repo.list_all_lead_classifications(conn, org["id"]))
+            rows = kommo_repo.list_all_lead_classifications(conn, org["id"])
+            if only_unwritten:
+                rows = [r for r in rows if r.get("status") != "gravado"]
+            total_now = len(rows)
 
         existing_thread = _REEVALUATE_THREADS.get(slug)
         if existing_thread and existing_thread.is_alive():
@@ -2050,6 +2060,7 @@ def start_reevaluate_job(
                 "updated_at": now,
                 "finished_at": now if total_now == 0 else None,
                 "error": None,
+                "only_unwritten": bool(only_unwritten),
             }
 
         saved = _save_reevaluate_job(org["id"], state)
@@ -4684,6 +4695,14 @@ def trigger_vega_calibration(slug: str) -> dict[str, Any]:
                 "serving": (fit_data.get("report") or {}).get("serving", []),
             },
         )
+    try:
+        fit_data["reevaluate_job"] = start_reevaluate_job(
+            slug,
+            resume=False,
+            only_unwritten=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Falha ao disparar reclassificação pós-calibração (%s): %s", slug, exc)
     return fit_data
 
 
