@@ -171,6 +171,8 @@ export function UnivetEgPortal() {
   const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
   const [showAllOrders, setShowAllOrders] = useState(false);
+  const [showRepsSection, setShowRepsSection] = useState(true);
+  const [showInternalContactsSection, setShowInternalContactsSection] = useState(true);
   const [applyingLeadIds, setApplyingLeadIds] = useState<Set<number>>(new Set());
   const [triangulationMsg, setTriangulationMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const INITIAL_ORDERS_COUNT = 8;
@@ -1718,13 +1720,34 @@ export function UnivetEgPortal() {
               <section className="uvCard">
                 <div className="uvCardHeader">
                   <div>
-                    <h3 className="uvCardTitle">Rede de Representantes & Territórios Comerciais</h3>
+                    <h3 className="uvCardTitle">Rede de Representantes &amp; Territórios Comerciais</h3>
                     <p className="uvCardSubtitle">
                       Desempenho oficial de vendas por consultor e cobertura geográfica mapeada conforme faturamento do Nomus ERP.
                     </p>
                   </div>
+                  <div className="uvControlGroup">
+                    <button
+                      type="button"
+                      className="uvBtnGhost"
+                      style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 6 }}
+                      onClick={() => setShowRepsSection((prev) => !prev)}
+                      aria-expanded={showRepsSection}
+                    >
+                      {showRepsSection ? (
+                        <>
+                          <ChevronUp size={14} /> Recolher ({fmtInt(visibleReps.length)})
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={14} /> Expandir ({fmtInt(visibleReps.length)})
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
+                {showRepsSection && (
+                  <>
                 <div className="uvKpiRow">
                   <Tile
                     label="Representantes Ativos"
@@ -1889,6 +1912,8 @@ export function UnivetEgPortal() {
                     Todos os representantes estão excluídos pelo filtro. Clique em "Restaurar Todos" acima para reexibir.
                   </div>
                 )}
+                  </>
+                )}
               </section>
 
               {/* Deduplicação */}
@@ -2038,7 +2063,15 @@ export function UnivetEgPortal() {
                     </p>
                   </div>
                   <div className="uvControlGroup">
-                    <button type="button" className="uvBtnSecondary" disabled={busy !== null} onClick={handleScanInternalContacts}>
+                    <button
+                      type="button"
+                      className="uvBtnSecondary"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        setShowInternalContactsSection(true);
+                        handleScanInternalContacts();
+                      }}
+                    >
                       <ScanSearch size={14} className={busy === "internal_scan" ? "uvSpin" : undefined} />
                       {busy === "internal_scan" ? "Varrendo Kommo..." : "Validar base no Kommo"}
                     </button>
@@ -2051,9 +2084,28 @@ export function UnivetEgPortal() {
                       <Tag size={13} />
                       {busy === "internal_tag" ? "Aplicando tags..." : "Aplicar tags UNIVET_INTERNO / REPRESENTANTE"}
                     </button>
+                    <button
+                      type="button"
+                      className="uvBtnGhost"
+                      style={{ fontSize: 12, padding: "4px 10px", display: "inline-flex", alignItems: "center", gap: 6 }}
+                      onClick={() => setShowInternalContactsSection((prev) => !prev)}
+                      aria-expanded={showInternalContactsSection}
+                    >
+                      {showInternalContactsSection ? (
+                        <>
+                          <ChevronUp size={14} /> Recolher
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown size={14} /> Expandir ({36 + 17 + customContacts.length})
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
 
+                {showInternalContactsSection && (
+                  <>
                 {/* Área de Cadastro Rápido de Contatos Internos Adicionais */}
                 <div style={{ marginTop: 14, marginBottom: 14, padding: "12px 14px", background: "var(--uv-surface-2)", borderRadius: 8, border: "1px solid var(--uv-line)" }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
@@ -2232,6 +2284,8 @@ export function UnivetEgPortal() {
                     ) : (
                       <p className="uvEmpty">Nenhum dos contatos internos foi localizado nos contatos atuais do Kommo.</p>
                     )}
+                  </>
+                )}
                   </>
                 )}
               </section>
