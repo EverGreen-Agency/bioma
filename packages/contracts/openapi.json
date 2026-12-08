@@ -19802,6 +19802,17 @@
         "title": "PortalReevaluateInput",
         "type": "object"
       },
+      "PortalReevaluateStartInput": {
+        "properties": {
+          "resume": {
+            "default": true,
+            "title": "Resume",
+            "type": "boolean"
+          }
+        },
+        "title": "PortalReevaluateStartInput",
+        "type": "object"
+      },
       "PortalTrackingBackfillInput": {
         "properties": {
           "days": {
@@ -51160,6 +51171,206 @@
           }
         },
         "summary": "Portal Eg Classify Reevaluate",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/reevaluate/start": {
+      "post": {
+        "description": "Inicia ou retoma em segundo plano no servidor a reavaliação de regras.",
+        "operationId": "portal_eg_classify_reevaluate_start_portal_api__slug__eg_classification_reevaluate_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PortalReevaluateStartInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classify Reevaluate Start Portal Api  Slug  Eg Classification Reevaluate Start Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classify Reevaluate Start",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/reevaluate/status": {
+      "get": {
+        "description": "Retorna o andamento persistido do job de reavaliação em segundo plano.",
+        "operationId": "portal_eg_classify_reevaluate_status_portal_api__slug__eg_classification_reevaluate_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classify Reevaluate Status Portal Api  Slug  Eg Classification Reevaluate Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classify Reevaluate Status",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/reevaluate/stop": {
+      "post": {
+        "description": "Pausa a reavaliação em segundo plano preservando o cursor no banco.",
+        "operationId": "portal_eg_classify_reevaluate_stop_portal_api__slug__eg_classification_reevaluate_stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classify Reevaluate Stop Portal Api  Slug  Eg Classification Reevaluate Stop Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classify Reevaluate Stop",
         "tags": [
           "portal"
         ]
