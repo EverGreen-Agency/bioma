@@ -466,11 +466,17 @@ export const portalApi = {
     }),
   reevaluateStatus: (slug: string, key: string) =>
     portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/status`, { key }),
-  reevaluateStart: (slug: string, key: string, resume = true) =>
+  reevaluateStart: (
+    slug: string,
+    key: string,
+    resume = true,
+    onlyUnwritten = true,
+    forceModelRecheck = true,
+  ) =>
     portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/start`, {
       method: "POST",
       key,
-      body: { resume },
+      body: { resume, only_unwritten: onlyUnwritten, force_model_recheck: forceModelRecheck },
     }),
   reevaluateStop: (slug: string, key: string) =>
     portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/stop`, {

@@ -15344,6 +15344,16 @@ export interface components {
         /** PortalReevaluateStartInput */
         PortalReevaluateStartInput: {
             /**
+             * Force Model Recheck
+             * @default true
+             */
+            force_model_recheck: boolean;
+            /**
+             * Only Unwritten
+             * @default true
+             */
+            only_unwritten: boolean;
+            /**
              * Resume
              * @default true
              */

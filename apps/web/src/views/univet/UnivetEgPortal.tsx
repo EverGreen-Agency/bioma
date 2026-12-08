@@ -816,9 +816,18 @@ export function UnivetEgPortal() {
       return `Calibração Laya-Vega concluída (${fmtInt(res.report.n_rows)} leads) · Heads ativas: ${servingList}. Reclassificação automática dos leads não gravados iniciada em 2º plano.`;
     });
 
+  const handleStartUnwrittenReevaluate = () =>
+    run("reevaluate", async () => {
+      const st = await portalApi.reevaluateStart(SLUG, key, false, true, true);
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
+      return st.status === "completed"
+        ? "Nenhum lead não gravado na fila para reclassificar."
+        : `Reclassificação de ${fmtInt(st.total)} leads não gravados iniciada em 2º plano (incluindo etapas + data/hora).`;
+    });
+
   const handleResumeReevaluate = () =>
     run("reevaluate", async () => {
-      const st = await portalApi.reevaluateStart(SLUG, key, true);
+      const st = await portalApi.reevaluateStart(SLUG, key, true, true, true);
       void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
       return `Reclassificação retomada em segundo plano (${fmtInt(st.processed)}/${fmtInt(st.total)} verificados).`;
     });
@@ -2672,6 +2681,18 @@ export function UnivetEgPortal() {
                                 >
                                   <Activity size={13} />{" "}
                                   {busy === "benchmark" ? "Rodando Benchmark A/B..." : "Benchmark A/B (Laya Atual vs Vega)"}
+                                </button>
+                              )}
+
+                              {reevaluateJob?.status !== "running" && (
+                                <button
+                                  type="button"
+                                  className="uvBtnSecondary"
+                                  disabled={busy !== null}
+                                  onClick={handleStartUnwrittenReevaluate}
+                                  title="Reavalia apenas leads ainda não gravados usando o modelo atual + regras de etapa (Incoming/01/02) + datas das conversas, sem mexer nos gravados nem em edições humanas"
+                                >
+                                  <RefreshCw size={13} /> Reclassificar pendentes (2º plano)
                                 </button>
                               )}
 

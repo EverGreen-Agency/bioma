@@ -1462,6 +1462,7 @@ def _classify_lead(
     auto_move_stage: bool = False,
     extra_contacts: list[dict[str, str]] | None = None,
     cached_row: dict[str, Any] | None = None,
+    force_model_recheck: bool = False,
 ) -> dict:
     lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts,companies"})
     phone, contact_tags, contact_obj = _contact_info(api, lead)
@@ -1512,16 +1513,30 @@ def _classify_lead(
     if "origem" in origin_decisions:
         decisions["origem"] = origin_decisions["origem"]
 
-    # Se estivermos reavaliando regras sem novas mensagens e o modelo já rodou antes, reaproveita decisões anteriores do modelo
+    # Lê as etapas do pipeline atual do lead (sem nunca cruzar para outro funil)
+    stages_by_pipeline: dict[int, list[lead_classifier.StageInfo]] = {}
+    try:
+        stages_by_pipeline = _cached_pipeline_stages(api, organization_id) if organization_id else _pipeline_stages(api)
+    except httpx.HTTPError:
+        stages_by_pipeline = {}
+    _pid, pipeline_stages, current_stage = _resolve_lead_stage(lead, stages_by_pipeline)
+    stage_targets = lead_classifier.allowed_stage_targets(current_stage, pipeline_stages)
+
+    # Se estivermos reavaliando apenas regras sem novas mensagens e o modelo já rodou antes
+    # (inclusive já avaliando etapa se elegível), reaproveita previsões anteriores do modelo
     reuse_model_fields: dict[str, dict[str, Any]] | None = None
+    cached_fields = cached_row.get("fields") if cached_row and isinstance(cached_row.get("fields"), dict) else None
+    missing_stage_eval = bool(current_stage and stage_targets and lead_classifier.STAGE_FIELD_KEY not in (cached_fields or {}))
     if (
-        cached_row
+        not force_model_recheck
+        and not missing_stage_eval
+        and cached_row
         and cached_row.get("engine") == "modelo"
         and int(cached_row.get("messages_count") or 0) == len(messages)
         and cached_row.get("status") not in ("erro", "aguardando_cliente", "sem_sinal", "sem_conversa")
-        and isinstance(cached_row.get("fields"), dict)
+        and cached_fields is not None
     ):
-        reuse_model_fields = cached_row["fields"]
+        reuse_model_fields = cached_fields
 
     # Extração cadastral híbrida (Módulo 11 + Regex + Gemini JSON para Razão Social / Endereço)
     profile_decisions = lead_classifier.extract_profile_fields_rules(customer_text, specs)
@@ -1548,14 +1563,6 @@ def _classify_lead(
     engine = "modelo" if reuse_model_fields is not None else "regras"
     model_error = None
 
-    # Lê as etapas do pipeline atual do lead (sem nunca cruzar para outro funil)
-    stages_by_pipeline: dict[int, list[lead_classifier.StageInfo]] = {}
-    try:
-        stages_by_pipeline = _cached_pipeline_stages(api, organization_id) if organization_id else _pipeline_stages(api)
-    except httpx.HTTPError:
-        stages_by_pipeline = {}
-    _pid, pipeline_stages, current_stage = _resolve_lead_stage(lead, stages_by_pipeline)
-    stage_targets = lead_classifier.allowed_stage_targets(current_stage, pipeline_stages)
     rep_decisions = lead_classifier.classify_representative_from_transcript(
         transcript, specs, current_stage=current_stage, stage_targets=stage_targets
     )
@@ -1740,6 +1747,7 @@ def _classify_and_store(
     auto_move_stage: bool = False,
     extra_contacts: list[dict[str, str]] | None = None,
     cached_row: dict[str, Any] | None = None,
+    force_model_recheck: bool = False,
 ) -> dict:
     try:
         result = _classify_lead(
@@ -1751,6 +1759,7 @@ def _classify_and_store(
             auto_move_stage=auto_move_stage,
             extra_contacts=extra_contacts,
             cached_row=cached_row,
+            force_model_recheck=force_model_recheck,
         )
         error = result.get("model_error")
     except httpx.HTTPError as exc:
@@ -1814,6 +1823,7 @@ def reevaluate_existing_classifications(
     after_lead_id: int | None = None,
     delay_seconds: float = 0.05,
     only_unwritten: bool = False,
+    force_model_recheck: bool = False,
 ) -> dict[str, Any]:
     """Reavalia leads já classificados sem zerar o histórico nem perder leads gravados/edições humanas."""
     with connect() as conn:
@@ -1860,6 +1870,7 @@ def reevaluate_existing_classifications(
                 auto_move_stage=False,
                 extra_contacts=extra_contacts,
                 cached_row=dict(row),
+                force_model_recheck=force_model_recheck,
             )
             stats["processed"] += 1
             if res["status"] == "interno_ignorado":
@@ -1909,6 +1920,7 @@ def _normalize_reevaluate_job(raw: dict | None, *, total_default: int = 0) -> di
         "finished_at": data.get("finished_at"),
         "error": data.get("error"),
         "only_unwritten": bool(data.get("only_unwritten", False)),
+        "force_model_recheck": bool(data.get("force_model_recheck", False)),
     }
 
 
@@ -1942,6 +1954,7 @@ def _run_reevaluate_job_worker(
                 after_lead_id=state["last_lead_id"],
                 delay_seconds=delay_seconds,
                 only_unwritten=bool(state.get("only_unwritten", False)),
+                force_model_recheck=bool(state.get("force_model_recheck", False)),
             )
             now = _now_iso()
             state["total"] = max(int(state["total"]), int(chunk["total"]))
@@ -2014,6 +2027,7 @@ def start_reevaluate_job(
     chunk_limit: int = 10,
     delay_seconds: float = 0.05,
     only_unwritten: bool = False,
+    force_model_recheck: bool = False,
 ) -> dict[str, Any]:
     """Inicia ou retoma em segundo plano no servidor a reavaliação dos leads."""
     with _REEVALUATE_LOCK:
@@ -2061,6 +2075,7 @@ def start_reevaluate_job(
                 "finished_at": now if total_now == 0 else None,
                 "error": None,
                 "only_unwritten": bool(only_unwritten),
+                "force_model_recheck": bool(force_model_recheck),
             }
 
         saved = _save_reevaluate_job(org["id"], state)
@@ -4707,6 +4722,7 @@ def trigger_vega_calibration(slug: str) -> dict[str, Any]:
             slug,
             resume=False,
             only_unwritten=True,
+            force_model_recheck=True,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Falha ao disparar reclassificação pós-calibração (%s): %s", slug, exc)

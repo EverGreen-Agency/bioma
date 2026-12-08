@@ -361,7 +361,7 @@ _UNIVET_PIPELINE_RAW = [
         "name": "Univet Loupes | Inbound",
         "_embedded": {
             "statuses": [
-                {"id": 100, "name": "Etapa de Leads de Entrada", "sort": 10},
+                {"id": 100, "name": "Incoming leads", "sort": 10},
                 {"id": 101, "name": "01 Qualificação IA", "sort": 20},
                 {"id": 102, "name": "02 Primeiro atendimento", "sort": 30},
                 {"id": 103, "name": "03 Clientes em dúvida", "sort": 40},
@@ -391,10 +391,16 @@ def test_transicao_etapa_so_atua_a_partir_da_03_e_nunca_retrocede():
 
     stages = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)[9001]
 
-    # Etapas intocáveis: Entrada, 01, 02, 05 Pós-Venda, Venda Ganha, Venda Perdida
-    for sid in (100, 101, 102, 105, 142, 143):
+    # Etapas intocáveis pela IA: 05 Pós-Venda, Venda Ganha e Venda Perdida
+    for sid in (105, 142, 143):
         st = find_stage(stages, status_id=sid)
         assert allowed_stage_targets(st, stages) == []
+
+    # Incoming leads, 01 Qualificação IA e 02 Primeiro atendimento podem avançar para 03..08 ou Perdido
+    for sid in (100, 101, 102):
+        st = find_stage(stages, status_id=sid)
+        assert st is not None and st.code in ("entrada", "01_qualificacao_ia", "02_primeiro_atendimento")
+        assert [t.status_id for t in allowed_stage_targets(st, stages)] == [103, 104, 105, 106, 107, 108, 143]
 
     # A partir de 03 Clientes em dúvida: pode ir para 04, 05, 06, 07, 08 ou Venda Perdida (nunca Venda Ganha)
     st03 = find_stage(stages, status_id=103)
@@ -406,9 +412,9 @@ def test_transicao_etapa_so_atua_a_partir_da_03_e_nunca_retrocede():
     assert STAGE_KEEP_CURRENT in q["criteria"]
     assert "nunca o DDD" in q["instructions"]
 
-    # Limiar de confiança: 0.84 rejeitado; 0.88 aceito; Venda Perdida exige >= 0.90
-    assert stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.84}, st03, targets03) is None
-    dec_rep = stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.88}, st03, targets03)
+    # Limiar de confiança: 0.74 rejeitado; 0.78 aceito; Venda Perdida exige >= 0.90
+    assert stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.74}, st03, targets03) is None
+    dec_rep = stage_decision_from_answer({"choice": "06 Representante", "confidence": 0.78}, st03, targets03)
     assert dec_rep is not None and dec_rep["status_id"] == 106 and dec_rep["from_stage"] == "03 Clientes em dúvida"
     assert stage_decision_from_answer({"choice": "Venda Perdida", "confidence": 0.87}, st03, targets03) is None
     dec_lost = stage_decision_from_answer({"choice": "Venda Perdida", "confidence": 0.92}, st03, targets03)
@@ -955,7 +961,11 @@ def test_etapa_03_clientes_em_duvida_habilitada_no_seletor_humano():
     stages = stages_by_pipeline[9001]
     st01 = find_stage(stages, status_id=101)
     st03 = find_stage(stages, status_id=103)
-    assert can_apply_stage_transition(st01, st03, is_human_override=False) is False
+    st06 = find_stage(stages, status_id=106)
+    st_won = find_stage(stages, status_id=142)
+    assert can_apply_stage_transition(st01, st03, is_human_override=False) is True
+    assert can_apply_stage_transition(st06, st03, is_human_override=False) is False
+    assert can_apply_stage_transition(st_won, st03, is_human_override=True) is False
     assert can_apply_stage_transition(st01, st03, is_human_override=True) is True
 
     fit_q = build_stage_fit_question(stages_by_pipeline)
