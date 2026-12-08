@@ -50,6 +50,8 @@ class PortalReevaluateInput(BaseModel):
 
 class PortalReevaluateStartInput(BaseModel):
     resume: bool = True
+    only_unwritten: bool = True
+    force_model_recheck: bool = True
 
 
 class PortalClassifyTestInput(BaseModel):
@@ -261,7 +263,12 @@ def portal_eg_classify_reevaluate_status(slug: str) -> dict:
 @router.post("/eg/classification/reevaluate/start", dependencies=[Depends(admin_key)])
 def portal_eg_classify_reevaluate_start(slug: str, payload: PortalReevaluateStartInput | None = None) -> dict:
     """Inicia ou retoma em segundo plano no servidor a reavaliação de regras."""
-    return kommo_portal.start_reevaluate_job(slug, resume=(payload.resume if payload else True))
+    return kommo_portal.start_reevaluate_job(
+        slug,
+        resume=(payload.resume if payload else True),
+        only_unwritten=(payload.only_unwritten if payload else True),
+        force_model_recheck=(payload.force_model_recheck if payload else True),
+    )
 
 
 @router.post("/eg/classification/reevaluate/stop", dependencies=[Depends(admin_key)])

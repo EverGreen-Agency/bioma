@@ -19804,6 +19804,16 @@
       },
       "PortalReevaluateStartInput": {
         "properties": {
+          "force_model_recheck": {
+            "default": true,
+            "title": "Force Model Recheck",
+            "type": "boolean"
+          },
+          "only_unwritten": {
+            "default": true,
+            "title": "Only Unwritten",
+            "type": "boolean"
+          },
           "resume": {
             "default": true,
             "title": "Resume",

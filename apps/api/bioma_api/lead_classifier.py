@@ -59,7 +59,7 @@ STAGE_FIELD_KEY = "etapa"
 STAGE_FIELD_LABEL = "Etapa do funil"
 STAGE_KEEP_CURRENT = "manter_etapa_atual"
 STAGE_QUESTION_PROMPT = "Com base na conversa completa até agora, para qual próxima etapa do funil este lead deve avançar?"
-STAGE_MIN_CONFIDENCE = 0.85
+STAGE_MIN_CONFIDENCE = 0.75
 STAGE_LOST_MIN_CONFIDENCE = 0.90
 
 KOMMO_WON_STATUS_ID = 142
@@ -1234,11 +1234,24 @@ _STAGE_CODE_PRIORITY: dict[str, int] = {
     "won": 100,
 }
 
+_EARLY_HUMAN_TARGETS: tuple[str, ...] = (
+    "03_duvida",
+    "04_repescagem",
+    "05_pos_venda",
+    "06_representante",
+    "07_visita_regiao",
+    "08_visita_sp",
+    "lost",
+)
+
 # Regras de progressão dentro do mesmo funil:
-# - Nunca toca em Entrada, 01 Qualificação IA, 02 Primeiro atendimento, 05 Pós-Venda, Ganho ou Perdido.
+# - Leads em Entrada / 01 Qualificação IA / 02 Primeiro atendimento podem avançar para 03..08 ou Perdido.
+# - Nunca toca em 05 Pós-Venda, Ganho ou Perdido (Venda Ganha é exclusiva da triangulação Nomus ERP).
 # - Nunca retrocede etapas comerciais (06 não volta p/ 03/04; 07/08 não voltam p/ 03/04/05/06).
-# - Venda Ganha é exclusiva da triangulação Nomus ERP.
 _ALLOWED_STAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "entrada": _EARLY_HUMAN_TARGETS,
+    "01_qualificacao_ia": _EARLY_HUMAN_TARGETS,
+    "02_primeiro_atendimento": _EARLY_HUMAN_TARGETS,
     "03_duvida": ("04_repescagem", "05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
     "04_repescagem": ("05_pos_venda", "06_representante", "07_visita_regiao", "08_visita_sp", "lost"),
     "06_representante": ("07_visita_regiao", "08_visita_sp", "lost"),
@@ -1263,8 +1276,8 @@ _STAGE_CRITERIA: dict[str, str] = {
         "especificações, valores ou condições, ainda sem encaminhamento ou agendamento."
     ),
     "04_repescagem": (
-        "O cliente parou de responder após o atendimento humano, esfriou, ou afirmou que não quer ou não pode "
-        "avançar agora e prefere retomar depois."
+        "O cliente recebeu atendimento humano (ou valores/catálogo) e parou de responder há vários dias, "
+        "esfriou, ou afirmou que não quer ou não pode avançar agora e prefere retomar depois. Use as datas das mensagens."
     ),
     "05_pos_venda": (
         "O atendimento trata na verdade de cliente já existente buscando pós-venda, garantia, reparo/manutenção "
@@ -1302,7 +1315,7 @@ def canonical_stage_code(name: str | None, status_id: int | None = None) -> str 
         return "won"
     if "venda perdida" in norm or "perdido" in norm or "fechado e nao realizado" in norm:
         return "lost"
-    if "leads de entrada" in norm or "unsorted" in norm or norm == "entrada":
+    if "leads de entrada" in norm or "incoming lead" in norm or "unsorted" in norm or norm == "entrada":
         return "entrada"
     if norm.startswith("01 ") or "qualificacao ia" in norm:
         return "01_qualificacao_ia"
@@ -1402,10 +1415,11 @@ def build_stage_question(current_stage: StageInfo, targets: list[StageInfo]) -> 
     )
     instructions = (
         f"O lead está atualmente na etapa '{current_stage.name}'. {STAGE_QUESTION_PROMPT} "
-        f"(Atenção: escolha uma nova etapa APENAS se a conversa comprovar claramente a transição — por exemplo, "
-        f"agendamento efetivamente confirmado para etapas de visita, ou encaminhamento ativo para representante. "
-        f"Para distinguir visita em SP vs outra região, use APENAS o que foi dito na conversa, nunca o DDD. "
-        f"Na dúvida ou sem evidência suficiente, selecione obrigatoriamente '{STAGE_KEEP_CURRENT}')."
+        f"(Atenção: se houve apenas saudação inicial ou automação sem atendimento humano nem avanço, "
+        f"mantenha '{STAGE_KEEP_CURRENT}'. Se já houve atendimento humano e a conversa/datas comprovam "
+        f"dúvidas em andamento, parada sem resposta há dias [repescagem], pós-venda, representante, visita confirmada "
+        f"ou recusa definitiva, escolha a etapa correspondente. "
+        f"Para distinguir visita em SP vs outra região, use APENAS o que foi dito na conversa, nunca o DDD)."
     )
     return {"type": "choice", "instructions": instructions, "criteria": criteria}
 
