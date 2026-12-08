@@ -186,6 +186,14 @@ export type EgReevaluateProgress = {
   errors: number;
 };
 
+export type EgReevaluateJobStatus = EgReevaluateProgress & {
+  status: "idle" | "running" | "paused" | "completed" | "error";
+  started_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
+};
+
 export type EgClassificationField = {
   key: string;
   label: string;
@@ -455,6 +463,19 @@ export const portalApi = {
       method: "POST",
       key,
       body: { limit, after_lead_id: afterLeadId },
+    }),
+  reevaluateStatus: (slug: string, key: string) =>
+    portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/status`, { key }),
+  reevaluateStart: (slug: string, key: string, resume = true) =>
+    portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/start`, {
+      method: "POST",
+      key,
+      body: { resume },
+    }),
+  reevaluateStop: (slug: string, key: string) =>
+    portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/stop`, {
+      method: "POST",
+      key,
     }),
   classificationResults: (
     slug: string,

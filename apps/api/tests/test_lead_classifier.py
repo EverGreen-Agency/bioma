@@ -1067,6 +1067,92 @@ def test_reevaluate_keyset_pagination_and_preserva_gravado(monkeypatch):
     assert p2["kept_written"] == 1
 
 
+def test_reevaluate_background_job_completa_e_retoma_apos_restart(monkeypatch):
+    from contextlib import contextmanager
+    import time
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    stored: dict = {}
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    class FakeApi:
+        def close(self):
+            return None
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal, "_custom_internal_contacts_for_org", lambda _conn, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_api", lambda _conn, _oid: FakeApi())
+    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda _api, _oid: [])
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "list_all_lead_classifications",
+        lambda _conn, _oid, **_kw: [
+            {"lead_id": 10, "status": "gravado", "trigger": "historico", "fields_written": 2, "fields": {}},
+            {"lead_id": 30, "status": "sugerido", "trigger": "webhook", "fields_written": 0, "fields": {}},
+            {"lead_id": 20, "status": "gravado", "trigger": "historico", "fields_written": 1, "fields": {}},
+        ],
+    )
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_background_job",
+        lambda _conn, _oid, name: dict(stored[name]) if name in stored else None,
+    )
+
+    def fake_upsert(_conn, _oid, name, payload):
+        stored[name] = dict(payload)
+        return dict(payload)
+
+    monkeypatch.setattr(kommo_portal.kommo_repo, "upsert_background_job", fake_upsert)
+
+    seen: list[int] = []
+
+    def fake_store(_oid, _api, _specs, lid, **_kw):
+        seen.append(lid)
+        return {"status": "sugerido" if lid == 30 else "gravado"}
+
+    monkeypatch.setattr(kommo_portal, "_classify_and_store", fake_store)
+
+    # 1. Simula estado interrompido por restart no meio da execução (lead 30 já feito)
+    stored[kommo_portal._REEVALUATE_JOB_NAME] = {
+        "status": "running",
+        "total": 3,
+        "processed": 1,
+        "remaining": 2,
+        "last_lead_id": 30,
+        "promoted_to_pending": 1,
+        "kept_written": 0,
+        "removed_internal": 0,
+        "errors": 0,
+    }
+    recovered = kommo_portal.get_reevaluate_job_status("univet")
+    assert recovered["status"] == "paused"
+    assert recovered["last_lead_id"] == 30
+
+    # 2. Retoma em segundo plano: não repassa o lead 30, processa apenas [20, 10]
+    started = kommo_portal.start_reevaluate_job("univet", resume=True, chunk_limit=1, delay_seconds=0)
+    assert started["status"] == "running"
+
+    for _ in range(50):
+        st = kommo_portal.get_reevaluate_job_status("univet")
+        if st["status"] == "completed":
+            break
+        time.sleep(0.02)
+
+    final = kommo_portal.get_reevaluate_job_status("univet")
+    assert final["status"] == "completed"
+    assert final["processed"] == 3
+    assert final["remaining"] == 0
+    assert seen == [20, 10]
+
+
+
 
 
 

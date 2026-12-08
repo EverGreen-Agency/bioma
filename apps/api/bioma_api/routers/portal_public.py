@@ -48,6 +48,10 @@ class PortalReevaluateInput(BaseModel):
     after_lead_id: int | None = None
 
 
+class PortalReevaluateStartInput(BaseModel):
+    resume: bool = True
+
+
 class PortalClassifyTestInput(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
     phone: str | None = None
@@ -246,6 +250,24 @@ def portal_eg_classify_reevaluate(slug: str, payload: PortalReevaluateInput) -> 
     return kommo_portal.reevaluate_existing_classifications(
         slug, limit=payload.limit, after_lead_id=payload.after_lead_id
     )
+
+
+@router.get("/eg/classification/reevaluate/status", dependencies=[Depends(admin_key)])
+def portal_eg_classify_reevaluate_status(slug: str) -> dict:
+    """Retorna o andamento persistido do job de reavaliação em segundo plano."""
+    return kommo_portal.get_reevaluate_job_status(slug)
+
+
+@router.post("/eg/classification/reevaluate/start", dependencies=[Depends(admin_key)])
+def portal_eg_classify_reevaluate_start(slug: str, payload: PortalReevaluateStartInput | None = None) -> dict:
+    """Inicia ou retoma em segundo plano no servidor a reavaliação de regras."""
+    return kommo_portal.start_reevaluate_job(slug, resume=(payload.resume if payload else True))
+
+
+@router.post("/eg/classification/reevaluate/stop", dependencies=[Depends(admin_key)])
+def portal_eg_classify_reevaluate_stop(slug: str) -> dict:
+    """Pausa a reavaliação em segundo plano preservando o cursor no banco."""
+    return kommo_portal.stop_reevaluate_job(slug)
 
 
 @router.get("/eg/classification/results", dependencies=[Depends(admin_key)])

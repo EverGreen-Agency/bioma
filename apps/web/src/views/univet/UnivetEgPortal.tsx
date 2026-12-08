@@ -47,7 +47,6 @@ import {
   type EgClassificationField,
   type EgClassificationStatusFilter,
   type EgClassifyProgress,
-  type EgReevaluateProgress,
   type EgFieldOptionSpec,
   type EgInternalContactsScan,
   type EgVegaBenchmarkResult,
@@ -261,7 +260,6 @@ export function UnivetEgPortal() {
   const [resultsPage, setResultsPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<EgClassificationStatusFilter>("pending");
   const [classifyProgress, setClassifyProgress] = useState<EgClassifyProgress | null>(null);
-  const [reevaluateProgress, setReevaluateProgress] = useState<EgReevaluateProgress | null>(null);
   const [liveStream, setLiveStream] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
@@ -368,6 +366,24 @@ export function UnivetEgPortal() {
     enabled: Boolean(data?.kommo.configured),
     staleTime: 30_000,
   });
+  const reevaluateJobQuery = useQuery({
+    queryKey: ["eg-reevaluate-status", SLUG, key],
+    queryFn: () => portalApi.reevaluateStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2500 : false),
+  });
+  const reevaluateJob = reevaluateJobQuery.data;
+  const isReevaluating = reevaluateJob?.status === "running";
+  const lastReevalProcessedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!reevaluateJob) return;
+    if (reevaluateJob.processed !== lastReevalProcessedRef.current) {
+      lastReevalProcessedRef.current = reevaluateJob.processed;
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG] });
+    }
+  }, [reevaluateJob, queryClient]);
 
   const feedList = results.data?.results ?? [];
   const activeLead =
@@ -582,28 +598,24 @@ export function UnivetEgPortal() {
       return `${stopRef.current ? "Interrompido" : "Diagnóstico concluído"}: ${fmtInt(count)} leads analisados com sugestões geradas. ${fmtInt(last?.remaining ?? 0)} restantes na fila.`;
     });
 
-  const handleReevaluate = () =>
+  const handleStartReevaluate = (resume: boolean) =>
     run("reevaluate", async () => {
-      let afterLeadId: number | null = null;
-      let totalDone = 0;
-      let promoted = 0;
-      let removed = 0;
-      let last: EgReevaluateProgress | null = null;
-      do {
-        last = await portalApi.reevaluateClassification(SLUG, key, 10, afterLeadId);
-        totalDone += last.processed;
-        promoted += last.promoted_to_pending;
-        removed += last.removed_internal;
-        afterLeadId = last.last_lead_id;
-        setReevaluateProgress({
-          ...last,
-          processed: totalDone,
-          promoted_to_pending: promoted,
-          removed_internal: removed,
-        });
-        void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
-      return `${stopRef.current ? "Interrompido" : "Reavaliação concluída"}: ${fmtInt(totalDone)} leads verificados (${fmtInt(promoted)} com nova sugestão pendente, ${fmtInt(removed)} internos/rep removidos).`;
+      const st = await portalApi.reevaluateStart(SLUG, key, resume);
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
+      if (st.status === "completed") {
+        return "Nenhum lead na fila para reavaliar.";
+      }
+      if (resume && st.processed > 0) {
+        return `Reavaliação retomada em segundo plano (${fmtInt(st.processed)}/${fmtInt(st.total)} já verificados).`;
+      }
+      return "Reavaliação iniciada em segundo plano no servidor. Você pode atualizar ou fechar a página que o servidor continua.";
+    });
+
+  const handleStopReevaluate = () =>
+    run("reevaluate", async () => {
+      const st = await portalApi.reevaluateStop(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
+      return `Reavaliação pausada em ${fmtInt(st.processed)}/${fmtInt(st.total)} leads. Ao clicar em Continuar, retoma de onde parou.`;
     });
 
   const handleApplySelected = () =>
@@ -2460,9 +2472,9 @@ export function UnivetEgPortal() {
                     </div>
 
                     <div className="uvControlGroup" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                      {busy === "classify" || busy === "reevaluate" ? (
+                      {busy === "classify" ? (
                         <button type="button" className="uvBtnSecondary" onClick={() => (stopRef.current = true)}>
-                          <Square size={13} /> {busy === "reevaluate" ? "Parar Reavaliação" : "Parar Análise"}
+                          <Square size={13} /> Parar Análise
                         </button>
                       ) : (
                         <div style={{ display: "flex", gap: 6, alignItems: "center", background: "var(--uv-surface-2)", padding: "4px 8px", borderRadius: 8, border: "1px solid var(--uv-line)", flexWrap: "wrap" }}>
@@ -2478,15 +2490,47 @@ export function UnivetEgPortal() {
                           >
                             <Play size={13} /> Analisar Conversas com IA
                           </button>
-                          {(classification?.total ?? 0) > 0 && (
+                          {isReevaluating ? (
+                            <button
+                              type="button"
+                              className="uvBtnSecondary"
+                              disabled={busy !== null}
+                              onClick={handleStopReevaluate}
+                              title="Pausa a reavaliação no servidor preservando o ponto atual para continuar depois"
+                            >
+                              <Square size={13} /> Pausar Reavaliação (2º plano)
+                            </button>
+                          ) : reevaluateJob && (reevaluateJob.status === "paused" || reevaluateJob.status === "error") && reevaluateJob.remaining > 0 ? (
+                            <>
+                              <button
+                                type="button"
+                                className="uvBtnSecondary"
+                                disabled={busy !== null || !data.kommo.fetched_at}
+                                onClick={() => handleStartReevaluate(true)}
+                                title="Retoma exatamente de onde parou sem refazer os leads já processados"
+                              >
+                                <Play size={13} /> Continuar Reavaliação ({fmtInt(reevaluateJob.remaining)} restantes)
+                              </button>
+                              <button
+                                type="button"
+                                className="uvBtnGhost"
+                                style={{ fontSize: 11, padding: "4px 8px" }}
+                                disabled={busy !== null || !data.kommo.fetched_at}
+                                onClick={() => handleStartReevaluate(false)}
+                                title="Recomeça a fila inteira do início em segundo plano"
+                              >
+                                <RefreshCw size={12} /> Reiniciar do zero
+                              </button>
+                            </>
+                          ) : (classification?.total ?? 0) > 0 && (
                             <button
                               type="button"
                               className="uvBtnSecondary"
                               disabled={busy !== null || !data.kommo.fetched_at}
-                              onClick={handleReevaluate}
-                              title="Reavalia os leads já lidos com as novas regras de Representantes e UTMs → Origem sem apagar o histórico nem perder leads já gravados"
+                              onClick={() => handleStartReevaluate(false)}
+                              title="Roda no servidor em segundo plano (pode fechar ou atualizar a página) sem apagar o histórico nem perder leads já gravados"
                             >
-                              <RefreshCw size={13} /> Reavaliar regras novas
+                              <RefreshCw size={13} /> Reavaliar regras novas (2º plano)
                             </button>
                           )}
                         </div>
@@ -2774,10 +2818,34 @@ export function UnivetEgPortal() {
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
                     )}
-                    {busy === "reevaluate" && reevaluateProgress && (
-                      <p className="uvChartNote">
-                        Reavaliando regras (Representantes + UTMs): {fmtInt(reevaluateProgress.processed)} de {fmtInt(reevaluateProgress.total)} verificados · {fmtInt(reevaluateProgress.remaining)} restantes ({fmtInt(reevaluateProgress.promoted_to_pending)} com sugestão pendente, {fmtInt(reevaluateProgress.removed_internal)} internos/rep removidos).
-                      </p>
+                    {reevaluateJob && (reevaluateJob.status === "running" || reevaluateJob.status === "paused" || reevaluateJob.status === "error" || (reevaluateJob.status === "completed" && reevaluateJob.processed > 0)) && (
+                      <div style={{ margin: "10px 0 12px", padding: "10px 12px", borderRadius: 8, background: "var(--uv-surface-2)", border: "1px solid var(--uv-line)" }}>
+                        <div style={{ fontSize: 12.5, color: "var(--uv-text)", marginBottom: reevaluateJob.status === "running" || reevaluateJob.status === "paused" ? 6 : 0 }}>
+                          {reevaluateJob.status === "running" && (
+                            <>
+                              <strong>Reavaliando em segundo plano no servidor:</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} verificados · {fmtInt(reevaluateJob.remaining)} restantes ({fmtInt(reevaluateJob.promoted_to_pending)} com sugestão pendente, {fmtInt(reevaluateJob.removed_internal)} internos/rep removidos). Você pode fechar ou atualizar a página que o servidor continua.
+                            </>
+                          )}
+                          {reevaluateJob.status === "paused" && (
+                            <>
+                              <strong>Reavaliação pausada:</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} verificados · {fmtInt(reevaluateJob.remaining)} restantes. Clique em <em>Continuar Reavaliação</em> para retomar exatamente de onde parou.
+                            </>
+                          )}
+                          {reevaluateJob.status === "completed" && (
+                            <>
+                              <strong>Reavaliação em segundo plano concluída:</strong> {fmtInt(reevaluateJob.processed)} leads verificados ({fmtInt(reevaluateJob.promoted_to_pending)} com nova sugestão pendente, {fmtInt(reevaluateJob.removed_internal)} internos/rep removidos).
+                            </>
+                          )}
+                          {reevaluateJob.status === "error" && (
+                            <>
+                              <strong>Reavaliação interrompida por erro</strong> em {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} ({reevaluateJob.error ?? "erro inesperado"}). Clique em <em>Continuar Reavaliação</em> para retomar.
+                            </>
+                          )}
+                        </div>
+                        {(reevaluateJob.status === "running" || reevaluateJob.status === "paused") && (
+                          <Progress done={reevaluateJob.processed} total={reevaluateJob.total} />
+                        )}
+                      </div>
                     )}
 
                     <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>

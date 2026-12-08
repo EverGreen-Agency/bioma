@@ -793,3 +793,38 @@ def save_portal_ai_report(conn, organization_id: UUID, report: dict) -> dict:
         """,
         (organization_id, Jsonb(report)),
     ).fetchone()
+
+
+def get_background_job(conn, organization_id: UUID, job_name: str) -> dict | None:
+    try:
+        row = conn.execute(
+            """
+            select background_jobs -> %s as job
+            from kommo_portal_settings
+            where organization_id = %s
+            """,
+            (job_name, organization_id),
+        ).fetchone()
+    except Exception:
+        return None
+    if not row:
+        return None
+    job = row.get("job") if isinstance(row, dict) else None
+    return dict(job) if isinstance(job, dict) else None
+
+
+def upsert_background_job(conn, organization_id: UUID, job_name: str, payload: dict) -> dict:
+    row = conn.execute(
+        """
+        insert into kommo_portal_settings (organization_id, background_jobs, updated_at)
+        values (%s, jsonb_build_object(%s::text, %s), now())
+        on conflict (organization_id) do update set
+            background_jobs = coalesce(kommo_portal_settings.background_jobs, '{}'::jsonb)
+                || jsonb_build_object(%s::text, %s),
+            updated_at = now()
+        returning background_jobs -> %s as job
+        """,
+        (organization_id, job_name, Jsonb(payload), job_name, Jsonb(payload), job_name),
+    ).fetchone()
+    job = row.get("job") if isinstance(row, dict) else None
+    return dict(job) if isinstance(job, dict) else dict(payload)

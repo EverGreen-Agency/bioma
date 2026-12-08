@@ -23,6 +23,7 @@ import hmac
 import json
 import logging
 import secrets
+import threading
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -1872,6 +1873,219 @@ def reevaluate_existing_classifications(
     finally:
         api.close()
     return stats
+
+
+_REEVALUATE_JOB_NAME = "reevaluate_rules"
+_REEVALUATE_LOCK = threading.Lock()
+_REEVALUATE_THREADS: dict[str, threading.Thread] = {}
+_REEVALUATE_STOP_EVENTS: dict[str, threading.Event] = {}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _normalize_reevaluate_job(raw: dict | None, *, total_default: int = 0) -> dict[str, Any]:
+    data = dict(raw) if isinstance(raw, dict) else {}
+    total = int(data.get("total") if data.get("total") is not None else total_default)
+    remaining = int(data.get("remaining") if data.get("remaining") is not None else total)
+    last_lead_id = data.get("last_lead_id")
+    return {
+        "status": str(data.get("status") or "idle"),
+        "total": total,
+        "processed": int(data.get("processed") or 0),
+        "remaining": max(0, remaining),
+        "last_lead_id": int(last_lead_id) if last_lead_id is not None else None,
+        "promoted_to_pending": int(data.get("promoted_to_pending") or 0),
+        "kept_written": int(data.get("kept_written") or 0),
+        "removed_internal": int(data.get("removed_internal") or 0),
+        "errors": int(data.get("errors") or 0),
+        "started_at": data.get("started_at"),
+        "updated_at": data.get("updated_at"),
+        "finished_at": data.get("finished_at"),
+        "error": data.get("error"),
+    }
+
+
+def _save_reevaluate_job(org_id: UUID, state: dict[str, Any]) -> dict[str, Any]:
+    with connect() as conn:
+        saved = kommo_repo.upsert_background_job(conn, org_id, _REEVALUATE_JOB_NAME, state)
+        return _normalize_reevaluate_job(saved, total_default=int(state.get("total") or 0))
+
+
+def _run_reevaluate_job_worker(
+    slug: str,
+    org_id: UUID,
+    stop_event: threading.Event,
+    initial_state: dict[str, Any],
+    *,
+    chunk_limit: int = 10,
+    delay_seconds: float = 0.05,
+) -> None:
+    state = dict(initial_state)
+    try:
+        while True:
+            if stop_event.is_set():
+                state["status"] = "paused" if int(state["remaining"]) > 0 else "completed"
+                state["updated_at"] = _now_iso()
+                _save_reevaluate_job(org_id, state)
+                break
+
+            chunk = reevaluate_existing_classifications(
+                slug,
+                limit=chunk_limit,
+                after_lead_id=state["last_lead_id"],
+                delay_seconds=delay_seconds,
+            )
+            now = _now_iso()
+            state["total"] = max(int(state["total"]), int(chunk["total"]))
+            state["processed"] = int(state["processed"]) + int(chunk["processed"])
+            state["promoted_to_pending"] = int(state["promoted_to_pending"]) + int(chunk["promoted_to_pending"])
+            state["kept_written"] = int(state["kept_written"]) + int(chunk["kept_written"])
+            state["removed_internal"] = int(state["removed_internal"]) + int(chunk["removed_internal"])
+            state["errors"] = int(state["errors"]) + int(chunk["errors"])
+            state["remaining"] = int(chunk["remaining"])
+            state["last_lead_id"] = chunk["last_lead_id"]
+            state["updated_at"] = now
+
+            done = state["remaining"] <= 0 or int(chunk["processed"]) == 0
+            if done:
+                state["status"] = "completed"
+                state["remaining"] = 0
+                state["finished_at"] = now
+                _save_reevaluate_job(org_id, state)
+                break
+            if stop_event.is_set():
+                state["status"] = "paused"
+                _save_reevaluate_job(org_id, state)
+                break
+            _save_reevaluate_job(org_id, state)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha no job em segundo plano de reavaliação (%s)", slug)
+        state["status"] = "error"
+        state["error"] = str(exc)[:400]
+        state["updated_at"] = _now_iso()
+        try:
+            _save_reevaluate_job(org_id, state)
+        except Exception:  # noqa: BLE001
+            logger.exception("Falha ao persistir estado de erro do job (%s)", slug)
+    finally:
+        with _REEVALUATE_LOCK:
+            if _REEVALUATE_STOP_EVENTS.get(slug) is stop_event:
+                _REEVALUATE_STOP_EVENTS.pop(slug, None)
+            current_thread = threading.current_thread()
+            if _REEVALUATE_THREADS.get(slug) is current_thread:
+                _REEVALUATE_THREADS.pop(slug, None)
+
+
+def get_reevaluate_job_status(slug: str = "univet") -> dict[str, Any]:
+    """Lê o andamento persistido da reavaliação em segundo plano."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        raw = kommo_repo.get_background_job(conn, org["id"], _REEVALUATE_JOB_NAME)
+        total_now = len(kommo_repo.list_all_lead_classifications(conn, org["id"]))
+
+    state = _normalize_reevaluate_job(raw, total_default=total_now)
+    with _REEVALUATE_LOCK:
+        t = _REEVALUATE_THREADS.get(slug)
+        is_alive = bool(t and t.is_alive())
+    if state["status"] == "running" and not is_alive:
+        state["status"] = "paused" if state["remaining"] > 0 else "completed"
+        state["updated_at"] = _now_iso()
+        if state["status"] == "completed" and not state.get("finished_at"):
+            state["finished_at"] = state["updated_at"]
+        state = _save_reevaluate_job(org["id"], state)
+    elif state["status"] == "idle":
+        state["total"] = total_now
+        state["remaining"] = total_now
+    return state
+
+
+def start_reevaluate_job(
+    slug: str = "univet",
+    *,
+    resume: bool = True,
+    chunk_limit: int = 10,
+    delay_seconds: float = 0.05,
+) -> dict[str, Any]:
+    """Inicia ou retoma em segundo plano no servidor a reavaliação dos leads."""
+    with _REEVALUATE_LOCK:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _REEVALUATE_JOB_NAME)
+            total_now = len(kommo_repo.list_all_lead_classifications(conn, org["id"]))
+
+        existing_thread = _REEVALUATE_THREADS.get(slug)
+        if existing_thread and existing_thread.is_alive():
+            return _normalize_reevaluate_job(raw, total_default=total_now)
+
+        prev = _normalize_reevaluate_job(raw, total_default=total_now)
+        can_resume = (
+            resume
+            and prev["status"] in ("paused", "running", "error")
+            and prev["last_lead_id"] is not None
+            and prev["remaining"] > 0
+        )
+        now = _now_iso()
+        if can_resume:
+            state = {
+                **prev,
+                "status": "running",
+                "updated_at": now,
+                "finished_at": None,
+                "error": None,
+            }
+        else:
+            state = {
+                "status": "completed" if total_now == 0 else "running",
+                "total": total_now,
+                "processed": 0,
+                "remaining": total_now,
+                "last_lead_id": None,
+                "promoted_to_pending": 0,
+                "kept_written": 0,
+                "removed_internal": 0,
+                "errors": 0,
+                "started_at": now,
+                "updated_at": now,
+                "finished_at": now if total_now == 0 else None,
+                "error": None,
+            }
+
+        saved = _save_reevaluate_job(org["id"], state)
+        if saved["status"] != "running":
+            return saved
+
+        stop_event = threading.Event()
+        worker = threading.Thread(
+            target=_run_reevaluate_job_worker,
+            args=(slug, org["id"], stop_event, dict(saved)),
+            kwargs={"chunk_limit": chunk_limit, "delay_seconds": delay_seconds},
+            name=f"reevaluate-{slug}",
+            daemon=True,
+        )
+        _REEVALUATE_STOP_EVENTS[slug] = stop_event
+        _REEVALUATE_THREADS[slug] = worker
+        worker.start()
+        return saved
+
+
+def stop_reevaluate_job(slug: str = "univet") -> dict[str, Any]:
+    """Solicita pausa segura da reavaliação em segundo plano preservando o cursor."""
+    with _REEVALUATE_LOCK:
+        stop_event = _REEVALUATE_STOP_EVENTS.get(slug)
+        if stop_event is not None:
+            stop_event.set()
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _REEVALUATE_JOB_NAME)
+            total_now = len(kommo_repo.list_all_lead_classifications(conn, org["id"]))
+        state = _normalize_reevaluate_job(raw, total_default=total_now)
+        if state["status"] == "running":
+            state["status"] = "paused" if state["remaining"] > 0 else "completed"
+            state["updated_at"] = _now_iso()
+            return _save_reevaluate_job(org["id"], state)
+        return state
 
 
 def classify_batch(slug: str, limit: int, write: bool = False) -> dict:
