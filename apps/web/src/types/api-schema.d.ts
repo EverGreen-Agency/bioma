@@ -4735,6 +4735,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/classification/vega/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Vega Set Engine
+         * @description Alterna o motor ativo entre Laya Atual ('primary') e Modal GPU ('vega').
+         */
+        post: operations["portal_eg_vega_set_engine_portal_api__slug__eg_classification_vega_engine_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/vega/status": {
         parameters: {
             query?: never;
@@ -15463,6 +15483,14 @@ export interface components {
             lead_id: number;
             /** Valor */
             valor: number;
+        };
+        /** PortalVegaEngineInput */
+        PortalVegaEngineInput: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "primary" | "vega";
         };
         /**
          * PortfolioPerformanceRow
@@ -31338,6 +31366,45 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_vega_set_engine_portal_api__slug__eg_classification_vega_engine_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalVegaEngineInput"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

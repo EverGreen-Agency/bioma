@@ -589,6 +589,26 @@ def _format_elapsed(delta_seconds: float) -> str:
     return f"há {mins}min"
 
 
+def message_speaker_label(message: dict[str, Any]) -> str:
+    """Distingue Cliente, Robô/IA (Salesbot/Agente de IA) e Atendente humano."""
+    if is_customer_message(message):
+        return "Cliente"
+    author = message.get("author") or {}
+    if isinstance(author, dict):
+        author_type = str(author.get("type") or "").strip().lower()
+        author_name = str(author.get("name") or "").strip().lower()
+        author_id = author.get("id")
+        if (
+            author_type in ("bot", "salesbot", "agent", "ai", "automation")
+            or author_id == 0
+            or "bot" in author_name
+            or "salesbot" in author_name
+            or bool(re.search(r"\b(ia|ai|laya)\b", author_name))
+        ):
+            return "Robô/IA"
+    return "Atendente"
+
+
 def build_state(
     messages: list[dict[str, Any]],
     media_texts: dict[str, str] | None = None,
@@ -598,13 +618,14 @@ def build_state(
     """Devolve (transcrição para o modelo, só as falas do cliente para as regras).
 
     Quando `media_texts` é informado, injeta transcrições/descrições de áudio, foto e vídeo
-    apenas nas mensagens do cliente. Para timestamps reais (`created_at >= 1e9`), inclui
-    data/hora em BRT e um cabeçalho temporal para distinguir leads recentes de repescagem.
+    apenas nas mensagens do cliente. Distingue Cliente, Atendente humano e Robô/IA, e para
+    timestamps reais (`created_at >= 1e9`) inclui data/hora em BRT e cabeçalho temporal.
     """
     lines = []
     customer = []
     last_customer_ts: float | None = None
     last_agent_ts: float | None = None
+    last_bot_ts: float | None = None
     last_speaker: str | None = None
     last_speaker_ts: float | None = None
 
@@ -627,11 +648,13 @@ def build_state(
 
         raw_ts = message.get("created_at")
         ts_val = float(raw_ts) if isinstance(raw_ts, (int, float)) and raw_ts >= _REAL_EPOCH_MIN else None
-        speaker = "Cliente" if incoming else "Atendente"
+        speaker = message_speaker_label(message)
         if ts_val is not None:
             lines.append(f"[{_format_brt_ts(ts_val)}] {speaker}: {combined_line}")
-            if incoming:
+            if speaker == "Cliente":
                 last_customer_ts = ts_val
+            elif speaker == "Robô/IA":
+                last_bot_ts = ts_val
             else:
                 last_agent_ts = ts_val
             last_speaker = speaker
@@ -651,6 +674,10 @@ def build_state(
             parts.append(f"última msg cliente {_format_elapsed(ref_now - last_customer_ts)} ({_format_brt_ts(last_customer_ts)})")
         if last_agent_ts is not None:
             parts.append(f"última msg atendente {_format_elapsed(ref_now - last_agent_ts)} ({_format_brt_ts(last_agent_ts)})")
+        elif last_bot_ts is not None:
+            parts.append(f"sem atendimento humano (só Robô/IA {_format_elapsed(ref_now - last_bot_ts)})")
+        if last_bot_ts is not None and last_agent_ts is not None:
+            parts.append(f"última msg Robô/IA {_format_elapsed(ref_now - last_bot_ts)}")
         if last_speaker is not None:
             parts.append(f"último a falar: {last_speaker}")
         header = f"[Contexto temporal: {' · '.join(parts)}]"
@@ -1415,8 +1442,9 @@ def build_stage_question(current_stage: StageInfo, targets: list[StageInfo]) -> 
     )
     instructions = (
         f"O lead está atualmente na etapa '{current_stage.name}'. {STAGE_QUESTION_PROMPT} "
-        f"(Atenção: se houve apenas saudação inicial ou automação sem atendimento humano nem avanço, "
-        f"mantenha '{STAGE_KEEP_CURRENT}'. Se já houve atendimento humano e a conversa/datas comprovam "
+        f"(Atenção: 'Robô/IA:' são mensagens automáticas/Salesbot e 'Atendente:' é atendimento humano real. "
+        f"Se houve apenas saudação inicial ou interação de 'Robô/IA:' sem atendimento humano nem avanço, "
+        f"mantenha '{STAGE_KEEP_CURRENT}'. Se já houve 'Atendente:' humano e a conversa/datas comprovam "
         f"dúvidas em andamento, parada sem resposta há dias [repescagem], pós-venda, representante, visita confirmada "
         f"ou recusa definitiva, escolha a etapa correspondente. "
         f"Para distinguir visita em SP vs outra região, use APENAS o que foi dito na conversa, nunca o DDD)."

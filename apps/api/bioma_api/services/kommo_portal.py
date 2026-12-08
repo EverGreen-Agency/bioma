@@ -1501,9 +1501,12 @@ def _classify_lead(
 
     messages = _lead_messages(api, lead_id, contact_id)
     media_texts = _enrich_customer_media(organization_id, api, lead_id, messages)
+    model_url, model_key, model_name, model_max_chars, model_timeout, _active_engine = _resolve_active_decision_model(
+        organization_id
+    )
     settings = get_settings()
     transcript, customer_text = lead_classifier.build_state(
-        messages, media_texts, max_chars=settings.decision_model_max_state_chars
+        messages, media_texts, max_chars=model_max_chars
     )
 
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
@@ -1598,8 +1601,8 @@ def _classify_lead(
             elif prev_k in lead_classifier.ENTITY_TEXT_FIELDS and prev_k not in profile_decisions:
                 clean_v = {k: v for k, v in prev_v.items() if k not in ("already_filled", "written", "status", "entity")}
                 profile_decisions[prev_k] = clean_v
-    # O modelo Laya só é consultado se houver sinal real do cliente (evita contaminação por PDFs/boas-vindas do atendente)
-    elif settings.decision_model_api_key and transcript and (has_signal or bool(rep_decisions) or bool(origin_decisions)):
+    # O modelo ativo (Laya Railway ou Modal laya-vega) só é consultado se houver sinal real do cliente
+    elif model_url and model_key and transcript and (has_signal or bool(rep_decisions) or bool(origin_decisions)):
         questions = lead_classifier.build_questions(specs)
         if current_stage and stage_targets:
             questions[lead_classifier.STAGE_FIELD_KEY] = lead_classifier.build_stage_question(current_stage, stage_targets)
@@ -1607,11 +1610,11 @@ def _classify_lead(
             answers = lead_classifier.ask_decision_model(
                 transcript,
                 questions,
-                settings.decision_model_url,
-                settings.decision_model_api_key,
-                settings.decision_model_name,
+                model_url,
+                model_key,
+                model_name,
                 policy_id=str(organization_id) if organization_id else None,
-                timeout=settings.decision_model_timeout_seconds,
+                timeout=model_timeout,
             )
             decisions = lead_classifier.merge_decisions(lead_classifier.decisions_from_answers(answers, specs), decisions)
             if current_stage and stage_targets:
@@ -4519,6 +4522,80 @@ def _base_model_url(systemone_url: str | None) -> str | None:
     return raw
 
 
+_DECISION_ENGINE_JOB_NAME = "decision_engine"
+
+
+def _get_saved_engine_mode(organization_id: UUID | None) -> str:
+    if not organization_id:
+        return "primary"
+    try:
+        with connect() as conn:
+            saved = kommo_repo.get_background_job(conn, organization_id, _DECISION_ENGINE_JOB_NAME)
+        eng = str((saved or {}).get("engine") or "primary").strip().lower()
+        return "vega" if eng == "vega" else "primary"
+    except Exception:
+        return "primary"
+
+
+def _resolve_active_decision_model(
+    organization_id: UUID | None,
+) -> tuple[str | None, str | None, str, int, int, str]:
+    """Retorna (url, api_key, model_name, max_state_chars, timeout_seconds, active_engine)."""
+    settings = get_settings()
+    chosen = _get_saved_engine_mode(organization_id)
+    cand_url = settings.decision_model_candidate_url
+    cand_key = settings.decision_model_candidate_api_key or settings.decision_model_api_key
+    if chosen == "vega" and cand_url and cand_key:
+        return (
+            cand_url,
+            cand_key,
+            "laya-vega",
+            32000,
+            max(90, int(settings.decision_model_timeout_seconds or 45)),
+            "vega",
+        )
+    if chosen == "vega" and settings.decision_model_url and "api.typesafe.ai" not in settings.decision_model_url and settings.decision_model_api_key:
+        return (
+            settings.decision_model_url,
+            settings.decision_model_api_key,
+            settings.decision_model_name,
+            max(32000, int(settings.decision_model_max_state_chars or 3200)),
+            max(90, int(settings.decision_model_timeout_seconds or 45)),
+            "vega",
+        )
+    return (
+        settings.decision_model_url,
+        settings.decision_model_api_key,
+        settings.decision_model_name,
+        int(settings.decision_model_max_state_chars or 3200),
+        int(settings.decision_model_timeout_seconds or 45),
+        "primary",
+    )
+
+
+def set_decision_engine_mode(slug: str, engine: str) -> dict[str, Any]:
+    """Alterna entre Laya Railway ('primary') e Modal GPU ('vega') na classificação em produção."""
+    target = "vega" if str(engine).strip().lower() == "vega" else "primary"
+    settings = get_settings()
+    if target == "vega" and not (
+        settings.decision_model_candidate_url or (settings.decision_model_url and "api.typesafe.ai" not in settings.decision_model_url)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Modal laya-vega não configurado neste ambiente.",
+        )
+    with connect() as conn:
+        org = _organization(conn, slug)
+        saved = kommo_repo.upsert_background_job(
+            conn,
+            org["id"],
+            _DECISION_ENGINE_JOB_NAME,
+            {"engine": target, "updated_at": _now_iso()},
+        )
+        _audit(conn, org["id"], "kommo.decision_engine_changed", {"engine": target})
+    return {"active_engine": target, "updated_at": saved.get("updated_at")}
+
+
 def _vega_endpoint() -> tuple[str | None, str | None, str]:
     """Resolve (base_url, api_key, mode) para o serviço laya-vega (`candidate` ou `primary`)."""
     settings = get_settings()
@@ -4615,6 +4692,7 @@ def get_vega_calibration_status(slug: str, ping: bool = False) -> dict[str, Any]
 
     return {
         "mode": mode,
+        "active_engine": _get_saved_engine_mode(org["id"]),
         "candidate_configured": bool(settings.decision_model_candidate_url and (settings.decision_model_candidate_api_key or settings.decision_model_api_key)),
         "vega_online": bool(service_health and service_health.get("engine") == "vega-U"),
         "standby": standby,

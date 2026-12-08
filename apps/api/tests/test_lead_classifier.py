@@ -1249,6 +1249,68 @@ def test_build_state_inclui_timestamps_e_contexto_temporal():
     assert customer == "Tenho interesse na lupa."
 
 
+def test_build_state_separa_cliente_atendente_e_robo_ia():
+    t0 = 1_760_000_000
+    t_now = t0 + (5 * 86400)
+    messages = [
+        {"type": "incoming", "author": {"type": "contact"}, "text": "Olá, quero saber da lupa.", "created_at": t0},
+        {"type": "outgoing", "author": {"type": "bot", "name": "Salesbot"}, "text": "Qual seu CRO?", "created_at": t0 + 60},
+        {"type": "outgoing", "author": {"type": "user", "id": 99, "name": "Bruna"}, "text": "Posso te ajudar?", "created_at": t0 + 120},
+    ]
+    transcript, customer = build_state(messages, now_ts=t_now)
+    assert "] Cliente: Olá, quero saber da lupa." in transcript
+    assert "] Robô/IA: Qual seu CRO?" in transcript
+    assert "] Atendente: Posso te ajudar?" in transcript
+    assert "última msg Robô/IA" in transcript
+    assert customer == "Olá, quero saber da lupa."
+
+    bot_only_t, _ = build_state(messages[:2], now_ts=t_now)
+    assert "sem atendimento humano (só Robô/IA" in bot_only_t
+
+
+def test_resolve_active_decision_model_alterna_entre_railway_e_modal_vega(monkeypatch):
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from bioma_api.config import Settings
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    saved_mode: dict = {}
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(
+        kommo_portal,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            decision_model_url="https://laya-railway.test/v1/systemone",
+            decision_model_api_key="k1",
+            decision_model_name="laya-multilingual",
+            decision_model_candidate_url="https://modal-vega.test/v1/systemone",
+            decision_model_candidate_api_key="k2",
+        ),
+    )
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_background_job",
+        lambda _c, _oid, name: saved_mode.get(name),
+    )
+
+    url, key, name, chars, timeout, eng = kommo_portal._resolve_active_decision_model(org_id)
+    assert (url, key, name, chars, eng) == ("https://laya-railway.test/v1/systemone", "k1", "laya-multilingual", 3200, "primary")
+
+    saved_mode[kommo_portal._DECISION_ENGINE_JOB_NAME] = {"engine": "vega"}
+    url2, key2, name2, chars2, timeout2, eng2 = kommo_portal._resolve_active_decision_model(org_id)
+    assert (url2, key2, name2, chars2, eng2) == ("https://modal-vega.test/v1/systemone", "k2", "laya-vega", 32000, "vega")
+    assert timeout2 >= 90
+
+
+
 
 
 

@@ -227,6 +227,7 @@ export type EgVegaFieldProgress = {
 
 export type EgVegaStatus = {
   mode: "candidate" | "primary" | "unconfigured";
+  active_engine?: "primary" | "vega";
   candidate_configured: boolean;
   vega_online: boolean;
   standby?: boolean;
@@ -651,6 +652,13 @@ export const portalApi = {
       method: "POST",
       key,
       body: { limit },
+    }),
+
+  vegaSetEngine: (slug: string, key: string, engine: "primary" | "vega") =>
+    portalRequest<{ active_engine: "primary" | "vega"; updated_at?: string }>(`/portal-api/${slug}/eg/classification/vega/engine`, {
+      method: "POST",
+      key,
+      body: { engine },
     }),
 
   biSettings: (slug: string, key: string) =>
