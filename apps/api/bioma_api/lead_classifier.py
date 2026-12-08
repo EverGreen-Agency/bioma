@@ -1090,6 +1090,7 @@ _ALLOWED_STAGE_TRANSITIONS: dict[str, tuple[str, ...]] = {
 
 # Etapas humanas que aparecem como opções no editor de feedback / treino RLCD
 HUMAN_STAGE_TARGET_CODES: tuple[str, ...] = (
+    "03_duvida",
     "04_repescagem",
     "05_pos_venda",
     "06_representante",
@@ -1099,6 +1100,10 @@ HUMAN_STAGE_TARGET_CODES: tuple[str, ...] = (
 )
 
 _STAGE_CRITERIA: dict[str, str] = {
+    "03_duvida": (
+        "O atendimento humano já começou e o cliente está avaliando ou tirando dúvidas sobre produtos, "
+        "especificações, valores ou condições, ainda sem encaminhamento ou agendamento."
+    ),
     "04_repescagem": (
         "O cliente parou de responder após o atendimento humano, esfriou, ou afirmou que não quer ou não pode "
         "avançar agora e prefere retomar depois."

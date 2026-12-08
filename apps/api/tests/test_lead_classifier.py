@@ -936,6 +936,34 @@ def test_representante_seed_classifier_and_two_tag_scanner():
     assert by_id[12]["expected_tag"] == "UNIVET_INTERNO"
 
 
+def test_etapa_03_clientes_em_duvida_habilitada_no_seletor_humano():
+    from bioma_api.lead_classifier import (
+        HUMAN_STAGE_TARGET_CODES,
+        build_stage_fit_question,
+        can_apply_stage_transition,
+        find_stage,
+        parse_pipeline_stages,
+    )
+    from bioma_api.services.kommo_portal import _human_stage_option_names
+
+    assert "03_duvida" in HUMAN_STAGE_TARGET_CODES
+    stages_by_pipeline = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)
+    options = _human_stage_option_names(stages_by_pipeline)
+    assert "03 Clientes em dúvida" in options
+    assert options[0] == "03 Clientes em dúvida"
+
+    stages = stages_by_pipeline[9001]
+    st01 = find_stage(stages, status_id=101)
+    st03 = find_stage(stages, status_id=103)
+    assert can_apply_stage_transition(st01, st03, is_human_override=False) is False
+    assert can_apply_stage_transition(st01, st03, is_human_override=True) is True
+
+    fit_q = build_stage_fit_question(stages_by_pipeline)
+    assert fit_q is not None
+    assert "03 Clientes em dúvida" in fit_q["criteria"]
+
+
+
 
 
 
