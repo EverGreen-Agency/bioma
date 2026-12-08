@@ -1152,6 +1152,30 @@ def test_reevaluate_background_job_completa_e_retoma_apos_restart(monkeypatch):
     assert seen == [20, 10]
 
 
+def test_segmento_classificador_restringe_a_dental_e_medico():
+    from bioma_api.lead_classifier import classify_with_rules, field_specs
+
+    custom_fields = [
+        {
+            "id": 1,
+            "name": "Segmento",
+            "type": "select",
+            "enums": [
+                {"id": 11, "value": "Dental"},
+                {"id": 12, "value": "Medical"},
+                {"id": 13, "value": "Veterinário"},
+                {"id": 14, "value": "Beauty"},
+            ],
+        }
+    ]
+    specs = field_specs(custom_fields, {"segmento": "segmento"})
+    assert list(specs[0].options.keys()) == ["Dental", "Medical"]
+
+    decs = classify_with_rules("sou veterinario e tambem trabalho com estetica", None, specs)
+    assert "segmento" not in decs
+
+
+
 
 
 
