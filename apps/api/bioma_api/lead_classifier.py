@@ -141,8 +141,6 @@ _KEYWORD_RULES: list[tuple[str, str, str]] = [
     ("produto", "Reparo/Manutenção", r"\breparo|\bconsert|\bmanutencao"),
     ("segmento", "Dental", r"\bdentista|\bodonto|\bendodont|\bimplantodont|\bperiodont|\bortodont|\bcro\b"),
     ("segmento", "Medical", r"\bmedic[oa]\b|\bcirurgi|\bplastica\b|\bvascular|\bneuro|\boftalmo|\bhospital|\bcrm\b"),
-    ("segmento", "Veterinário", r"\bveterinar|\bclinica vet|\bpet\b"),
-    ("segmento", "Beauty", r"\bestetic|\bmicropigment|\bcilios|\bsobrancelha|\btatua"),
     ("solicitacao", "Preço", r"\bpreco|\bvalor(es)?\b|\bquanto custa|\borcamento|\bcusta\b"),
     ("solicitacao", "Dúvidas/Catálogo", r"\bcatalogo|\bmodelos\b|\bopcoes\b|\bprazo|\bqto tempo|\bquanto tempo"),
     ("solicitacao", "Visita/demonstração", r"\bvisita|\bdemonstra|\btestar\b|\bexperimentar"),
@@ -173,6 +171,9 @@ class FieldSpec:
     options: dict[str, int]  # valor exibido -> enum_id
 
 
+ALLOWED_SEGMENTO_CLASSIFIER_OPTIONS: frozenset[str] = frozenset({"dental", "medical", "medico"})
+
+
 def field_specs(custom_fields: list[dict[str, Any]], field_to_key: dict[str, str]) -> list[FieldSpec]:
     """Dos campos da conta, separa os que são alvo e têm lista de opções."""
     specs = []
@@ -181,13 +182,21 @@ def field_specs(custom_fields: list[dict[str, Any]], field_to_key: dict[str, str
         enums = field.get("enums") or []
         if key not in TARGET_FIELDS or field.get("type") not in ("select", "multiselect") or not enums:
             continue
+        raw_options = {enum["value"]: enum["id"] for enum in enums if enum.get("value")}
+        if key == "segmento":
+            filtered_options = {
+                val: eid for val, eid in raw_options.items() if normalize(val) in ALLOWED_SEGMENTO_CLASSIFIER_OPTIONS
+            }
+            options = filtered_options or raw_options
+        else:
+            options = raw_options
         specs.append(
             FieldSpec(
                 key=key,
                 field_id=field["id"],
                 name=field.get("name") or key,
                 multiple=field.get("type") == "multiselect",
-                options={enum["value"]: enum["id"] for enum in enums if enum.get("value")},
+                options=options,
             )
         )
     return specs
