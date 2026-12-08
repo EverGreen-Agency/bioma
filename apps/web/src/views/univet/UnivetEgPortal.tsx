@@ -101,6 +101,103 @@ function Progress({ done, total }: { done: number; total: number }) {
   );
 }
 
+type PageNavItem = number | "ellipsis-left" | "ellipsis-right";
+
+function buildPageItems(currentPage: number, totalPages: number): PageNavItem[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const start = currentPage <= 3 ? 2 : Math.max(2, currentPage - 1);
+  const end = currentPage >= totalPages - 2 ? totalPages - 1 : Math.min(totalPages - 1, currentPage + 1);
+  const windowEnd = currentPage <= 3 ? Math.max(end, 4) : end;
+  const windowStart = currentPage >= totalPages - 2 ? Math.min(start, totalPages - 3) : start;
+  const items: PageNavItem[] = [1];
+  if (windowStart === 3) {
+    items.push(2);
+  } else if (windowStart > 3) {
+    items.push("ellipsis-left");
+  }
+  for (let p = windowStart; p <= windowEnd; p += 1) {
+    items.push(p);
+  }
+  if (windowEnd === totalPages - 2) {
+    items.push(totalPages - 1);
+  } else if (windowEnd < totalPages - 2) {
+    items.push("ellipsis-right");
+  }
+  items.push(totalPages);
+  return items;
+}
+
+function isOrderRecordedWon(order: {
+  status_triangulacao: string;
+  lead_id?: number | null;
+  lead_status_id?: number | null;
+  lead_price?: number | null;
+  valor: number;
+}) {
+  return (
+    order.status_triangulacao === "conciliado" &&
+    order.lead_id != null &&
+    order.lead_status_id === 142 &&
+    Math.round(order.lead_price ?? 0) === Math.round(order.valor)
+  );
+}
+
+function ClassifierPager({
+  page,
+  pageSize,
+  resultsCount,
+  totalFiltered,
+  onPageChange,
+  style,
+}: {
+  page: number;
+  pageSize: number;
+  resultsCount: number;
+  totalFiltered?: number;
+  onPageChange: (nextPage: number) => void;
+  style?: { marginTop?: number; marginBottom?: number };
+}) {
+  if (resultsCount === 0 && (totalFiltered ?? 0) === 0) return null;
+  const totalPages =
+    totalFiltered !== undefined
+      ? Math.max(1, Math.ceil(totalFiltered / pageSize))
+      : Math.max(page, resultsCount < pageSize ? page : page + 1);
+  const pageItems = buildPageItems(page, totalPages);
+  return (
+    <div className="uvPager" style={{ ...style, flexWrap: "wrap" }}>
+      <span>
+        Página <strong>{fmtInt(page)}</strong> de <strong>{fmtInt(totalPages)}</strong>
+        {totalFiltered !== undefined ? ` · ${fmtInt(totalFiltered)} leads neste filtro` : ""}
+      </span>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <button type="button" className="uvBtnGhost" style={{ padding: "4px 8px", fontSize: 12 }} disabled={page <= 1} onClick={() => onPageChange(1)}>« Primeira</button>
+        <button type="button" className="uvBtnGhost" style={{ padding: "4px 8px", fontSize: 12 }} disabled={page <= 1} onClick={() => onPageChange(Math.max(1, page - 1))}>‹ Anterior</button>
+        {pageItems.map((item) =>
+          typeof item === "number" ? (
+            <button
+              key={item}
+              type="button"
+              className={item === page ? "uvBtnPrimary" : "uvBtnGhost"}
+              style={{ minWidth: 32, padding: "4px 8px", fontSize: 12 }}
+              disabled={item === page}
+              aria-current={item === page ? "page" : undefined}
+              onClick={() => onPageChange(item)}
+            >
+              {item}
+            </button>
+          ) : (
+            <span key={item} style={{ padding: "0 4px", color: "var(--uv-text-3)" }}>…</span>
+          ),
+        )}
+        <button type="button" className="uvBtnGhost" style={{ padding: "4px 8px", fontSize: 12 }} disabled={page >= totalPages} onClick={() => onPageChange(Math.min(totalPages, page + 1))}>Próxima ›</button>
+        <button type="button" className="uvBtnGhost" style={{ padding: "4px 8px", fontSize: 12 }} disabled={page >= totalPages} onClick={() => onPageChange(totalPages)}>Última »</button>
+      </div>
+    </div>
+  );
+}
+
 function Tile({ label, value, caption }: { label: string; value: string; caption: string }) {
   return (
     <div className="uvTile">
@@ -170,7 +267,7 @@ export function UnivetEgPortal() {
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [showKommoActionsFor, setShowKommoActionsFor] = useState<number | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
-  const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "direto">("all");
+  const [triangulationFilter, setTriangulationFilter] = useState<"all" | "conciliado" | "conciliado_gravado" | "direto">("all");
   const [orderSearch, setOrderSearch] = useState("");
   const [showAllOrders, setShowAllOrders] = useState(false);
   const [showRepsSection, setShowRepsSection] = useState(true);
@@ -306,7 +403,8 @@ export function UnivetEgPortal() {
   const filteredOrders = useMemo(() => {
     return rawOrders.filter((order) => {
       if (excludedReps.includes(order.vendedor_nome)) return false;
-      if (triangulationFilter === "conciliado" && order.status_triangulacao !== "conciliado") return false;
+      if (triangulationFilter === "conciliado" && (order.status_triangulacao !== "conciliado" || isOrderRecordedWon(order))) return false;
+      if (triangulationFilter === "conciliado_gravado" && !isOrderRecordedWon(order)) return false;
       if (triangulationFilter === "direto" && order.status_triangulacao !== "direto_erp") return false;
       if (orderSearch.trim()) {
         const q = orderSearch.toLowerCase();
@@ -322,13 +420,7 @@ export function UnivetEgPortal() {
   }, [rawOrders, excludedReps, triangulationFilter, orderSearch]);
 
   const pendingWonOrders = useMemo(
-    () =>
-      rawOrders.filter(
-        (order) =>
-          order.status_triangulacao === "conciliado" &&
-          order.lead_id != null &&
-          (order.lead_status_id !== 142 || Math.round(order.lead_price ?? 0) !== Math.round(order.valor)),
-      ),
+    () => rawOrders.filter((order) => order.status_triangulacao === "conciliado" && order.lead_id != null && !isOrderRecordedWon(order)),
     [rawOrders],
   );
 
@@ -1532,7 +1624,15 @@ export function UnivetEgPortal() {
                       style={{ fontSize: 11, padding: "4px 10px" }}
                       onClick={() => setTriangulationFilter("conciliado")}
                     >
-                      Conciliados ({rawOrders.filter((o) => o.status_triangulacao === "conciliado").length})
+                      Conciliados pendentes ({rawOrders.filter((o) => o.status_triangulacao === "conciliado" && !isOrderRecordedWon(o)).length})
+                    </button>
+                    <button
+                      type="button"
+                      className={triangulationFilter === "conciliado_gravado" ? "uvBtnPrimary" : "uvBtnGhost"}
+                      style={{ fontSize: 11, padding: "4px 10px" }}
+                      onClick={() => setTriangulationFilter("conciliado_gravado")}
+                    >
+                      Já gravados ({rawOrders.filter(isOrderRecordedWon).length})
                     </button>
                     <button
                       type="button"
@@ -2756,6 +2856,17 @@ export function UnivetEgPortal() {
                           )}
                         </div>
 
+                        {results.data && (
+                          <ClassifierPager
+                            page={resultsPage}
+                            pageSize={results.data.page_size}
+                            resultsCount={results.data.results.length}
+                            totalFiltered={results.data.total_filtered}
+                            onPageChange={setResultsPage}
+                            style={{ marginTop: 12, marginBottom: 12 }}
+                          />
+                        )}
+
                         <div className="uvFeedList">
                           {results.data.results.map((row) => (
                             <div
@@ -2939,28 +3050,15 @@ export function UnivetEgPortal() {
                       </p>
                     )}
 
-                    {results.data && results.data.results.length > 0 && (
-                      <div className="uvPager" style={{ marginTop: 16 }}>
-                        <span>
-                          página {results.data.page}
-                          {results.data.total_filtered !== undefined ? ` · ${fmtInt(results.data.total_filtered)} neste filtro` : ""}
-                        </span>
-                        <div>
-                          <button type="button" className="uvBtnGhost" disabled={resultsPage <= 1} onClick={() => setResultsPage((p) => p - 1)}>Anterior</button>
-                          <button
-                            type="button"
-                            className="uvBtnGhost"
-                            disabled={
-                              results.data.total_filtered !== undefined
-                                ? resultsPage * results.data.page_size >= results.data.total_filtered
-                                : results.data.results.length < results.data.page_size
-                            }
-                            onClick={() => setResultsPage((p) => p + 1)}
-                          >
-                            Próxima
-                          </button>
-                        </div>
-                      </div>
+                    {results.data && (
+                      <ClassifierPager
+                        page={resultsPage}
+                        pageSize={results.data.page_size}
+                        resultsCount={results.data.results.length}
+                        totalFiltered={results.data.total_filtered}
+                        onPageChange={setResultsPage}
+                        style={{ marginTop: 16 }}
+                      />
                     )}
                   </>
                 )}
