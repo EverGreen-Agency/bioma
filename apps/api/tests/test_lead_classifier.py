@@ -1011,6 +1011,63 @@ def test_classify_origin_from_lead_tracking_and_preserves_recorded_status():
     assert res_ig["origem"]["values"] == ["Instagram orgânico"]
 
 
+def test_reevaluate_keyset_pagination_and_preserva_gravado(monkeypatch):
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+
+    @contextmanager
+    def fake_connect():
+        yield object()
+
+    class FakeApi:
+        def close(self):
+            return None
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal, "_custom_internal_contacts_for_org", lambda _conn, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_api", lambda _conn, _oid: FakeApi())
+    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda _api, _oid: [])
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "list_all_lead_classifications",
+        lambda _conn, _oid, **_kw: [
+            {"lead_id": 10, "status": "gravado", "trigger": "historico", "fields_written": 2, "fields": {}},
+            {"lead_id": 30, "status": "sugerido", "trigger": "webhook", "fields_written": 0, "fields": {}},
+            {"lead_id": 20, "status": "gravado", "trigger": "historico", "fields_written": 1, "fields": {}},
+        ],
+    )
+
+    seen: list[int] = []
+
+    def fake_store(_oid, _api, _specs, lid, **_kw):
+        seen.append(lid)
+        if lid == 30:
+            return {"status": "sugerido"}
+        if lid == 20:
+            return {"status": "interno_ignorado"}
+        return {"status": "gravado"}
+
+    monkeypatch.setattr(kommo_portal, "_classify_and_store", fake_store)
+
+    p1 = kommo_portal.reevaluate_existing_classifications("univet", limit=2, after_lead_id=None, delay_seconds=0)
+    assert seen == [30, 20]
+    assert p1["remaining"] == 1
+    assert p1["last_lead_id"] == 20
+    assert p1["promoted_to_pending"] == 1
+    assert p1["removed_internal"] == 1
+
+    p2 = kommo_portal.reevaluate_existing_classifications("univet", limit=2, after_lead_id=p1["last_lead_id"], delay_seconds=0)
+    assert seen == [30, 20, 10]
+    assert p2["remaining"] == 0
+    assert p2["kept_written"] == 1
+
+
+
 
 
 

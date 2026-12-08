@@ -4558,6 +4558,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/classification/reevaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classify Reevaluate
+         * @description Reavalia regras novas em lotes sem apagar o histórico nem sobrescrever gravações.
+         */
+        post: operations["portal_eg_classify_reevaluate_portal_api__slug__eg_classification_reevaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/reset": {
         parameters: {
             query?: never;
@@ -15250,6 +15270,16 @@ export interface components {
             access_token: string;
             /** Subdomain */
             subdomain: string;
+        };
+        /** PortalReevaluateInput */
+        PortalReevaluateInput: {
+            /** After Lead Id */
+            after_lead_id?: number | null;
+            /**
+             * Limit
+             * @default 10
+             */
+            limit: number;
         };
         /** PortalTrackingBackfillInput */
         PortalTrackingBackfillInput: {
@@ -30893,6 +30923,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PortalClassificationFeedbackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classify_reevaluate_portal_api__slug__eg_classification_reevaluate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalReevaluateInput"];
             };
         };
         responses: {

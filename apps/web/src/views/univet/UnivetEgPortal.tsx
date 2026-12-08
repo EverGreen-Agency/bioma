@@ -47,6 +47,7 @@ import {
   type EgClassificationField,
   type EgClassificationStatusFilter,
   type EgClassifyProgress,
+  type EgReevaluateProgress,
   type EgFieldOptionSpec,
   type EgInternalContactsScan,
   type EgVegaBenchmarkResult,
@@ -130,7 +131,7 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -163,6 +164,7 @@ export function UnivetEgPortal() {
   const [resultsPage, setResultsPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<EgClassificationStatusFilter>("pending");
   const [classifyProgress, setClassifyProgress] = useState<EgClassifyProgress | null>(null);
+  const [reevaluateProgress, setReevaluateProgress] = useState<EgReevaluateProgress | null>(null);
   const [liveStream, setLiveStream] = useState(true);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
@@ -486,6 +488,30 @@ export function UnivetEgPortal() {
         void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
       } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
       return `${stopRef.current ? "Interrompido" : "Diagnóstico concluído"}: ${fmtInt(count)} leads analisados com sugestões geradas. ${fmtInt(last?.remaining ?? 0)} restantes na fila.`;
+    });
+
+  const handleReevaluate = () =>
+    run("reevaluate", async () => {
+      let afterLeadId: number | null = null;
+      let totalDone = 0;
+      let promoted = 0;
+      let removed = 0;
+      let last: EgReevaluateProgress | null = null;
+      do {
+        last = await portalApi.reevaluateClassification(SLUG, key, 10, afterLeadId);
+        totalDone += last.processed;
+        promoted += last.promoted_to_pending;
+        removed += last.removed_internal;
+        afterLeadId = last.last_lead_id;
+        setReevaluateProgress({
+          ...last,
+          processed: totalDone,
+          promoted_to_pending: promoted,
+          removed_internal: removed,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
+      return `${stopRef.current ? "Interrompido" : "Reavaliação concluída"}: ${fmtInt(totalDone)} leads verificados (${fmtInt(promoted)} com nova sugestão pendente, ${fmtInt(removed)} internos/rep removidos).`;
     });
 
   const handleApplySelected = () =>
@@ -2334,12 +2360,12 @@ export function UnivetEgPortal() {
                     </div>
 
                     <div className="uvControlGroup" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                      {busy === "classify" ? (
+                      {busy === "classify" || busy === "reevaluate" ? (
                         <button type="button" className="uvBtnSecondary" onClick={() => (stopRef.current = true)}>
-                          <Square size={13} /> Parar Análise
+                          <Square size={13} /> {busy === "reevaluate" ? "Parar Reavaliação" : "Parar Análise"}
                         </button>
                       ) : (
-                        <div style={{ display: "flex", gap: 6, alignItems: "center", background: "var(--uv-surface-2)", padding: "4px 8px", borderRadius: 8, border: "1px solid var(--uv-line)" }}>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center", background: "var(--uv-surface-2)", padding: "4px 8px", borderRadius: 8, border: "1px solid var(--uv-line)", flexWrap: "wrap" }}>
                           <span style={{ fontSize: 11, fontWeight: 700, color: "var(--uv-text-3)", textTransform: "uppercase", paddingRight: 4 }}>
                             1. Diagnóstico IA:
                           </span>
@@ -2352,6 +2378,17 @@ export function UnivetEgPortal() {
                           >
                             <Play size={13} /> Analisar Conversas com IA
                           </button>
+                          {(classification?.total ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              className="uvBtnSecondary"
+                              disabled={busy !== null || !data.kommo.fetched_at}
+                              onClick={handleReevaluate}
+                              title="Reavalia os leads já lidos com as novas regras de Representantes e UTMs → Origem sem apagar o histórico nem perder leads já gravados"
+                            >
+                              <RefreshCw size={13} /> Reavaliar regras novas
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -2636,6 +2673,11 @@ export function UnivetEgPortal() {
                     </div>
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
+                    )}
+                    {busy === "reevaluate" && reevaluateProgress && (
+                      <p className="uvChartNote">
+                        Reavaliando regras (Representantes + UTMs): {fmtInt(reevaluateProgress.processed)} de {fmtInt(reevaluateProgress.total)} verificados · {fmtInt(reevaluateProgress.remaining)} restantes ({fmtInt(reevaluateProgress.promoted_to_pending)} com sugestão pendente, {fmtInt(reevaluateProgress.removed_internal)} internos/rep removidos).
+                      </p>
                     )}
 
                     <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
