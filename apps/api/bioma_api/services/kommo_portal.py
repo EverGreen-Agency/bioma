@@ -1460,6 +1460,7 @@ def _classify_lead(
     organization_id: UUID | None = None,
     auto_move_stage: bool = False,
     extra_contacts: list[dict[str, str]] | None = None,
+    cached_row: dict[str, Any] | None = None,
 ) -> dict:
     lead = api.request("GET", f"/api/v4/leads/{lead_id}", params={"with": "contacts,companies"})
     phone, contact_tags, contact_obj = _contact_info(api, lead)
@@ -1506,10 +1507,28 @@ def _classify_lead(
     has_signal = lead_classifier.has_sufficient_customer_signal(customer_text)
     decisions = lead_classifier.classify_with_rules(customer_text, phone, specs)
 
+    origin_decisions = lead_classifier.classify_origin_from_lead_tracking(lead, messages, specs)
+    if "origem" in origin_decisions:
+        decisions["origem"] = origin_decisions["origem"]
+
+    # Se estivermos reavaliando regras sem novas mensagens e o modelo já rodou antes, reaproveita decisões anteriores do modelo
+    reuse_model_fields: dict[str, dict[str, Any]] | None = None
+    if (
+        cached_row
+        and cached_row.get("engine") == "modelo"
+        and int(cached_row.get("messages_count") or 0) == len(messages)
+        and cached_row.get("status") not in ("erro", "aguardando_cliente", "sem_sinal", "sem_conversa")
+        and isinstance(cached_row.get("fields"), dict)
+    ):
+        reuse_model_fields = cached_row["fields"]
+
     # Extração cadastral híbrida (Módulo 11 + Regex + Gemini JSON para Razão Social / Endereço)
     profile_decisions = lead_classifier.extract_profile_fields_rules(customer_text, specs)
-    if settings.gemini_api_key and transcript and lead_classifier.should_run_profile_llm(
-        customer_text, has_media=bool(media_texts)
+    if (
+        reuse_model_fields is None
+        and settings.gemini_api_key
+        and transcript
+        and lead_classifier.should_run_profile_llm(customer_text, has_media=bool(media_texts))
     ):
         try:
             llm_profile = lead_classifier.extract_profile_fields_with_gemini(
@@ -1525,7 +1544,7 @@ def _classify_lead(
         except Exception as exc:
             logger.warning("Falha na extração cadastral Gemini no lead %s: %s", lead_id, exc)
 
-    engine = "regras"
+    engine = "modelo" if reuse_model_fields is not None else "regras"
     model_error = None
 
     # Lê as etapas do pipeline atual do lead (sem nunca cruzar para outro funil)
@@ -1542,8 +1561,37 @@ def _classify_lead(
     if "representante" in rep_decisions:
         decisions["representante"] = rep_decisions["representante"]
 
+    if reuse_model_fields is not None:
+        # Preserva previsões prévias do modelo sem re-consultar GPU quando não houve mensagem nova
+        for prev_k, prev_v in reuse_model_fields.items():
+            if not isinstance(prev_v, dict):
+                continue
+            if prev_v.get("is_false_positive"):
+                decisions[prev_k] = dict(prev_v)
+                continue
+            if prev_k == lead_classifier.STAGE_FIELD_KEY:
+                prev_vals = prev_v.get("values") or []
+                same_stage = bool(
+                    current_stage
+                    and prev_vals
+                    and lead_classifier.canonical_stage_code(prev_vals[0]) == current_stage.code
+                )
+                if prev_v.get("written") or same_stage or (current_stage and current_stage.code == "won"):
+                    decisions[prev_k] = {
+                        **prev_v,
+                        "already_filled": True,
+                        "written": True,
+                        "status": "mantido",
+                    }
+                    continue
+            if prev_k not in decisions and prev_k not in lead_classifier.ENTITY_TEXT_FIELDS:
+                clean_v = {k: v for k, v in prev_v.items() if k not in ("already_filled", "written", "status", "entity")}
+                decisions[prev_k] = clean_v
+            elif prev_k in lead_classifier.ENTITY_TEXT_FIELDS and prev_k not in profile_decisions:
+                clean_v = {k: v for k, v in prev_v.items() if k not in ("already_filled", "written", "status", "entity")}
+                profile_decisions[prev_k] = clean_v
     # O modelo Laya só é consultado se houver sinal real do cliente (evita contaminação por PDFs/boas-vindas do atendente)
-    if settings.decision_model_api_key and transcript and (has_signal or bool(rep_decisions)):
+    elif settings.decision_model_api_key and transcript and (has_signal or bool(rep_decisions) or bool(origin_decisions)):
         questions = lead_classifier.build_questions(specs)
         if current_stage and stage_targets:
             questions[lead_classifier.STAGE_FIELD_KEY] = lead_classifier.build_stage_question(current_stage, stage_targets)
@@ -1585,8 +1633,8 @@ def _classify_lead(
         elif pkey not in decisions:
             decisions[pkey] = pdec
 
-    # Se havia documentos/dados cadastrais ou encaminhamento de representante mesmo com poucas palavras, promove sinal suficiente
-    if not has_signal and (profile_decisions or rep_decisions):
+    # Se havia documentos/dados cadastrais, representante ou UTM com conversa existente, promove sinal suficiente
+    if not has_signal and (profile_decisions or rep_decisions or (origin_decisions and bool(transcript or customer_text))):
         has_signal = True
 
     if write:
@@ -1598,12 +1646,19 @@ def _classify_lead(
         by_key = {spec.key: spec for spec in specs}
         updated_fields = {}
         for key, decision in decisions.items():
-            if key == lead_classifier.STAGE_FIELD_KEY:
+            if decision.get("is_false_positive"):
+                updated_fields[key] = {**decision, "already_filled": False, "written": False, "status": "corrigido_falso_positivo"}
+            elif key == lead_classifier.STAGE_FIELD_KEY:
+                dec_vals = decision.get("values") or []
+                already_there = bool(
+                    decision.get("written")
+                    or (current_stage and dec_vals and lead_classifier.canonical_stage_code(dec_vals[0]) == current_stage.code)
+                )
                 updated_fields[key] = {
                     **decision,
-                    "already_filled": False,
-                    "written": False,
-                    "status": "sugerido",
+                    "already_filled": already_there,
+                    "written": already_there,
+                    "status": "mantido" if already_there else "sugerido",
                 }
             else:
                 entity_tag = (
@@ -1611,12 +1666,13 @@ def _classify_lead(
                     if key in lead_classifier.ENTITY_TEXT_FIELDS
                     else "lead"
                 )
+                already_set = bool(key in filled or decision.get("written"))
                 updated_fields[key] = {
                     **decision,
                     "entity": entity_tag,
-                    "already_filled": key in filled,
-                    "written": False,
-                    "status": "mantido" if key in filled else "sugerido",
+                    "already_filled": already_set,
+                    "written": bool(decision.get("written")),
+                    "status": "mantido" if already_set else "sugerido",
                 }
         total_written = 0
 
@@ -1682,6 +1738,7 @@ def _classify_and_store(
     trigger: str,
     auto_move_stage: bool = False,
     extra_contacts: list[dict[str, str]] | None = None,
+    cached_row: dict[str, Any] | None = None,
 ) -> dict:
     try:
         result = _classify_lead(
@@ -1692,6 +1749,7 @@ def _classify_and_store(
             organization_id=org_id,
             auto_move_stage=auto_move_stage,
             extra_contacts=extra_contacts,
+            cached_row=cached_row,
         )
         error = result.get("model_error")
     except httpx.HTTPError as exc:
@@ -1706,26 +1764,39 @@ def _classify_and_store(
 
     with connect() as conn:
         merged_fields = dict(result["fields"])
-        if hasattr(conn, "execute"):
+        prev_row = cached_row
+        if prev_row is None and hasattr(conn, "execute"):
             prev_row = kommo_repo.get_lead_classification_detail(conn, org_id, lead_id)
-            prev_fields = prev_row.get("fields") if prev_row and isinstance(prev_row.get("fields"), dict) else {}
-            for key, prev_val in prev_fields.items():
-                if not isinstance(prev_val, dict):
-                    continue
-                if prev_val.get("source") == "humano" or prev_val.get("corrected"):
-                    live_val = merged_fields.get(key)
-                    # Preserva decisão humana do Bioma mesmo após nova mensagem no webhook,
-                    # apenas atualizando `already_filled` caso a equipe tenha preenchido no Kommo.
-                    if isinstance(live_val, dict) and live_val.get("already_filled"):
-                        merged_fields[key] = {**prev_val, "already_filled": True, "status": "mantido"}
-                    else:
-                        merged_fields[key] = prev_val
+        prev_fields = prev_row.get("fields") if prev_row and isinstance(prev_row.get("fields"), dict) else {}
+        for key, prev_val in prev_fields.items():
+            if not isinstance(prev_val, dict):
+                continue
+            if prev_val.get("source") == "humano" or prev_val.get("corrected"):
+                live_val = merged_fields.get(key)
+                # Preserva decisão humana do Bioma mesmo após nova mensagem no webhook,
+                # apenas atualizando `already_filled` caso a equipe tenha preenchido no Kommo.
+                if isinstance(live_val, dict) and live_val.get("already_filled"):
+                    merged_fields[key] = {**prev_val, "already_filled": True, "status": "mantido"}
+                else:
+                    merged_fields[key] = prev_val
+
+        final_status = result["status"]
+        if not write and prev_row and (prev_row.get("status") == "gravado" or int(prev_row.get("fields_written") or 0) > 0):
+            has_new_pending = any(
+                isinstance(v, dict)
+                and not v.get("is_false_positive")
+                and not v.get("already_filled")
+                and not v.get("written")
+                and v.get("status") == "sugerido"
+                for v in merged_fields.values()
+            )
+            final_status = "sugerido" if has_new_pending else "gravado"
 
         kommo_repo.upsert_lead_classification(
             conn,
             org_id,
             lead_id,
-            result["status"],
+            final_status,
             result["engine"],
             result["messages_count"],
             merged_fields,
@@ -1733,7 +1804,52 @@ def _classify_and_store(
             error,
             trigger,
         )
-    return {**result, "fields": merged_fields, "error": error}
+    return {**result, "status": final_status, "fields": merged_fields, "error": error}
+
+
+def reevaluate_existing_classifications(slug: str = "univet", limit: int | None = None, delay_seconds: float = 0.05) -> dict[str, Any]:
+    """Reavalia leads já classificados sem zerar o histórico nem perder leads gravados/edições humanas."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
+        rows = kommo_repo.list_all_lead_classifications(conn, org["id"])
+        api = _api(conn, org["id"])
+
+    if limit and limit > 0:
+        rows = rows[:limit]
+
+    stats = {"total": len(rows), "processed": 0, "promoted_to_pending": 0, "kept_written": 0, "removed_internal": 0, "errors": 0}
+    try:
+        specs = _cached_field_specs(api, org["id"]) if rows else []
+        for idx, row in enumerate(rows, start=1):
+            lid = int(row["lead_id"])
+            res = _classify_and_store(
+                org["id"],
+                api,
+                specs,
+                lid,
+                write=False,
+                trigger=str(row.get("trigger") or "historico"),
+                auto_move_stage=False,
+                extra_contacts=extra_contacts,
+                cached_row=dict(row),
+            )
+            stats["processed"] += 1
+            if res["status"] == "interno_ignorado":
+                stats["removed_internal"] += 1
+            elif res["status"] == "erro":
+                stats["errors"] += 1
+            elif res["status"] == "sugerido":
+                stats["promoted_to_pending"] += 1
+            elif res["status"] == "gravado":
+                stats["kept_written"] += 1
+            if idx % 25 == 0 or idx == len(rows):
+                logger.info("Reavaliação %s: %d/%d (%s)", slug, idx, len(rows), stats)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds)
+    finally:
+        api.close()
+    return stats
 
 
 def classify_batch(slug: str, limit: int, write: bool = False) -> dict:

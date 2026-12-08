@@ -963,6 +963,55 @@ def test_etapa_03_clientes_em_duvida_habilitada_no_seletor_humano():
     assert "03 Clientes em dúvida" in fit_q["criteria"]
 
 
+def test_classify_origin_from_lead_tracking_and_preserves_recorded_status():
+    from bioma_api.lead_classifier import (
+        FieldSpec,
+        classify_origin_from_lead_tracking,
+        merge_decisions,
+    )
+
+    specs = [
+        FieldSpec(
+            key="origem",
+            field_id=10,
+            name="Origem do lead",
+            multiple=False,
+            options={"Google Ads": 1, "Meta Ads": 2, "Instagram orgânico": 3, "Site": 4},
+        )
+    ]
+
+    lead_google = {
+        "custom_fields_values": [
+            {"field_code": "GCLID", "values": [{"value": "CjwKCAiA123"}]},
+            {"field_code": "UTM_SOURCE", "values": [{"value": "google"}]},
+        ]
+    }
+    res_g = classify_origin_from_lead_tracking(lead_google, [], specs)
+    assert res_g["origem"] == {"values": ["Google Ads"], "confidence": 0.99, "source": "regra"}
+
+    # Factual UTM deve vencer palpite diferente da Laya AI
+    merged = merge_decisions({"origem": {"values": ["Meta Ads"], "confidence": 0.85, "source": "modelo"}}, res_g)
+    assert merged["origem"]["values"] == ["Google Ads"]
+
+    lead_meta_ctwa = {
+        "custom_fields_values": [
+            {"field_code": "META_AD_ID", "values": [{"value": "12021456"}]},
+        ]
+    }
+    res_m = classify_origin_from_lead_tracking(lead_meta_ctwa, [], specs)
+    assert res_m["origem"] == {"values": ["Meta Ads"], "confidence": 0.99, "source": "regra"}
+
+    lead_ig_org = {
+        "custom_fields_values": [
+            {"field_name": "utm_source", "values": [{"value": "instagram"}]},
+            {"field_name": "utm_medium", "values": [{"value": "organic_bio"}]},
+        ]
+    }
+    res_ig = classify_origin_from_lead_tracking(lead_ig_org, [], specs)
+    assert res_ig["origem"]["values"] == ["Instagram orgânico"]
+
+
+
 
 
 

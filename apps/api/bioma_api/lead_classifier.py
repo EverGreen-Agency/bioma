@@ -983,13 +983,15 @@ def ask_decision_model(
 
 
 def merge_decisions(model: dict[str, dict[str, Any]], rules: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """O modelo decide onde tem confiança; a regra cobre o resto. UF do texto ou DDD é mantida."""
+    """O modelo decide onde tem confiança; a regra cobre o resto. UF e Origem factual por UTM são mantidas."""
     merged = dict(rules)
     for key, decision in model.items():
         if key != "uf":
             merged[key] = decision
     if "uf" in rules:
         merged["uf"] = rules["uf"]
+    if "origem" in rules and float(rules["origem"].get("confidence") or 0) >= 0.99:
+        merged["origem"] = rules["origem"]
     return merged
 
 
@@ -1046,6 +1048,96 @@ def classify_representative_from_transcript(
                 "reason": f"Encaminhamento via {detail} -> {rep['name']} ({rep['nomus_vendor']}).",
             }
     return decisions
+
+
+def classify_origin_from_lead_tracking(
+    lead: dict[str, Any],
+    messages: list[dict[str, Any]] | None,
+    specs: list[FieldSpec],
+) -> dict[str, dict[str, Any]]:
+    """Infere `Origem do lead` via UTMs, Click IDs (`gclid`/`fbclid`/`ctwa_clid`) e dados Meta do card no Kommo."""
+    orig_spec = next((spec for spec in specs if spec.key == "origem"), None)
+    if not orig_spec:
+        return {}
+
+    from bioma_api.kommo_insights import _AD_CODES, _UTM_CODES, _UTM_FIELDS
+    from bioma_api.services.kommo_tracking import _ORIGIN_ALIASES, detect_meta_ad, infer_origin
+
+    utm: dict[str, str] = {}
+    ads: dict[str, str] = {}
+    referrer = ""
+    for entry in lead.get("custom_fields_values") or []:
+        name = normalize(entry.get("field_name"))
+        code = str(entry.get("field_code") or "").upper()
+        values = [str(v.get("value")).strip() for v in entry.get("values") or [] if v.get("value") not in (None, "")]
+        if not values:
+            continue
+        if code in _AD_CODES:
+            ads[_AD_CODES[code]] = values[0]
+        elif code in _UTM_CODES:
+            utm[_UTM_CODES[code]] = values[0]
+        elif name in _UTM_FIELDS:
+            utm[_UTM_FIELDS[name]] = values[0]
+        elif code == "REFERRER" or name in ("referrer", "utm_referrer"):
+            referrer = values[0]
+
+    meta_ad, _signals = detect_meta_ad(lead, messages or [])
+    has_gclid = bool(ads.get("gclid") or ads.get("gbraid") or ads.get("wbraid"))
+    has_meta = bool(
+        ads.get("meta_ad_id")
+        or ads.get("meta_campaign_id")
+        or ads.get("meta_source")
+        or ads.get("fbclid")
+        or ads.get("ctwa_clid")
+        or meta_ad
+    )
+    ref_norm = normalize(referrer)
+    has_ref_domain = any(tok in ref_norm for tok in ("google.", "facebook.", "instagram.", "fb.", "univet"))
+    if not (utm.get("source") or has_gclid or has_meta or has_ref_domain):
+        return {}
+
+    attribution: dict[str, str] = {}
+    if utm.get("source"):
+        attribution["utm_source"] = utm["source"]
+    elif has_meta:
+        attribution["utm_source"] = "meta"
+    elif has_gclid:
+        attribution["utm_source"] = "google"
+    elif "instagram" in ref_norm:
+        attribution["utm_source"] = "instagram"
+    elif "facebook" in ref_norm or "fb." in ref_norm:
+        attribution["utm_source"] = "facebook"
+    elif "google" in ref_norm:
+        attribution["utm_source"] = "google"
+
+    if utm.get("medium"):
+        attribution["utm_medium"] = utm["medium"]
+    elif has_meta and not utm.get("source"):
+        attribution["utm_medium"] = "paid_social"
+    for ck in ("gclid", "gbraid", "wbraid", "fbclid", "ctwa_clid"):
+        if ads.get(ck):
+            attribution[ck] = ads[ck]
+
+    inferred = infer_origin(attribution)
+    aliases = [inferred, *(_ORIGIN_ALIASES.get(inferred) or ())]
+    if inferred == "Instagram orgânico":
+        aliases.extend(["instagram organico", "instagram"])
+
+    matched_opt: str | None = None
+    for cand in aliases:
+        matched_opt = _match_option(orig_spec, cand)
+        if matched_opt:
+            break
+    if not matched_opt:
+        norm_cands = [normalize(c) for c in aliases if c]
+        for opt in orig_spec.options:
+            opt_norm = normalize(opt)
+            if any(cand in opt_norm for cand in norm_cands):
+                matched_opt = opt
+                break
+    if not matched_opt:
+        return {}
+    return {"origem": {"values": [matched_opt], "confidence": 0.99, "source": "regra"}}
 
 
 # --- Classificação de Transição de Etapas (dentro do mesmo funil) -------------
