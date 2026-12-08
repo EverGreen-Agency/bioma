@@ -1310,6 +1310,51 @@ def test_resolve_active_decision_model_alterna_entre_railway_e_modal_vega(monkey
     assert timeout2 >= 90
 
 
+def test_classify_stage_with_rules_repescagem_duvida_e_pos_venda():
+    from bioma_api.lead_classifier import (
+        allowed_stage_targets,
+        classify_stage_with_rules,
+        find_stage,
+        parse_pipeline_stages,
+    )
+
+    stages = parse_pipeline_stages(_UNIVET_PIPELINE_RAW)[9001]
+    st_in = find_stage(stages, status_id=100)
+    targets_in = allowed_stage_targets(st_in, stages)
+
+    t0 = 1_760_000_000
+    # 1. Parado há 10 dias com sinal real -> 04 Repescagem
+    msgs_old = [
+        {"type": "incoming", "author": {"type": "contact"}, "text": "Quero saber preço da lupa", "created_at": t0},
+        {"type": "outgoing", "author": {"type": "user", "id": 9}, "text": "Qual seu CRO?", "created_at": t0 + 300},
+    ]
+    dec_old = classify_stage_with_rules(msgs_old, {}, st_in, targets_in, has_signal=True, now_ts=t0 + (10 * 86400))
+    assert dec_old is not None and dec_old["values"] == ["04 Repescagem"] and dec_old["source"] == "regra"
+
+    # 2. Recente (< 7d) com atendente humano -> 03 Clientes em dúvida
+    dec_recent = classify_stage_with_rules(msgs_old, {}, st_in, targets_in, has_signal=True, now_ts=t0 + (2 * 86400))
+    assert dec_recent is not None and dec_recent["values"] == ["03 Clientes em dúvida"]
+
+    # 3. Apenas Robô/IA recente (< 7d) -> mantém etapa inicial
+    msgs_bot = [
+        {"type": "incoming", "author": {"type": "contact"}, "text": "Quero saber preço da lupa", "created_at": t0},
+        {"type": "outgoing", "author": {"type": "bot"}, "text": "Olá! Sou a assistente virtual.", "created_at": t0 + 60},
+    ]
+    assert classify_stage_with_rules(msgs_bot, {}, st_in, targets_in, has_signal=True, now_ts=t0 + (1 * 86400)) is None
+
+    # 4. Pós-venda / Garantia -> 05 Pós-Venda
+    dec_pv = classify_stage_with_rules(
+        msgs_old,
+        {"tipo_atendimento": {"values": ["Garantia"], "confidence": 0.9}},
+        st_in,
+        targets_in,
+        has_signal=True,
+        now_ts=t0 + (20 * 86400),
+    )
+    assert dec_pv is not None and dec_pv["values"] == ["05 Pós-Venda"]
+
+
+
 
 
 

@@ -1452,6 +1452,90 @@ def build_stage_question(current_stage: StageInfo, targets: list[StageInfo]) -> 
     return {"type": "choice", "instructions": instructions, "criteria": criteria}
 
 
+REPESCAGEM_STALE_DAYS = 7
+
+
+def classify_stage_with_rules(
+    messages: list[dict[str, Any]],
+    decisions: dict[str, dict[str, Any]],
+    current_stage: StageInfo | None,
+    stage_targets: list[StageInfo],
+    *,
+    has_signal: bool,
+    now_ts: float | None = None,
+) -> dict[str, Any] | None:
+    """Sugere transição de etapa por regras objetivas (05 Pós-Venda, 04 Repescagem >= 7d e 03 Dúvida).
+
+    Respeita estritamente `stage_targets`: nunca sugere retrocesso nem mexe em leads já fechados.
+    """
+    if not current_stage or not stage_targets:
+        return None
+    by_code = {st.code: st for st in stage_targets if st.code}
+
+    ta_vals = (decisions.get("tipo_atendimento") or {}).get("values") or []
+    prod_vals = (decisions.get("produto") or {}).get("values") or []
+    is_post_sale = any(
+        normalize(v) in ("pos-venda", "pos venda", "garantia", "reparo/manutencao", "pecas/acessorios")
+        for v in (*ta_vals, *prod_vals)
+    )
+    if is_post_sale and "05_pos_venda" in by_code:
+        target = by_code["05_pos_venda"]
+        return {
+            "values": [target.name],
+            "status_id": target.status_id,
+            "pipeline_id": target.pipeline_id,
+            "from_stage": current_stage.name,
+            "from_status_id": current_stage.status_id,
+            "confidence": 0.88,
+            "source": "regra",
+        }
+
+    real_timestamps: list[float] = []
+    has_human_agent = False
+    for msg in messages:
+        raw_ts = msg.get("created_at")
+        if isinstance(raw_ts, (int, float)) and raw_ts >= _REAL_EPOCH_MIN:
+            real_timestamps.append(float(raw_ts))
+        if message_speaker_label(msg) == "Atendente":
+            has_human_agent = True
+
+    if not has_signal or not real_timestamps:
+        return None
+
+    ref_now = float(now_ts) if now_ts is not None else time.time()
+    days_inactive = max(0.0, (ref_now - max(real_timestamps)) / 86400.0)
+
+    if days_inactive >= REPESCAGEM_STALE_DAYS and "04_repescagem" in by_code:
+        target = by_code["04_repescagem"]
+        return {
+            "values": [target.name],
+            "status_id": target.status_id,
+            "pipeline_id": target.pipeline_id,
+            "from_stage": current_stage.name,
+            "from_status_id": current_stage.status_id,
+            "confidence": 0.84,
+            "source": "regra",
+        }
+
+    if (
+        current_stage.code in ("entrada", "01_qualificacao_ia", "02_primeiro_atendimento")
+        and has_human_agent
+        and "03_duvida" in by_code
+    ):
+        target = by_code["03_duvida"]
+        return {
+            "values": [target.name],
+            "status_id": target.status_id,
+            "pipeline_id": target.pipeline_id,
+            "from_stage": current_stage.name,
+            "from_status_id": current_stage.status_id,
+            "confidence": 0.82,
+            "source": "regra",
+        }
+
+    return None
+
+
 def stage_decision_from_answer(
     answer: dict[str, Any] | None,
     current_stage: StageInfo,

@@ -1648,6 +1648,18 @@ def _classify_lead(
     if not has_signal and (profile_decisions or rep_decisions or (origin_decisions and bool(transcript or customer_text))):
         has_signal = True
 
+    # Fallback determinístico de etapa (05 Pós-Venda, 04 Repescagem >= 7d, 03 Clientes em dúvida) independente do modelo
+    if lead_classifier.STAGE_FIELD_KEY not in decisions:
+        rule_stage = lead_classifier.classify_stage_with_rules(
+            messages,
+            decisions,
+            current_stage,
+            stage_targets,
+            has_signal=has_signal,
+        )
+        if rule_stage:
+            decisions[lead_classifier.STAGE_FIELD_KEY] = rule_stage
+
     if write:
         updated_fields, total_written, _stage_moved = _apply_decisions_to_kommo(
             api, lead_id, decisions, specs, stages_by_pipeline, organization_id=organization_id
