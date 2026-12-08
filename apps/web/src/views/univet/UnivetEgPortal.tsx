@@ -2680,6 +2680,37 @@ export function UnivetEgPortal() {
                               </span>
                             </div>
 
+                            {actionError && (
+                              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(239, 68, 68, 0.35)", background: "rgba(239, 68, 68, 0.08)", fontSize: 12, color: "#fca5a5" }}>
+                                <strong>Erro na calibração/ação:</strong> {actionError}
+                              </div>
+                            )}
+
+                            {reevaluateJob && (reevaluateJob.status === "running" || reevaluateJob.status === "paused" || reevaluateJob.status === "completed" || reevaluateJob.status === "error") && reevaluateJob.total > 0 && (
+                              <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid var(--uv-line)", background: "var(--uv-surface)", fontSize: 12 }}>
+                                {reevaluateJob.status === "running" && (
+                                  <>
+                                    <strong>Reclassificação pós-calibração em andamento (2º plano):</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} leads não gravados ({fmtInt(reevaluateJob.remaining)} restantes).
+                                  </>
+                                )}
+                                {reevaluateJob.status === "paused" && (
+                                  <>
+                                    <strong>Reclassificação pós-calibração pausada:</strong> {fmtInt(reevaluateJob.processed)} de {fmtInt(reevaluateJob.total)} ({fmtInt(reevaluateJob.remaining)} restantes).
+                                  </>
+                                )}
+                                {reevaluateJob.status === "completed" && (
+                                  <>
+                                    <strong>Última reclassificação pós-calibração concluída:</strong> {fmtInt(reevaluateJob.processed)} leads não gravados verificados ({fmtInt(reevaluateJob.promoted_to_pending)} atualizados).
+                                  </>
+                                )}
+                                {reevaluateJob.status === "error" && (
+                                  <>
+                                    <strong>Erro na reclassificação pós-calibração:</strong> {reevaluateJob.error ?? "erro inesperado"} ({fmtInt(reevaluateJob.processed)}/{fmtInt(reevaluateJob.total)}).
+                                  </>
+                                )}
+                              </div>
+                            )}
+
                             {calibrationResult && (
                               <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(39, 174, 130, 0.3)", background: "rgba(39, 174, 130, 0.06)", fontSize: 12 }}>
                                 <strong>Relatório do último Fit:</strong> {fmtInt(calibrationResult.report.n_rows)} leads (

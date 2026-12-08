@@ -1042,6 +1042,7 @@ def ask_decision_model(
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json=body,
         timeout=timeout,
+        follow_redirects=True,
     )
     response.raise_for_status()
     return response.json().get("answers") or {}

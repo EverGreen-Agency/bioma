@@ -4665,7 +4665,8 @@ def trigger_vega_calibration(slug: str) -> dict[str, Any]:
                 "calibrate": True,
                 "target_precision": 0.95,
             },
-            timeout=180,
+            timeout=300.0,
+            follow_redirects=True,
         )
         if resp.status_code >= 400:
             detail = ""
@@ -4677,7 +4678,13 @@ def trigger_vega_calibration(slug: str) -> dict[str, Any]:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY if resp.status_code == 422 else status.HTTP_502_BAD_GATEWAY,
                 detail=detail or f"Erro HTTP {resp.status_code} ao calibrar no laya-vega.",
             )
-        fit_data = resp.json()
+        try:
+            fit_data = resp.json()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Resposta inválida/vazia do laya-vega (HTTP {resp.status_code}): {resp.text[:160]}",
+            ) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
