@@ -617,32 +617,31 @@ def compute_nomus_analytics(
 
         order_points.append({"ts": emissao_ts, "valor": valor, "conciliated": status_tri == "conciliado", "lead_id": matched_lead_id, "origem": origem})
 
-        if idx < 60:
-            produtos_list = [_item_label(it) for it in (p.get("itensPedido") or [])]
-            if not produtos_list:
-                produtos_list = ["Lupa Univet Personalizada"]
+        produtos_list = [_item_label(it) for it in (p.get("itensPedido") or [])]
+        if not produtos_list:
+            produtos_list = ["Lupa Univet Personalizada"]
 
-            emissao_str = p.get("dataEmissao") or p.get("dataCriacao") or ""
-            if " " in emissao_str:
-                emissao_str = emissao_str.split(" ")[0]
+        emissao_str = p.get("dataEmissao") or p.get("dataCriacao") or ""
+        if " " in emissao_str:
+            emissao_str = emissao_str.split(" ")[0]
 
-            matched_lead = leads_by_id.get(matched_lead_id) if matched_lead_id is not None else None
-            audited_orders.append({
-                "codigo_pedido": p.get("codigoPedido") or f"PD {p.get('id')}",
-                "data_emissao": emissao_str,
-                "valor": valor,
-                "cliente_nome": cli_nome,
-                "cliente_uf": cli_uf,
-                "vendedor_nome": vendedor_nome,
-                "territorio": territorio,
-                "lead_id": matched_lead_id,
-                "lead_status_id": matched_lead.get("status_id") if matched_lead else None,
-                "lead_price": float(matched_lead.get("price")) if matched_lead and matched_lead.get("price") is not None else None,
-                "origem_canal": origem,
-                "status_triangulacao": status_tri,
-                "produtos": produtos_list[:3],
-                "match_method": match_method,
-            })
+        matched_lead = leads_by_id.get(matched_lead_id) if matched_lead_id is not None else None
+        audited_orders.append({
+            "codigo_pedido": p.get("codigoPedido") or f"PD {p.get('id')}",
+            "data_emissao": emissao_str,
+            "valor": valor,
+            "cliente_nome": cli_nome,
+            "cliente_uf": cli_uf,
+            "vendedor_nome": vendedor_nome,
+            "territorio": territorio,
+            "lead_id": matched_lead_id,
+            "lead_status_id": matched_lead.get("status_id") if matched_lead else None,
+            "lead_price": float(matched_lead.get("price")) if matched_lead and matched_lead.get("price") is not None else None,
+            "origem_canal": origem,
+            "status_triangulacao": status_tri,
+            "produtos": produtos_list[:3],
+            "match_method": match_method,
+        })
 
     pedidos_count = len(reconciled_records)
     ticket_medio = (faturamento_total / pedidos_count) if pedidos_count > 0 else 0.0

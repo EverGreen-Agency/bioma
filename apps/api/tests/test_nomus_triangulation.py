@@ -308,4 +308,31 @@ def test_reconcile_desempata_por_representante_e_expoe_conciliados_por_rep():
         assert rep["conciliated_faturamento"] == 10000.0
 
 
+def test_compute_nomus_analytics_retorna_todos_pedidos_sem_limite_60():
+    pedidos = [
+        {
+            "id": i,
+            "codigoPedido": f"PD {i:03d}",
+            "valorTotal": "1.000,00",
+            "idPessoaCliente": i,
+            "idPessoaVendedor": 0,
+            "dataEmissao": "10/11/2026 10:00:00",
+            "itensPedido": [],
+        }
+        for i in range(1, 66)
+    ]
+    clients = {i: {"id": i, "nome": f"Cliente {i}", "uf": "SP"} for i in range(1, 66)}
+    mock_data = {
+        "pedidos": pedidos,
+        "representantes": [],
+        "vendedores": [],
+        "clients_cache": clients,
+    }
+    with patch("bioma_api.services.nomus_service.get_cached_nomus_data", return_value=mock_data):
+        res = compute_nomus_analytics(days=0, leads=[])
+        assert res["pedidos_count"] == 65
+        assert len(res["audited_orders"]) == 65
+
+
+
 
