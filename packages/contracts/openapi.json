@@ -19999,6 +19999,23 @@
         "title": "PortalTriangulationWonItem",
         "type": "object"
       },
+      "PortalVegaEngineInput": {
+        "properties": {
+          "engine": {
+            "enum": [
+              "primary",
+              "vega"
+            ],
+            "title": "Engine",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "PortalVegaEngineInput",
+        "type": "object"
+      },
       "PortfolioPerformanceRow": {
         "description": "Uma linha por cliente: investimento por canal e leads no período.",
         "properties": {
@@ -51744,6 +51761,77 @@
           }
         },
         "summary": "Portal Eg Vega Calibrate",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/vega/engine": {
+      "post": {
+        "description": "Alterna o motor ativo entre Laya Atual ('primary') e Modal GPU ('vega').",
+        "operationId": "portal_eg_vega_set_engine_portal_api__slug__eg_classification_vega_engine_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalVegaEngineInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Vega Set Engine Portal Api  Slug  Eg Classification Vega Engine Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Vega Set Engine",
         "tags": [
           "portal"
         ]

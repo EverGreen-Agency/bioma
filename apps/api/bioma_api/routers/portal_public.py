@@ -434,6 +434,10 @@ class PortalBenchmarkInput(BaseModel):
     limit: int = Field(default=15, ge=1, le=30)
 
 
+class PortalVegaEngineInput(BaseModel):
+    engine: Literal["primary", "vega"]
+
+
 @router.get("/eg/classification/vega/status", dependencies=[Depends(admin_key)])
 def portal_eg_vega_status(slug: str, ping: bool = Query(default=False)) -> dict:
     """Status do motor Laya-Vega, progresso de feedbacks por campo e política S3 ativa.
@@ -442,6 +446,12 @@ def portal_eg_vega_status(slug: str, ping: bool = Query(default=False)) -> dict:
     e feedbacks no Postgres. Passe `ping=true` para testar/acordar a GPU sob demanda.
     """
     return kommo_portal.get_vega_calibration_status(slug, ping=ping)
+
+
+@router.post("/eg/classification/vega/engine", dependencies=[Depends(admin_key)])
+def portal_eg_vega_set_engine(slug: str, payload: PortalVegaEngineInput) -> dict:
+    """Alterna o motor ativo entre Laya Atual ('primary') e Modal GPU ('vega')."""
+    return kommo_portal.set_decision_engine_mode(slug, payload.engine)
 
 
 @router.post("/eg/classification/vega/calibrate", dependencies=[Depends(admin_key)])

@@ -227,7 +227,7 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping" | "vega_engine">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -837,6 +837,15 @@ export function UnivetEgPortal() {
       const st = await portalApi.reevaluateStop(SLUG, key);
       void queryClient.invalidateQueries({ queryKey: ["eg-reevaluate-status", SLUG] });
       return `Reclassificação pausada em ${fmtInt(st.processed)}/${fmtInt(st.total)} leads não gravados.`;
+    });
+
+  const handleSetVegaEngine = (engine: "primary" | "vega") =>
+    run("vega_engine", async () => {
+      const res = await portalApi.vegaSetEngine(SLUG, key, engine);
+      void queryClient.invalidateQueries({ queryKey: ["eg-vega-status", SLUG] });
+      return res.active_engine === "vega"
+        ? "Motor ativo alterado para Modal GPU (laya-vega) com seus pesos calibrados. Clique em Reclassificar pendentes ou Analisar Conversas para testar."
+        : "Motor ativo revertido para Laya Atual (Railway).";
     });
 
   const handleBenchmarkVega = () => {
@@ -2568,6 +2577,18 @@ export function UnivetEgPortal() {
                           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11 }}>
                             <span
                               className="uvLatencyBadge"
+                              style={{
+                                background: vegaStatusQuery.data.active_engine === "vega" ? "rgba(39, 174, 130, 0.14)" : "rgba(148, 163, 184, 0.12)",
+                                color: vegaStatusQuery.data.active_engine === "vega" ? "#4ade80" : "var(--uv-text-2)",
+                                borderColor: vegaStatusQuery.data.active_engine === "vega" ? "rgba(39, 174, 130, 0.35)" : "var(--uv-line)",
+                              }}
+                            >
+                              {vegaStatusQuery.data.active_engine === "vega"
+                                ? "Motor ativo: Modal GPU (laya-vega)"
+                                : "Motor ativo: Laya Atual (Railway)"}
+                            </span>
+                            <span
+                              className="uvLatencyBadge"
                               style={
                                 vegaStatusQuery.data.vega_online
                                   ? { background: "rgba(39, 174, 130, 0.14)", color: "#4ade80", borderColor: "rgba(39, 174, 130, 0.35)" }
@@ -2650,6 +2671,35 @@ export function UnivetEgPortal() {
                                 );
                               })}
                             </div>
+
+                            {vegaStatusQuery.data.candidate_configured && (
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--uv-line)", background: "var(--uv-surface)" }}>
+                                <span style={{ fontSize: 11.5, color: "var(--uv-text-2)" }}>
+                                  <strong>Motor que classifica a fila e webhooks:</strong>
+                                </span>
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    className={vegaStatusQuery.data.active_engine !== "vega" ? "uvBtnPrimary" : "uvBtnGhost"}
+                                    style={{ fontSize: 11, padding: "4px 10px" }}
+                                    disabled={busy !== null || vegaStatusQuery.data.active_engine !== "vega"}
+                                    onClick={() => handleSetVegaEngine("primary")}
+                                  >
+                                    Laya Atual (Railway)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={vegaStatusQuery.data.active_engine === "vega" ? "uvBtnPrimary" : "uvBtnGhost"}
+                                    style={{ fontSize: 11, padding: "4px 10px" }}
+                                    disabled={busy !== null || vegaStatusQuery.data.active_engine === "vega"}
+                                    onClick={() => handleSetVegaEngine("vega")}
+                                    title="Usa o modelo treinado/calibrado no Modal GPU diretamente nos leads pendentes e webhooks (reversível a qualquer momento)"
+                                  >
+                                    Modal GPU (laya-vega calibrado)
+                                  </button>
+                                </div>
+                              </div>
+                            )}
 
                             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                               <button
