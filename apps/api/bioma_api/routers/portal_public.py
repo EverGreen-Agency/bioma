@@ -43,6 +43,11 @@ class PortalClassifyInput(PortalBatchInput):
     write: bool = True
 
 
+class PortalReevaluateInput(BaseModel):
+    limit: int = Field(default=10, ge=1, le=50)
+    after_lead_id: int | None = None
+
+
 class PortalClassifyTestInput(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
     phone: str | None = None
@@ -233,6 +238,14 @@ def portal_eg_dedup_apply(slug: str, run_id: UUID, payload: PortalBatchInput) ->
 def portal_eg_classify_batch(slug: str, payload: PortalClassifyInput) -> dict:
     """Classifica o próximo lote de leads pela conversa e grava os campos vazios no Kommo."""
     return kommo_portal.classify_batch(slug, payload.limit, payload.write)
+
+
+@router.post("/eg/classification/reevaluate", dependencies=[Depends(admin_key)])
+def portal_eg_classify_reevaluate(slug: str, payload: PortalReevaluateInput) -> dict:
+    """Reavalia regras novas em lotes sem apagar o histórico nem sobrescrever gravações."""
+    return kommo_portal.reevaluate_existing_classifications(
+        slug, limit=payload.limit, after_lead_id=payload.after_lead_id
+    )
 
 
 @router.get("/eg/classification/results", dependencies=[Depends(admin_key)])

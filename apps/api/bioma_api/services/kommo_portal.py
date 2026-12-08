@@ -1807,21 +1807,43 @@ def _classify_and_store(
     return {**result, "status": final_status, "fields": merged_fields, "error": error}
 
 
-def reevaluate_existing_classifications(slug: str = "univet", limit: int | None = None, delay_seconds: float = 0.05) -> dict[str, Any]:
+def reevaluate_existing_classifications(
+    slug: str = "univet",
+    limit: int | None = None,
+    after_lead_id: int | None = None,
+    delay_seconds: float = 0.05,
+) -> dict[str, Any]:
     """Reavalia leads já classificados sem zerar o histórico nem perder leads gravados/edições humanas."""
     with connect() as conn:
         org = _organization(conn, slug)
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
-        rows = kommo_repo.list_all_lead_classifications(conn, org["id"])
+        all_rows = sorted(
+            kommo_repo.list_all_lead_classifications(conn, org["id"]),
+            key=lambda r: int(r["lead_id"]),
+            reverse=True,
+        )
         api = _api(conn, org["id"])
 
-    if limit and limit > 0:
-        rows = rows[:limit]
+    eligible = (
+        [r for r in all_rows if int(r["lead_id"]) < int(after_lead_id)]
+        if after_lead_id is not None
+        else all_rows
+    )
+    batch = eligible[:limit] if (limit and limit > 0) else eligible
 
-    stats = {"total": len(rows), "processed": 0, "promoted_to_pending": 0, "kept_written": 0, "removed_internal": 0, "errors": 0}
+    stats: dict[str, Any] = {
+        "total": len(all_rows),
+        "processed": 0,
+        "remaining": max(0, len(eligible) - len(batch)),
+        "last_lead_id": int(batch[-1]["lead_id"]) if batch else after_lead_id,
+        "promoted_to_pending": 0,
+        "kept_written": 0,
+        "removed_internal": 0,
+        "errors": 0,
+    }
     try:
-        specs = _cached_field_specs(api, org["id"]) if rows else []
-        for idx, row in enumerate(rows, start=1):
+        specs = _cached_field_specs(api, org["id"]) if batch else []
+        for idx, row in enumerate(batch, start=1):
             lid = int(row["lead_id"])
             res = _classify_and_store(
                 org["id"],
@@ -1843,8 +1865,8 @@ def reevaluate_existing_classifications(slug: str = "univet", limit: int | None 
                 stats["promoted_to_pending"] += 1
             elif res["status"] == "gravado":
                 stats["kept_written"] += 1
-            if idx % 25 == 0 or idx == len(rows):
-                logger.info("Reavaliação %s: %d/%d (%s)", slug, idx, len(rows), stats)
+            if idx % 25 == 0 or idx == len(batch):
+                logger.info("Reavaliação %s: %d/%d (%s)", slug, idx, len(batch), stats)
             if delay_seconds > 0:
                 time.sleep(delay_seconds)
     finally:

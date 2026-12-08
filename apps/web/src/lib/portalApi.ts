@@ -175,6 +175,17 @@ export type EgClassifyProgress = {
   total: number;
 };
 
+export type EgReevaluateProgress = {
+  total: number;
+  processed: number;
+  remaining: number;
+  last_lead_id: number | null;
+  promoted_to_pending: number;
+  kept_written: number;
+  removed_internal: number;
+  errors: number;
+};
+
 export type EgClassificationField = {
   key: string;
   label: string;
@@ -438,6 +449,12 @@ export const portalApi = {
       method: "POST",
       key,
       body: { limit, write },
+    }),
+  reevaluateClassification: (slug: string, key: string, limit: number, afterLeadId: number | null) =>
+    portalRequest<EgReevaluateProgress>(`/portal-api/${slug}/eg/classification/reevaluate`, {
+      method: "POST",
+      key,
+      body: { limit, after_lead_id: afterLeadId },
     }),
   classificationResults: (
     slug: string,
