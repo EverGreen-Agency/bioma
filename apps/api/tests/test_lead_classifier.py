@@ -1220,6 +1220,26 @@ def test_reevaluate_only_unwritten_ignora_gravados(monkeypatch):
     assert seen == [30, 20]
 
 
+def test_build_state_inclui_timestamps_e_contexto_temporal():
+    t_cli = 1_760_000_000
+    t_age = t_cli + 3600
+    t_now = t_age + (12 * 86400)
+    messages = [
+        {"type": "incoming", "text": "Tenho interesse na lupa.", "created_at": t_cli},
+        {"type": "outgoing", "text": "Segue nosso catálogo!", "created_at": t_age},
+    ]
+    transcript, customer = build_state(messages, now_ts=t_now)
+    first_line = transcript.splitlines()[0]
+    assert first_line.startswith("[Contexto temporal:")
+    assert "última msg cliente há 12 dias" in first_line
+    assert "última msg atendente há 12 dias" in first_line
+    assert "último a falar: Atendente" in first_line
+    assert "] Cliente: Tenho interesse na lupa." in transcript
+    assert "] Atendente: Segue nosso catálogo!" in transcript
+    assert customer == "Tenho interesse na lupa."
+
+
+
 
 
 

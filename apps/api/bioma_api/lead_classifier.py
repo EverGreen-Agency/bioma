@@ -21,7 +21,9 @@ import json
 import math
 import mimetypes
 import re
+import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
@@ -567,18 +569,45 @@ def extract_media_with_gemini(
     return " ".join(texts).strip()
 
 
+_BRT_TZ = timezone(timedelta(hours=-3))
+_REAL_EPOCH_MIN = 1_000_000_000  # ignora timestamps sintéticos (ex.: 1, 2, 3) em testes
+
+
+def _format_brt_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=_BRT_TZ).strftime("%d/%m/%Y %H:%M")
+
+
+def _format_elapsed(delta_seconds: float) -> str:
+    secs = max(0, int(delta_seconds))
+    days = secs // 86400
+    if days >= 1:
+        return "há 1 dia" if days == 1 else f"há {days} dias"
+    hours = secs // 3600
+    if hours >= 1:
+        return f"há {hours}h"
+    mins = max(1, secs // 60)
+    return f"há {mins}min"
+
+
 def build_state(
     messages: list[dict[str, Any]],
     media_texts: dict[str, str] | None = None,
     max_chars: int = _STATE_BUDGET,
+    now_ts: float | None = None,
 ) -> tuple[str, str]:
     """Devolve (transcrição para o modelo, só as falas do cliente para as regras).
 
     Quando `media_texts` é informado, injeta transcrições/descrições de áudio, foto e vídeo
-    apenas nas mensagens do cliente. Corta pelo meio quando a conversa excede `max_chars`.
+    apenas nas mensagens do cliente. Para timestamps reais (`created_at >= 1e9`), inclui
+    data/hora em BRT e um cabeçalho temporal para distinguir leads recentes de repescagem.
     """
     lines = []
     customer = []
+    last_customer_ts: float | None = None
+    last_agent_ts: float | None = None
+    last_speaker: str | None = None
+    last_speaker_ts: float | None = None
+
     for message in sorted(messages, key=lambda m: m.get("created_at") or 0):
         text = (message.get("text") or "").strip()
         incoming = is_customer_message(message)
@@ -595,11 +624,38 @@ def build_state(
         combined_line = " ".join(part for part in (text, media_segment) if part).strip()
         if not combined_line:
             continue
-        lines.append(f"{'Cliente' if incoming else 'Atendente'}: {combined_line}")
+
+        raw_ts = message.get("created_at")
+        ts_val = float(raw_ts) if isinstance(raw_ts, (int, float)) and raw_ts >= _REAL_EPOCH_MIN else None
+        speaker = "Cliente" if incoming else "Atendente"
+        if ts_val is not None:
+            lines.append(f"[{_format_brt_ts(ts_val)}] {speaker}: {combined_line}")
+            if incoming:
+                last_customer_ts = ts_val
+            else:
+                last_agent_ts = ts_val
+            last_speaker = speaker
+            last_speaker_ts = ts_val
+        else:
+            lines.append(f"{speaker}: {combined_line}")
+
         if incoming:
             raw_customer = " ".join(part for part in (text, media_extracted) if part).strip()
             if raw_customer:
                 customer.append(raw_customer)
+
+    if last_speaker_ts is not None:
+        ref_now = float(now_ts) if now_ts is not None else time.time()
+        parts = [f"hoje {_format_brt_ts(ref_now)}"]
+        if last_customer_ts is not None:
+            parts.append(f"última msg cliente {_format_elapsed(ref_now - last_customer_ts)} ({_format_brt_ts(last_customer_ts)})")
+        if last_agent_ts is not None:
+            parts.append(f"última msg atendente {_format_elapsed(ref_now - last_agent_ts)} ({_format_brt_ts(last_agent_ts)})")
+        if last_speaker is not None:
+            parts.append(f"último a falar: {last_speaker}")
+        header = f"[Contexto temporal: {' · '.join(parts)}]"
+        lines.insert(0, header)
+
     transcript = "\n".join(lines)
     budget = max(400, int(max_chars or _STATE_BUDGET))
     if len(transcript) > budget:
