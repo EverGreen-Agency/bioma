@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { api, KommoDashboard, MediaCampaignItem, MediaCreativeItem } from "../lib/api";
 import { BRAZIL_STATES } from "../data/univet/brazilStatesGeo";
-import { BrazilMap, ScatterPlot, Sparkline, StackedColumns, TERRITORY_COLORS, toUfCode } from "../views/univet/UnivetCharts";
+import { BrazilMap, Sparkline, StackedColumns, TERRITORY_COLORS, toUfCode } from "../views/univet/UnivetCharts";
 
 export type SegmentId = "todos" | "odonto" | "medicina";
 
@@ -435,7 +435,31 @@ function CreativeCard({ creative }: { creative: MediaCreativeItem }) {
   );
 }
 
+function isVisibilityCampaign(c: MediaCampaignItem): boolean {
+  const name = c.campaign_name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  if (/(visita no perfil|seguidores|awareness|traffic|ig growth|post do instagram|alcance|trfego|trafego)/.test(name)) {
+    return true;
+  }
+  return c.leads === 0 && (c.crm_leads ?? 0) === 0 && !/(leads|search|whapp|whatsapp|website|convers|cercamento)/.test(name);
+}
+
+function classifyNomusQueueRole(name: string): "after_sales" | "event" | "sales" {
+  const norm = name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase();
+  if (norm.includes("manutencao") || norm.includes("garantia")) return "after_sales";
+  if (norm.includes("congresso") || norm.includes("evento")) return "event";
+  return "sales";
+}
+
 function campaignVerdict(c: MediaCampaignItem, avgCpl: number | null) {
+  if (isVisibilityCampaign(c)) {
+    return { label: "Visibilidade / Alcance", icon: <Sparkles size={13} />, className: "uvVerdictNeutral" };
+  }
   if (c.spend > 150 && c.leads === 0 && (c.crm_orders ?? 0) === 0) {
     return { label: "Revisar", icon: <AlertTriangle size={13} />, className: "uvVerdictWarn" };
   }
@@ -507,12 +531,22 @@ export function KommoDashboardBody({
   const totalSpend = media?.total_spend ?? 0;
   const totalLeads = data.totals.leads;
 
+  const conciliatedOrders = nomus?.triangulation?.conciliated_orders_count ?? 0;
+  const directOrders = nomus?.triangulation?.direct_orders_count ?? Math.max(0, totalOrders - conciliatedOrders);
+  const conciliatedPct = nomus?.triangulation?.conciliated_pct ?? null;
+
   const periodLabel = PERIODS.find((p) => p.id === data.period_days)?.label ?? "histórico";
   const cacReal = totalSpend > 0 && totalOrders > 0 ? totalSpend / totalOrders : null;
   const roasReal = totalSpend > 0 && totalRevenue > 0 ? totalRevenue / totalSpend : null;
   const cplReal = totalSpend > 0 && totalLeads > 0 ? totalSpend / totalLeads : null;
-  const leadToOrderRate = totalLeads > 0 && totalOrders > 0 ? totalOrders / totalLeads : totalLeads > 0 && data.totals.won > 0 ? data.totals.won / totalLeads : null;
-  const conciliatedPct = nomus?.triangulation?.conciliated_pct ?? null;
+  const leadToOrderRate =
+    totalLeads > 0
+      ? hasNomus && nomus?.triangulation
+        ? conciliatedOrders / totalLeads
+        : data.totals.won > 0
+          ? data.totals.won / totalLeads
+          : null
+      : null;
 
   const mediaErrors = (media?.sources ?? []).filter((s) => s.status === "error" && s.last_error);
 
@@ -672,24 +706,46 @@ export function KommoDashboardBody({
     return Array.from(byKey.values()).sort((a, b) => b.revenue - a.revenue || b.leads - a.leads);
   }, [data.reps, nomus?.reps]);
 
-  // Funil real (Kommo -> Nomus)
+  // Funil comercial (apenas Leads CRM -> Avanço no Funil -> Visitas -> Pedidos Nomus conciliados)
   const funnelStages = useMemo(() => {
-    const active = data.totals.open + data.totals.won;
+    const inCommercialFlow = data.pipelines.reduce((sum, pipeline) => {
+      return (
+        sum +
+        pipeline.stages.reduce((stSum, st) => {
+          const norm = st.name
+            .normalize("NFD")
+            .replace(/\p{M}/gu, "")
+            .toLowerCase();
+          if (norm.includes("incoming") || norm.includes("pos-venda") || norm.includes("pos venda")) {
+            return stSum;
+          }
+          return stSum + st.count;
+        }, 0)
+      );
+    }, 0);
+
+    const qualifiedCount = inCommercialFlow > 0 ? inCommercialFlow : data.totals.open + data.totals.won;
     const rows = [
       { id: "leads", label: "Leads captados", source: "Kommo CRM", count: totalLeads },
-      { id: "active", label: "Ativos ou ganhos", source: "Kommo CRM", count: active },
-      { id: "visits", label: "Com visita / demonstração", source: "Kommo CRM", count: data.totals.with_visit },
-      { id: "won", label: "Negócios ganhos", source: "Kommo CRM", count: data.totals.won },
+      { id: "qualified", label: "Em atendimento / qualificados", source: "Kommo CRM (excl. entrada e pós-venda)", count: qualifiedCount },
+      { id: "visits", label: "Interesse em visita / demonstração", source: "Kommo CRM", count: data.totals.with_visit },
     ];
     if (hasNomus) {
-      rows.push({ id: "orders", label: "Pedidos faturados", source: "Nomus ERP", count: totalOrders });
+      rows.push({
+        id: "orders",
+        label: "Pedidos faturados (via CRM)",
+        source: "Nomus ERP · conciliados ao CRM",
+        count: conciliatedOrders,
+      });
+    } else {
+      rows.push({ id: "won", label: "Negócios ganhos", source: "Kommo CRM", count: data.totals.won });
     }
     return rows.map((row, idx) => ({
       ...row,
-      stepRate: idx === 0 ? null : rows[idx - 1].count > 0 ? row.count / rows[idx - 1].count : null,
+      stepRate: idx === 0 ? null : rows[idx - 1].count > 0 && row.count <= rows[idx - 1].count ? row.count / rows[idx - 1].count : null,
       costPer: totalSpend > 0 && row.count > 0 ? totalSpend / row.count : null,
     }));
-  }, [data.totals, hasNomus, totalLeads, totalOrders, totalSpend]);
+  }, [conciliatedOrders, data.pipelines, data.totals, hasNomus, totalLeads, totalSpend]);
 
   const maxFunnel = funnelStages[0]?.count || 1;
   const maxChannelRev = Math.max(...(data.channels ?? []).map((c) => c.revenue), 1);
@@ -699,33 +755,6 @@ export function KommoDashboardBody({
     platformFilter === "todas" ? allCampaigns : allCampaigns.filter((c) => c.platform === platformFilter);
   const maxCampSpend = Math.max(...filteredCampaigns.map((c) => c.spend), 1);
   const avgPaidCpl = cplReal;
-
-  const scatterPoints = useMemo(
-    () =>
-      filteredCampaigns
-        .filter((c) => c.cpl !== null && c.impressions > 0)
-        .map((c) => {
-          const yVal = c.crm_orders && c.crm_leads ? c.crm_orders / c.crm_leads : c.ctr;
-          return {
-            id: c.campaign_id,
-            label: c.campaign_name.split("|").pop()?.trim() || c.campaign_name,
-            x: c.cpl as number,
-            y: yVal,
-            size: Math.max(c.spend, 1),
-            color: PLATFORM_META[c.platform]?.color ?? "var(--uv-series-neutral)",
-            tooltip: (
-              <>
-                <div className="uvTooltipTitle">{c.campaign_name}</div>
-                <div className="uvTooltipRow"><span /><span>Investimento</span><strong>{fmtBRL(c.spend)}</strong></div>
-                <div className="uvTooltipRow"><span /><span>CPL</span><strong>{fmtBRL(c.cpl as number)}</strong></div>
-                <div className="uvTooltipRow"><span /><span>Cliques / CTR</span><strong>{fmtInt(c.clicks)} · {fmtPct(c.ctr, 2)}</strong></div>
-                <div className="uvTooltipRow"><span /><span>Conversões</span><strong>{fmtInt(c.leads)}</strong></div>
-              </>
-            ),
-          };
-        }),
-    [filteredCampaigns],
-  );
 
   const creatives = useMemo(() => {
     const raw = media?.creatives ?? [];
@@ -767,8 +796,8 @@ export function KommoDashboardBody({
     items.push({ id: "sec-funnel", label: "Receita & Funil" });
     if (data.pipelines.length > 0) items.push({ id: "sec-stages", label: "Etapas do CRM" });
     items.push(
-      { id: "sec-geo", label: "Geografia & Consultores" },
-      { id: "sec-channels", label: "Canais & Dispersão" },
+      { id: "sec-geo", label: "Geografia & Vendedores" },
+      { id: "sec-channels", label: "Canais de aquisição" },
       { id: "sec-campaigns", label: "Campanhas" },
       { id: "sec-creatives", label: "Criativos" },
       { id: "sec-products", label: "Produtos & Segmentos" },
@@ -874,19 +903,21 @@ export function KommoDashboardBody({
           <div className="uvTileValue">{leadToOrderRate != null ? fmtPct(leadToOrderRate) : "n/d"}</div>
           <div className="uvTileFoot">
             <span>
-              {data.totals.avg_cycle_days != null
-                ? `Ciclo médio CRM: ${data.totals.avg_cycle_days.toLocaleString("pt-BR")} dias`
-                : `${fmtInt(data.totals.with_visit)} com visita`}
+              {hasNomus && nomus?.triangulation
+                ? `${fmtInt(conciliatedOrders)} pedidos CRM ÷ ${fmtInt(totalLeads)} leads`
+                : data.totals.avg_cycle_days != null
+                  ? `Ciclo médio CRM: ${data.totals.avg_cycle_days.toLocaleString("pt-BR")} dias`
+                  : `${fmtInt(data.totals.with_visit)} com visita`}
             </span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Propostas em aberto</div>
+          <div className="uvTileLabel">{data.totals.open_value > 0 ? "Propostas em aberto" : "Leads ativos no CRM"}</div>
           <div className="uvTileValue">{data.totals.open_value > 0 ? fmtCompactBRL(data.totals.open_value) : fmtInt(data.totals.open)}</div>
           <div className="uvTileFoot">
             <span>
-              {fmtInt(data.totals.open)} em aberto · {fmtInt(data.totals.with_visit)} visitas
+              {fmtInt(data.totals.open)} em aberto · {fmtInt(data.totals.with_visit)} c/ visita
             </span>
           </div>
         </div>
@@ -921,11 +952,11 @@ export function KommoDashboardBody({
       {/* Evolução + Funil */}
       <div id="sec-funnel" className="uvRow uvRow-7-5">
         <section className="uvCard">
-          <CardHeader title="Receita faturada + investimento em mídia" subtitle="Evolução cruzada de faturamento Nomus e investimento pago no período">
+          <CardHeader title="Receita faturada & investimento em mídia" subtitle="Evolução única do faturamento Nomus ERP comparada ao investimento em anúncios">
             <ul className="uvLegend">
-              <li><span className="uvSwatch" style={{ background: "var(--uv-series-1)" }} />Receita conciliada CRM</li>
-              <li><span className="uvSwatch" style={{ background: "var(--uv-series-2)" }} />Venda direta Nomus</li>
-              <li><span className="uvSwatch" style={{ background: "var(--uv-series-3)" }} />Investimento em mídia</li>
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-3)" }} />Faturamento Nomus ERP</li>
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-1)" }} />Google Ads</li>
+              <li><span className="uvSwatch" style={{ background: "var(--uv-series-2)" }} />Meta Ads</li>
             </ul>
           </CardHeader>
           {timeline.length === 0 ? (
@@ -937,11 +968,10 @@ export function KommoDashboardBody({
                   data={timeline.map((b) => ({
                     label: b.label,
                     rangeLabel: b.range_label,
-                    values: [b.conciliated_revenue ?? 0, b.direct_revenue ?? 0],
+                    values: [b.revenue ?? 0],
                   }))}
                   series={[
-                    { label: "Receita conciliada CRM", color: "var(--uv-series-1)" },
-                    { label: "Venda direta Nomus ERP", color: "var(--uv-series-2)" },
+                    { label: "Faturamento Nomus ERP", color: "var(--uv-series-3)" },
                   ]}
                   height={210}
                   format={fmtBRL}
@@ -949,7 +979,7 @@ export function KommoDashboardBody({
                   hoverIndex={hoverBucket}
                   onHover={setHoverBucket}
                   showXAxis={!hasAnySpendSeries}
-                  ariaLabel="Receita faturada por período"
+                  ariaLabel="Faturamento total Nomus por período"
                 />
               ) : (
                 <StackedColumns
@@ -971,7 +1001,7 @@ export function KommoDashboardBody({
 
               {hasAnySpendSeries && (
                 <>
-                  <div className="uvSubChartTitle">Investimento em mídia (Google Ads + Meta Ads)</div>
+                  <div className="uvSubChartTitle">Investimento diário em mídia paga (Google Ads + Meta Ads)</div>
                   <StackedColumns
                     data={timeline.map((b) => ({
                       label: b.label,
@@ -996,7 +1026,7 @@ export function KommoDashboardBody({
         </section>
 
         <section className="uvCard">
-          <CardHeader title="Funil comercial" subtitle="Kommo CRM cruzado com pedidos emitidos no Nomus ERP" />
+          <CardHeader title="Funil do inbound (CRM → ERP)" subtitle="Passagem de leads do Kommo até pedidos conciliados no Nomus" />
           <div className="uvFunnel">
             {funnelStages.map((stage) => (
               <div key={stage.id} className="uvFunnelRow">
@@ -1019,9 +1049,19 @@ export function KommoDashboardBody({
             ))}
           </div>
           <dl className="uvFactRow">
-            <div><dt>Parados &gt; {data.stale_after_days}d</dt><dd>{fmtInt(data.totals.stale_open)}</dd></div>
-            <div><dt>Sem consultor</dt><dd>{fmtInt(data.totals.without_rep)}</dd></div>
-            <div><dt>Ganhos CRM</dt><dd>{fmtInt(data.totals.won)}</dd></div>
+            {hasNomus ? (
+              <>
+                <div><dt>Total Nomus ERP</dt><dd>{fmtInt(totalOrders)} pedidos</dd></div>
+                <div><dt>Venda direta (carteira)</dt><dd>{fmtInt(directOrders)}</dd></div>
+                <div><dt>Ganhos no CRM</dt><dd>{fmtInt(data.totals.won)}</dd></div>
+              </>
+            ) : (
+              <>
+                <div><dt>Parados &gt; {data.stale_after_days}d</dt><dd>{fmtInt(data.totals.stale_open)}</dd></div>
+                <div><dt>Sem consultor</dt><dd>{fmtInt(data.totals.without_rep)}</dd></div>
+                <div><dt>Ganhos CRM</dt><dd>{fmtInt(data.totals.won)}</dd></div>
+              </>
+            )}
           </dl>
         </section>
       </div>
@@ -1182,42 +1222,45 @@ export function KommoDashboardBody({
           <table className="uvTable">
             <thead>
               <tr>
-                <th>Consultor / representante</th>
-                <th className="uvNum">Leads CRM</th>
+                <th>Vendedor / representante</th>
                 <th className="uvNum">Pedidos Nomus</th>
-                <th className="uvNum">Faturamento</th>
-                <th className="uvNum">Conversão</th>
-                <th className="uvNum">Parados &gt; {data.stale_after_days}d</th>
+                <th className="uvNum">Faturamento Nomus</th>
+                <th className="uvNum">Participação</th>
+                <th className="uvNum">Ticket médio</th>
               </tr>
             </thead>
             <tbody>
-              {unifiedReps.map((rep) => {
-                const conv = rep.leads > 0 && rep.orders > 0 ? rep.orders / rep.leads : rep.leads > 0 && rep.wonCrm > 0 ? rep.wonCrm / rep.leads : null;
-                return (
-                  <tr key={rep.name}>
-                    <td>
-                      <span className="uvSwatch uvSwatchDot" style={{ background: rep.color }} />
-                      <strong>{rep.name}</strong>
-                      <span className="uvCellSub">{rep.territory}</span>
-                    </td>
-                    <td className="uvNum">{fmtInt(rep.leads)}</td>
-                    <td className="uvNum" title={rep.orders > 0 ? `${fmtInt(rep.conciliatedOrders)} conciliados com CRM · ${fmtInt(rep.directOrders)} diretos` : undefined}>
-                      {fmtInt(rep.orders)}
-                      {rep.conciliatedOrders > 0 && (
-                        <span className="uvCellSub">{fmtInt(rep.conciliatedOrders)} CRM</span>
-                      )}
-                    </td>
-                    <td className="uvNum"><strong>{rep.revenue > 0 ? fmtBRL(rep.revenue) : "n/d"}</strong></td>
-                    <td className="uvNum">{conv != null ? fmtPct(conv) : "n/d"}</td>
-                    <td className="uvNum">
-                      <span className={rep.staleOpen > 5 ? "uvTextWarn" : ""}>{fmtInt(rep.staleOpen)}</span>
-                    </td>
-                  </tr>
-                );
-              })}
-              {unifiedReps.length === 0 && (
+              {unifiedReps
+                .filter((rep) => (hasNomus ? rep.orders > 0 : rep.leads > 0))
+                .map((rep) => {
+                  const role = classifyNomusQueueRole(rep.name);
+                  const roleTag = role === "after_sales" ? "Pós-venda / Operação" : role === "event" ? "Evento / Congresso" : null;
+                  const share = totalRevenue > 0 && rep.revenue > 0 ? rep.revenue / totalRevenue : null;
+                  const ticket = rep.orders > 0 && rep.revenue > 0 ? rep.revenue / rep.orders : null;
+                  return (
+                    <tr key={rep.name}>
+                      <td>
+                        <span className="uvSwatch uvSwatchDot" style={{ background: rep.color }} />
+                        <strong>{rep.name}</strong>
+                        <span className="uvCellSub">
+                          {roleTag ? `${roleTag} · ${rep.territory}` : rep.territory}
+                        </span>
+                      </td>
+                      <td className="uvNum" title={rep.orders > 0 ? `${fmtInt(rep.conciliatedOrders)} conciliados com CRM · ${fmtInt(rep.directOrders)} diretos` : undefined}>
+                        {fmtInt(rep.orders)}
+                        {rep.conciliatedOrders > 0 && (
+                          <span className="uvCellSub">{fmtInt(rep.conciliatedOrders)} via CRM</span>
+                        )}
+                      </td>
+                      <td className="uvNum"><strong>{rep.revenue > 0 ? fmtBRL(rep.revenue) : "n/d"}</strong></td>
+                      <td className="uvNum">{share != null ? fmtPct(share, 1) : "—"}</td>
+                      <td className="uvNum">{ticket != null ? fmtBRL(ticket) : "—"}</td>
+                    </tr>
+                  );
+                })}
+              {unifiedReps.filter((rep) => (hasNomus ? rep.orders > 0 : rep.leads > 0)).length === 0 && (
                 <tr>
-                  <td colSpan={6}>Nenhum consultor atribuído neste recorte.</td>
+                  <td colSpan={5}>Nenhum faturamento ou vendedor registrado neste recorte.</td>
                 </tr>
               )}
             </tbody>
@@ -1225,90 +1268,64 @@ export function KommoDashboardBody({
         </div>
       </section>
 
-      {/* Canais de aquisição + Dispersão de campanhas */}
-      <div id="sec-channels" className="uvRow uvRow-7-5">
-        <section className="uvCard">
-          <CardHeader title="Canais de aquisição" subtitle="Origem real no Kommo CRM triangulada com pedidos do Nomus e mídia" />
-          <div className="uvTableWrap">
-            <table className="uvTable">
-              <thead>
-                <tr>
-                  <th>Canal</th>
-                  <th className="uvNum">Leads</th>
-                  <th className="uvNum">Pedidos</th>
-                  <th>Receita</th>
-                  <th className="uvNum">CAC</th>
-                  <th className="uvNum">ROAS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data.channels ?? []).map((ch) => (
-                  <tr key={ch.id}>
-                    <td>
-                      <span className="uvSwatch" style={{ background: CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)" }} />
-                      {ch.label}
-                    </td>
-                    <td className="uvNum">{fmtInt(ch.leads)}</td>
-                    <td className="uvNum">{fmtInt(ch.orders)}</td>
-                    <td>
-                      <span className="uvBarCell">
-                        <span className="uvBarCellTrack">
-                          <InlineBar share={ch.revenue / maxChannelRev} color={CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)"} />
-                        </span>
-                        <strong>{fmtBRL(ch.revenue)}</strong>
+      {/* Canais de aquisição */}
+      <section id="sec-channels" className="uvCard">
+        <CardHeader
+          title="Canais de aquisição e origem da receita"
+          subtitle="Composição real entre carteira direta (Nomus) e canais digitais/CRM identificados no período"
+        />
+        <div className="uvTableWrap">
+          <table className="uvTable">
+            <thead>
+              <tr>
+                <th>Canal / Origem</th>
+                <th className="uvNum">Leads CRM</th>
+                <th className="uvNum">Pedidos Nomus</th>
+                <th>Receita Nomus</th>
+                <th className="uvNum">Participação</th>
+                <th className="uvNum">Investimento</th>
+                <th className="uvNum">ROAS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.channels ?? []).map((ch) => (
+                <tr key={ch.id}>
+                  <td>
+                    <span className="uvSwatch" style={{ background: CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)" }} />
+                    <strong>{ch.id === "venda_direta" ? "Carteira Direta / Representantes (sem vínculo CRM)" : ch.label}</strong>
+                  </td>
+                  <td className="uvNum">{ch.id === "venda_direta" ? "—" : fmtInt(ch.leads)}</td>
+                  <td className="uvNum">{fmtInt(ch.orders)}</td>
+                  <td>
+                    <span className="uvBarCell">
+                      <span className="uvBarCellTrack">
+                        <InlineBar share={ch.revenue / maxChannelRev} color={CHANNEL_COLOR[ch.group] ?? "var(--uv-series-neutral)"} />
                       </span>
-                    </td>
-                    <td className="uvNum">{ch.spend > 0 ? (ch.cac != null ? fmtBRL(ch.cac) : "sem pedido") : "sem mídia"}</td>
-                    <td className="uvNum">{ch.spend > 0 && ch.roas != null ? fmtRoas(ch.roas) : "n/d"}</td>
-                  </tr>
-                ))}
-                {(data.channels?.length ?? 0) === 0 && (
-                  <tr>
-                    <td colSpan={6}>Sem dados de canais para este recorte.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="uvCard">
-          <CardHeader title="Dispersão das campanhas" subtitle="Custo por lead vs. CTR ou taxa de conversão real por campanha">
-            <ul className="uvLegend">
-              {(Object.keys(PLATFORM_META) as ("google_ads" | "meta_ads")[]).map((id) => (
-                <li key={id}>
-                  <span className="uvSwatch uvSwatchDot" style={{ background: PLATFORM_META[id].color }} />
-                  {PLATFORM_META[id].label}
-                </li>
+                      <strong>{fmtBRL(ch.revenue)}</strong>
+                    </span>
+                  </td>
+                  <td className="uvNum">{totalRevenue > 0 ? fmtPct(ch.revenue / totalRevenue, 1) : "—"}</td>
+                  <td className="uvNum">{ch.spend > 0 ? fmtBRL(ch.spend) : "—"}</td>
+                  <td className="uvNum">{ch.spend > 0 && ch.roas != null ? fmtRoas(ch.roas) : "—"}</td>
+                </tr>
               ))}
-            </ul>
-          </CardHeader>
-          {scatterPoints.length > 0 ? (
-            <ScatterPlot
-              points={scatterPoints}
-              height={300}
-              xLabel="Custo por lead (CPL)"
-              yLabel="Eficiência (CTR / Conv.)"
-              xFormat={(v) => (v === 0 ? "0" : fmtBRL(v))}
-              yFormat={(v) => fmtPct(v, 1)}
-              xRef={avgPaidCpl}
-              yRef={media && media.total_impressions > 0 ? media.total_clicks / media.total_impressions : null}
-              ariaLabel="Dispersão de campanhas por CPL e eficiência"
-            />
-          ) : (
-            <div className="uvEmpty">Sem campanhas com leads reportados para plotar neste recorte.</div>
-          )}
-          <p className="uvChartNote">Tamanho do círculo proporcional ao investimento da campanha.</p>
-        </section>
-      </div>
+              {(data.channels?.length ?? 0) === 0 && (
+                <tr>
+                  <td colSpan={7}>Sem dados de canais para este recorte.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* Campanhas e segmentações */}
       <section id="sec-campaigns" className="uvCard">
         <CardHeader
           title="Campanhas e segmentações"
-          subtitle={`Google Ads e Meta Ads cruzados com a origem dos leads no Kommo · atribuição por ${
-            data.attribution_model === "last_touch" ? "último toque (o anúncio que fez o cliente voltar)" : "primeiro toque (o anúncio que trouxe o cliente)"
-          }`}
+          subtitle={`Google Ads e Meta Ads · campanhas de visibilidade/influenciadores avaliadas por alcance e CTR, e captação por CPL e pedidos (modelo: ${
+            data.attribution_model === "last_touch" ? "último toque" : "primeiro toque"
+          })`}
         >
           <Segmented options={PLATFORM_OPTIONS} value={platformFilter} onChange={setPlatformFilter} label="Plataforma" />
         </CardHeader>
@@ -1321,7 +1338,7 @@ export function KommoDashboardBody({
                 <th className="uvNum">Cliques · CTR</th>
                 <th className="uvNum">Leads (Plat.)</th>
                 <th className="uvNum">CPL</th>
-                <th className="uvNum">Pedidos Nomus (UTM)</th>
+                <th className="uvNum">Pedidos (UTM)</th>
                 <th className="uvNum">Receita (UTM)</th>
                 <th>Leitura</th>
               </tr>
@@ -1329,6 +1346,7 @@ export function KommoDashboardBody({
             <tbody>
               {filteredCampaigns.map((c) => {
                 const pMeta = PLATFORM_META[c.platform] ?? { label: c.platform, color: "var(--uv-series-neutral)" };
+                const visibility = isVisibilityCampaign(c);
                 const verdict = campaignVerdict(c, avgPaidCpl);
                 const crmOrders = c.crm_orders ?? 0;
                 const crmRev = c.crm_revenue ?? 0;
@@ -1339,6 +1357,7 @@ export function KommoDashboardBody({
                       <span className="uvCellSub">
                         <span className="uvSwatch uvSwatchDot" style={{ background: pMeta.color }} />
                         {pMeta.label}
+                        {visibility ? " · Topo / Visibilidade" : ""}
                         {(c.crm_leads ?? 0) > 0 ? ` · ${c.crm_leads} no CRM` : ""}
                       </span>
                     </td>
@@ -1349,10 +1368,10 @@ export function KommoDashboardBody({
                       </span>
                     </td>
                     <td className="uvNum">{fmtInt(c.clicks)} · {fmtPct(c.ctr, 2)}</td>
-                    <td className="uvNum">{fmtInt(c.leads)}</td>
-                    <td className="uvNum">{c.cpl != null ? fmtBRL(c.cpl) : "n/d"}</td>
-                    <td className="uvNum">{crmOrders > 0 ? fmtInt(crmOrders) : "n/d"}</td>
-                    <td className="uvNum">{crmRev > 0 ? fmtBRL(crmRev) : "n/d"}</td>
+                    <td className="uvNum">{visibility && c.leads === 0 ? "—" : fmtInt(c.leads)}</td>
+                    <td className="uvNum">{visibility && c.cpl == null ? "—" : c.cpl != null ? fmtBRL(c.cpl) : "n/d"}</td>
+                    <td className="uvNum">{visibility ? "—" : crmOrders > 0 ? fmtInt(crmOrders) : "n/d"}</td>
+                    <td className="uvNum">{visibility ? "—" : crmRev > 0 ? fmtBRL(crmRev) : "n/d"}</td>
                     <td>
                       <span className={`uvVerdict ${verdict.className}`}>
                         {verdict.icon}

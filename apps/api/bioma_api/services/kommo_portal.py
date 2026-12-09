@@ -404,6 +404,23 @@ def _bucket_index_for_ts(ts: float, start: float, size: float, buckets: int) -> 
     return max(0, min(buckets - 1, int((ts - start) / size)))
 
 
+def _is_visibility_campaign(campaign: dict[str, Any]) -> bool:
+    """Identifica campanhas de topo de funil/visibilidade que não visam captação direta de leads."""
+    name = kommo_insights.normalize(campaign.get("campaign_name") or "")
+    if any(
+        tok in name
+        for tok in ("visita no perfil", "seguidores", "awareness", "traffic", "ig growth", "post do instagram", "alcance", "trfego", "trafego")
+    ):
+        return True
+    leads = int(campaign.get("leads") or 0)
+    crm_leads = int(campaign.get("crm_leads") or 0)
+    if leads == 0 and crm_leads == 0 and not any(
+        tok in name for tok in ("leads", "search", "whapp", "whatsapp", "website", "convers", "cercamento")
+    ):
+        return True
+    return False
+
+
 def _build_executive_insights(
     dashboard: dict[str, Any],
     nomus_data: dict[str, Any] | None,
@@ -414,13 +431,14 @@ def _build_executive_insights(
     totals = dashboard.get("totals") or {}
 
     campaigns = (media_data or {}).get("campaigns") or []
+    conversion_campaigns = [c for c in campaigns if not _is_visibility_campaign(c)]
     zero_lead_high = max(
-        (c for c in campaigns if c.get("spend", 0) > 100 and (c.get("leads") or 0) == 0),
+        (c for c in conversion_campaigns if c.get("spend", 0) > 100 and (c.get("leads") or 0) == 0),
         key=lambda c: c.get("spend", 0),
         default=None,
     )
     best_cpl = min(
-        (c for c in campaigns if c.get("cpl") is not None and (c.get("leads") or 0) >= 3),
+        (c for c in conversion_campaigns if c.get("cpl") is not None and (c.get("leads") or 0) >= 3),
         key=lambda c: c["cpl"],
         default=None,
     )
@@ -2971,6 +2989,128 @@ def clear_classification_batch(slug: str, limit: int = 50) -> dict:
         raise kommo_crm._kommo_error(exc) from exc
     finally:
         api.close()
+
+
+def cleanup_beauty_segment(slug: str) -> dict[str, Any]:
+    """Remove o segmento legado Beauty dos leads no Kommo e reclassifica entre Dental/Medical quando houver sinal."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
+        existing_rows = kommo_repo.list_all_lead_classifications(conn, org["id"])
+        api = _api(conn, org["id"])
+
+    beauty_ids: set[int] = set()
+    for lead in (snapshot.get("leads") or []) if snapshot else []:
+        if not isinstance(lead, dict) or lead.get("id") is None:
+            continue
+        seg_vals = [kommo_insights.normalize(v) for v in (lead.get("dims") or {}).get("segmento") or []]
+        if any(v == "beauty" for v in seg_vals):
+            beauty_ids.add(int(lead["id"]))
+
+    for row in existing_rows:
+        seg_field = (row.get("fields") or {}).get("segmento") or {}
+        vals = [kommo_insights.normalize(v) for v in (seg_field.get("values") or [])]
+        if any(v == "beauty" for v in vals):
+            beauty_ids.add(int(row["lead_id"]))
+
+    ordered_ids = sorted(beauty_ids, reverse=True)
+    reclassified_dental = 0
+    reclassified_medical = 0
+    cleared = 0
+    errors = 0
+    snapshot_updates: dict[int, str | None] = {}
+
+    try:
+        specs = _cached_field_specs(api, org["id"])
+        seg_spec = next((s for s in specs if s.key == "segmento"), None)
+        for lid in ordered_ids:
+            try:
+                res = _classify_and_store(
+                    org["id"],
+                    api,
+                    specs,
+                    lid,
+                    trigger="revisao",
+                    write=False,
+                    force_model_recheck=True,
+                )
+                fields = dict(res.get("fields") or {})
+                seg_dec = fields.get("segmento") if isinstance(fields.get("segmento"), dict) else None
+                candidate = str((seg_dec.get("values") or [None])[0] or "").strip() if seg_dec else ""
+                canon = kommo_insights.normalize(candidate)
+                valid_opt = (
+                    candidate
+                    if seg_spec and canon in lead_classifier.ALLOWED_SEGMENTO_CLASSIFIER_OPTIONS and candidate in seg_spec.options
+                    else None
+                )
+
+                if seg_spec:
+                    if valid_opt:
+                        api.request(
+                            "PATCH",
+                            f"/api/v4/leads/{lid}",
+                            json={
+                                "custom_fields_values": [
+                                    {"field_id": seg_spec.field_id, "values": [{"enum_id": seg_spec.options[valid_opt]}]}
+                                ]
+                            },
+                        )
+                        fields["segmento"] = {
+                            **(seg_dec or {}),
+                            "values": [valid_opt],
+                            "already_filled": True,
+                            "written": True,
+                            "status": "gravado",
+                        }
+                        if canon == "dental":
+                            reclassified_dental += 1
+                        else:
+                            reclassified_medical += 1
+                        snapshot_updates[lid] = valid_opt
+                    else:
+                        api.request(
+                            "PATCH",
+                            f"/api/v4/leads/{lid}",
+                            json={"custom_fields_values": [{"field_id": seg_spec.field_id, "values": []}]},
+                        )
+                        fields.pop("segmento", None)
+                        cleared += 1
+                        snapshot_updates[lid] = None
+                    with connect() as conn:
+                        kommo_repo.update_lead_classification_fields(conn, org["id"], lid, fields)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Falha ao limpar segmento Beauty do lead %s: %s", lid, exc)
+                errors += 1
+    finally:
+        api.close()
+
+    with connect() as conn:
+        snapshot_touched = kommo_repo.update_snapshot_leads_segment(conn, org["id"], snapshot_updates)
+        feedback_removed = kommo_repo.cleanup_beauty_feedback(conn, org["id"])
+        _audit(
+            conn,
+            org["id"],
+            "kommo.beauty_segment_cleaned",
+            {
+                "found": len(ordered_ids),
+                "dental": reclassified_dental,
+                "medical": reclassified_medical,
+                "cleared": cleared,
+                "errors": errors,
+                "snapshot_touched": snapshot_touched,
+                "feedback_removed": feedback_removed,
+            },
+        )
+
+    return {
+        "found": len(ordered_ids),
+        "dental": reclassified_dental,
+        "medical": reclassified_medical,
+        "cleared": cleared,
+        "errors": errors,
+        "snapshot_touched": snapshot_touched,
+        "feedback_removed": feedback_removed,
+    }
 
 
 def _classification_bucket(row: dict[str, Any]) -> str:

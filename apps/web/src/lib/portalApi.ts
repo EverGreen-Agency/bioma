@@ -555,6 +555,12 @@ export const portalApi = {
       { method: "POST", key, body: { limit } },
     ),
 
+  cleanupBeautySegment: (slug: string, key: string) =>
+    portalRequest<{ found: number; dental: number; medical: number; cleared: number; errors: number; snapshot_touched: number; feedback_removed: number }>(
+      `/portal-api/${slug}/eg/classification/cleanup-beauty`,
+      { method: "POST", key },
+    ),
+
   classifyTest: (slug: string, key: string, text: string, phone?: string) =>
     portalRequest<EgClassifyTestResult>(`/portal-api/${slug}/eg/classification/test`, {
       method: "POST",

@@ -227,7 +227,12 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping" | "vega_engine">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "cleanup_beauty" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping" | "vega_engine">(null);
+  const beautySegmentCount = useMemo(() => {
+    const segDim = dashboardQuery.data?.dashboard?.dimensions?.find((d) => d.key === "segmento");
+    const beauty = segDim?.items?.find((it) => it.label.trim().toLowerCase() === "beauty");
+    return beauty?.count ?? 0;
+  }, [dashboardQuery.data?.dashboard?.dimensions]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -666,6 +671,15 @@ export function UnivetEgPortal() {
         return "Não há leads inéditos pendentes para gravar no Kommo.";
       }
       return `Gravação em lote iniciada em 2º plano no servidor (${fmtInt(st.remaining)} leads na fila). Pode fechar ou atualizar a página sem interromper o envio ao Kommo.`;
+    });
+
+  const handleCleanupBeauty = () =>
+    run("cleanup_beauty", async () => {
+      const res = await portalApi.cleanupBeautySegment(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["portal-dashboard", SLUG] });
+      return `Limpeza de Beauty concluída (${fmtInt(res.found)} leads): ${fmtInt(res.dental)} → Dental, ${fmtInt(res.medical)} → Medical, ${fmtInt(res.cleared)} limpos (${fmtInt(res.errors)} erros).`;
     });
 
   const handleStopApplyBatch = () =>
@@ -2574,7 +2588,19 @@ export function UnivetEgPortal() {
                         )}
                       </div>
 
-                      <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                      <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {beautySegmentCount > 0 && (
+                          <button
+                            type="button"
+                            className="uvBtnSecondary"
+                            style={{ borderColor: "rgba(251, 191, 36, 0.45)", color: "#fcd34d" }}
+                            disabled={busy !== null}
+                            onClick={handleCleanupBeauty}
+                            title="Remove 'Beauty' no Kommo CRM e reclassifica esses leads entre Dental e Medical"
+                          >
+                            <Sparkles size={13} /> {busy === "cleanup_beauty" ? "Limpando Beauty..." : `Limpar Beauty (${fmtInt(beautySegmentCount)})`}
+                          </button>
+                        )}
                         {(classification?.total ?? 0) > 0 && (
                           <button
                             type="button"
