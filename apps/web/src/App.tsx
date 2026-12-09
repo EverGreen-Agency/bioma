@@ -10,9 +10,9 @@ import { InviteView } from "./views/InviteView";
 import { ResetPasswordView } from "./views/ResetPasswordView";
 import { PrivacyView } from "./views/PrivacyView";
 import { PublicProposalView } from "./views/PublicProposalView";
-import { UnivetExecutivePortal } from "./views/univet/UnivetExecutivePortal";
 import { UnivetEgPortal } from "./views/univet/UnivetEgPortal";
-import { UnivetRealPortal, isPresentationTabEnabled } from "./views/univet/UnivetRealPortal";
+import { UnivetRealPortal } from "./views/univet/UnivetRealPortal";
+import { UnivetReportPortal } from "./views/univet/UnivetReportPortal";
 import { ArtifactModal } from "./components/ArtifactModal";
 import { CopilotPanel } from "./components/CopilotPanel";
 import { Sidebar } from "./components/Sidebar";
@@ -99,12 +99,11 @@ export function App() {
     location.pathname.startsWith("/univet/") ||
     location.pathname.startsWith("/portal/univet/")
   ) {
-    // Três portais sem login: apresentação (mock), dados reais (agregados) e operação EG (com chave).
+    // Portais sem login: BI (/portal/univet e /v2), Relatório executivo (/relatorio) e Operação EG (/eg).
     const portalPath = location.pathname.replace(/\/$/, "");
     if (portalPath === "/portal/univet/eg" || portalPath === "/univet/eg") return <UnivetEgPortal />;
-    if (portalPath === "/portal/univet/v2" || portalPath === "/univet/v2") return <UnivetRealPortal />;
-    if (!isPresentationTabEnabled()) return <UnivetRealPortal />;
-    return <UnivetExecutivePortal />;
+    if (portalPath === "/portal/univet/relatorio" || portalPath === "/univet/relatorio") return <UnivetReportPortal />;
+    return <UnivetRealPortal />;
   }
 
   const [email, setEmail] = useState("");
