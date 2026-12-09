@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.18.0...bioma-web-v1.19.0) (2026-12-09)
+
+
+### Features
+
+* **univet:** add real-data executive report deck and clean portal tabs ([1066b0d](https://github.com/EverGreen-Agency/bioma/commit/1066b0d244c7f60882fac8b8d39f8a58e15eaff8))
+
 ## [1.18.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.17.0...bioma-web-v1.18.0) (2026-12-09)
 
 
