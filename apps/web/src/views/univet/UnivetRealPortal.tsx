@@ -36,8 +36,8 @@ export function setPresentationTabEnabled(enabled: boolean): void {
 }
 
 const PORTALS = [
-  { path: "/portal/univet", label: "Apresentação" },
-  { path: "/portal/univet/v2", label: "Dados reais" },
+  { path: "/portal/univet", label: "BI" },
+  { path: "/portal/univet/relatorio", label: "Relatório" },
   { path: "/portal/univet/eg", label: "Operação EG" },
 ];
 
@@ -46,31 +46,18 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
   const { data: user } = useCurrentUser();
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
-  const [showPresentation, setShowPresentation] = useState(() => isPresentationTabEnabled());
   const [logoFailed, setLogoFailed] = useState(false);
   const current = window.location.pathname.replace(/\/$/, "");
   const normalizedCurrent = current.startsWith("/portal") ? current : `/portal${current}`;
+  // Mantém /portal/univet/v2 destacando a aba BI para compatibilidade com links antigos
+  const activeTabPath = normalizedCurrent === "/portal/univet/v2" ? "/portal/univet" : normalizedCurrent;
 
-  const togglePresentation = () => {
-    const next = !showPresentation;
-    setShowPresentation(next);
-    setPresentationTabEnabled(next);
-    if (!next && (normalizedCurrent === "/portal/univet" || normalizedCurrent === "/univet")) {
-      window.location.href = "/portal/univet/v2";
-    }
-  };
-
-  // Portais visíveis filtrados por permissão e pela flag de apresentação (mock)
   const portals = useMemo(() => {
-    let list = PORTALS;
-    if (!showPresentation) {
-      list = list.filter((p) => p.path !== "/portal/univet");
-    }
     if (!canSeeEg) {
-      list = list.filter((p) => p.path !== "/portal/univet/eg");
+      return PORTALS.filter((p) => p.path !== "/portal/univet/eg");
     }
-    return list;
-  }, [showPresentation, canSeeEg]);
+    return PORTALS;
+  }, [canSeeEg]);
 
   // Destrava e garante scroll nativo livre da página inteira
   useEffect(() => {
@@ -110,22 +97,11 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
         <div className="uvHeaderActions">
           <nav className="uvSegmented" aria-label="Portais da Univet">
             {portals.map((portal) => (
-              <a key={portal.path} className="uvSegmentedBtn" href={portal.path} aria-current={normalizedCurrent === portal.path ? "page" : undefined}>
+              <a key={portal.path} className="uvSegmentedBtn" href={portal.path} aria-current={activeTabPath === portal.path ? "page" : undefined}>
                 {portal.label}
               </a>
             ))}
           </nav>
-          {canSeeEg && (
-            <button
-              type="button"
-              className="uvBtnGhost"
-              onClick={togglePresentation}
-              title={showPresentation ? "Ocultar aba de demonstração/mock" : "Exibir aba de demonstração/mock"}
-              style={{ fontSize: 11, padding: "4px 8px", cursor: "pointer", border: "1px dashed var(--uv-border-subtle, rgba(255,255,255,0.2))" }}
-            >
-              {showPresentation ? "Apresentação: ON" : "Apresentação: OFF"}
-            </button>
-          )}
           {actions}
         </div>
       </header>

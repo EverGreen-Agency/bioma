@@ -2999,3 +2999,1171 @@ button.uvBarListRow:hover {
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   RELATÓRIO EXECUTIVO UNIVET (/portal/univet/relatorio)
+   Deck de 7 slides 100% reais + modo Contínuo + camada Alinhamento 10/12
+   ========================================================================== */
+
+.uvReportRoot {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.uvReportAlignToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--uv-radius-control);
+  border: 1px dashed rgba(226, 171, 69, 0.45);
+  background: rgba(226, 171, 69, 0.08);
+  color: var(--uv-warning);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s var(--uv-ease), border-color 0.16s var(--uv-ease);
+}
+
+.uvReportAlignToggle:hover {
+  background: rgba(226, 171, 69, 0.16);
+}
+
+.uvReportAlignToggle.is-active {
+  border-style: solid;
+  border-color: var(--uv-warning);
+  background: rgba(226, 171, 69, 0.22);
+  color: #ffe2a8;
+}
+
+.uvReportNavBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportPills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.uvReportPill {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--uv-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.uvReportPill:hover {
+  background: var(--uv-surface-2);
+  color: var(--uv-text);
+}
+
+.uvReportPill.is-active {
+  background: var(--uv-accent-wash);
+  border-color: rgba(39, 174, 130, 0.42);
+  color: var(--uv-accent-ink);
+  font-weight: 600;
+}
+
+.uvReportPill.is-internal {
+  border-color: rgba(226, 171, 69, 0.35);
+  color: var(--uv-warning);
+}
+
+.uvReportPill.is-internal.is-active {
+  background: rgba(226, 171, 69, 0.18);
+  border-color: var(--uv-warning);
+  color: #ffe2a8;
+}
+
+.uvReportPager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.uvReportPagerCount {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text-2);
+  margin-right: 4px;
+}
+
+.uvReportPagerBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--uv-radius-control);
+  border: 1px solid var(--uv-line-strong);
+  background: var(--uv-surface-2);
+  color: var(--uv-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.uvReportPagerBtn:hover:not(:disabled) {
+  border-color: var(--uv-accent);
+  background: var(--uv-surface-3);
+}
+
+.uvReportPagerBtn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.uvReportLoading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.uvReportDeck {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.uvReportSlide {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: clamp(20px, 2.8vw, 34px);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--uv-surface) 0%, #0d1219 100%);
+  border: 1px solid var(--uv-line-strong);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.32);
+}
+
+.uvReportSlide.uvReportInternalOnly {
+  border-color: rgba(226, 171, 69, 0.42);
+  background: linear-gradient(180deg, rgba(226, 171, 69, 0.06) 0%, var(--uv-surface) 100%);
+}
+
+@media screen {
+  .uvReportSlide--hidden {
+    display: none;
+  }
+}
+
+.uvReportSlideHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--uv-line);
+}
+
+.uvReportKicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--uv-accent-ink);
+  margin-bottom: 6px;
+}
+
+.uvReportKicker--warn {
+  color: var(--uv-warning);
+}
+
+.uvReportTitle {
+  font-size: clamp(22px, 2.4vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  color: var(--uv-text);
+}
+
+.uvReportSubtitle {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--uv-text-2);
+  max-width: 78ch;
+}
+
+.uvReportBadgeAccent,
+.uvReportBadgeNeutral,
+.uvReportBadgeWarn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.uvReportBadgeAccent {
+  background: var(--uv-accent-wash);
+  border: 1px solid rgba(39, 174, 130, 0.35);
+  color: var(--uv-accent-ink);
+}
+
+.uvReportBadgeNeutral {
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line-strong);
+  color: var(--uv-text-2);
+}
+
+.uvReportBadgeWarn {
+  background: rgba(226, 171, 69, 0.14);
+  border: 1px solid rgba(226, 171, 69, 0.45);
+  color: var(--uv-warning);
+}
+
+/* KPI Grid (Slide 1) */
+.uvReportKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.uvReportKpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportKpi--hero {
+  background: linear-gradient(150deg, rgba(39, 174, 130, 0.14) 0%, var(--uv-surface-2) 70%);
+  border-color: rgba(39, 174, 130, 0.34);
+}
+
+.uvReportKpi--good {
+  border-color: rgba(76, 195, 138, 0.35);
+}
+
+.uvReportKpiLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--uv-text-2);
+}
+
+.uvReportKpiVal {
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--uv-text);
+  line-height: 1.15;
+}
+
+.uvReportKpi--good .uvReportKpiVal {
+  color: var(--uv-accent-ink);
+}
+
+.uvReportKpiMeta {
+  font-size: 12px;
+  color: var(--uv-text-3);
+}
+
+/* Faixa comparativa 30d */
+.uvReportRecentStrip {
+  padding: 14px 18px;
+  border-radius: var(--uv-radius-card);
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--uv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.uvReportRecentHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportRecentItems {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.uvReportRecentItems > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.uvReportRecentItems span {
+  font-size: 11.5px;
+  color: var(--uv-text-3);
+}
+
+.uvReportRecentItems strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text);
+}
+
+.uvReportRecentItems small {
+  font-size: 11.5px;
+  color: var(--uv-text-2);
+}
+
+/* Takeaways */
+.uvReportTakeaways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.uvReportTakeaway {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+  font-size: 13px;
+  color: var(--uv-text-2);
+}
+
+.uvReportTakeaway svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportTakeaway strong {
+  color: var(--uv-text);
+}
+
+/* Grids e painéis internos */
+.uvReportTwoCol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.uvReportThreeCol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.uvReportPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+  min-width: 0;
+}
+
+.uvReportPanelHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.uvReportPanelHead h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--uv-text);
+}
+
+.uvReportMuted {
+  font-size: 11.5px;
+  color: var(--uv-text-3);
+}
+
+.uvReportAccentText {
+  color: var(--uv-accent-ink);
+  font-style: normal;
+}
+
+/* Mídia Paga (Slide 2) */
+.uvReportChannelCard {
+  padding: 16px 18px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.uvReportChannelTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.uvReportChannelTop h3 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--uv-text);
+}
+
+.uvReportDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.uvReportDot--google {
+  background: var(--uv-series-1);
+}
+
+.uvReportDot--meta {
+  background: var(--uv-series-2);
+}
+
+.uvReportChannelStats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uvReportChannelStats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.uvReportChannelStats span {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+.uvReportChannelStats strong {
+  font-size: 15.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text);
+}
+
+.uvReportTableWrap {
+  overflow-x: auto;
+}
+
+.uvReportTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.uvReportTable th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--uv-text-3);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--uv-line);
+}
+
+.uvReportTable td {
+  padding: 8px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  color: var(--uv-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.uvReportTable th.num,
+.uvReportTable td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.uvReportCampName {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--uv-text);
+  font-weight: 500;
+}
+
+.uvReportTag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.uvReportTag.is-google {
+  background: rgba(57, 135, 229, 0.16);
+  color: #7eb6ff;
+}
+
+.uvReportTag.is-meta {
+  background: rgba(217, 89, 38, 0.16);
+  color: #f39976;
+}
+
+.uvReportTag.is-brand {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--uv-text-2);
+}
+
+/* Site, Instagram & SEO (Slide 3) */
+.uvReportMiniKpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uvReportMiniKpis--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.uvReportMiniKpis > div {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--uv-surface-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.uvReportMiniKpis span {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+.uvReportMiniKpis strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text);
+}
+
+.uvReportBarList {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.uvReportBarRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uvReportBarMeta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--uv-text-2);
+}
+
+.uvReportBarMeta code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--uv-text);
+}
+
+.uvReportBarMeta strong {
+  color: var(--uv-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.uvReportBarTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.uvReportBarFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--uv-accent);
+}
+
+.uvReportBarFill.is-highlight {
+  background: var(--uv-warning);
+}
+
+.uvReportBarFill.is-won {
+  background: var(--uv-good);
+}
+
+.uvReportIgSummary {
+  font-size: 12px;
+  color: var(--uv-text-2);
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.uvReportPostList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uvReportPostItem {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportPostItem p {
+  font-size: 12px;
+  color: var(--uv-text);
+  margin-bottom: 3px;
+}
+
+.uvReportPostItem small {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+.uvReportSeoHighlights h5 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--uv-text-2);
+  margin-bottom: 8px;
+}
+
+.uvReportSeoHighlights ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uvReportSeoHighlights li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--uv-text-2);
+}
+
+.uvReportSeoHighlights li svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportSeoHighlights strong {
+  color: var(--uv-text);
+}
+
+/* CRM (Slide 4) */
+.uvReportCrmLayout {
+  display: grid;
+  grid-template-columns: 1.05fr 1.15fr;
+  gap: 16px;
+}
+
+.uvReportCrmDims {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.uvReportFunnelHighlight {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uvReportFunnelHighlight > div {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--uv-surface-3);
+  border: 1px solid var(--uv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.uvReportFunnelHighlight span {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+.uvReportFunnelHighlight strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text);
+}
+
+.uvReportFunnelHighlight small {
+  font-size: 11px;
+  color: var(--uv-text-2);
+}
+
+.uvReportRankCompact {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.uvReportRankRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  color: var(--uv-text-2);
+}
+
+.uvReportRankRow.is-selected {
+  border-color: var(--uv-accent);
+  background: var(--uv-accent-wash);
+}
+
+.uvReportRankRow strong {
+  color: var(--uv-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.uvReportRankRow small {
+  color: var(--uv-text-3);
+  font-weight: 500;
+}
+
+.uvReportTruncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nomus & Mapa (Slide 5) */
+.uvReportNomusLayout {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 16px;
+}
+
+.uvReportMapGrid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 12px;
+  align-items: center;
+}
+
+.uvReportMapBox {
+  min-width: 0;
+}
+
+.uvReportNomusRight {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* Bastidores (Slide 6) */
+.uvReportPillarsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.uvReportPillar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportPillar--wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+
+.uvReportPillarIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--uv-accent-wash);
+  border: 1px solid rgba(39, 174, 130, 0.35);
+  color: var(--uv-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.uvReportPillar h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--uv-text);
+  margin-bottom: 4px;
+}
+
+.uvReportPillar p {
+  font-size: 13px;
+  color: var(--uv-text-2);
+  line-height: 1.5;
+}
+
+.uvReportPillar strong {
+  color: var(--uv-text);
+}
+
+.uvReportPillarProof {
+  margin-top: auto;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--uv-line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--uv-accent-ink);
+  white-space: nowrap;
+}
+
+.uvReportPillar--wide .uvReportPillarProof {
+  margin-top: 0;
+  margin-left: auto;
+  align-self: center;
+}
+
+/* Plano de Ação (Slide 7) */
+.uvReportRoadmapGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.uvReportRoadCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportRoadCard--accent {
+  border-color: rgba(39, 174, 130, 0.38);
+  background: linear-gradient(160deg, rgba(39, 174, 130, 0.1) 0%, var(--uv-surface-2) 70%);
+}
+
+.uvReportRoadBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--uv-surface-3);
+  border: 1px solid var(--uv-line-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportRoadCard h4 {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--uv-text);
+}
+
+.uvReportRoadCard ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uvReportRoadCard li {
+  font-size: 13px;
+  color: var(--uv-text-2);
+  line-height: 1.48;
+  padding-left: 12px;
+  border-left: 2px solid rgba(39, 174, 130, 0.4);
+}
+
+.uvReportRoadCard strong {
+  color: var(--uv-text);
+}
+
+.uvReportClosingBar {
+  padding: 14px 18px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-accent-wash);
+  border: 1px solid rgba(39, 174, 130, 0.35);
+  font-size: 13.5px;
+  color: var(--uv-text);
+}
+
+/* Alinhamento 10/12 (Camada interna EG) */
+.uvReportCheckList,
+.uvReportAlertsList,
+.uvReportAlignRight {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uvReportAlignRight {
+  gap: 16px;
+}
+
+.uvReportCheckItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--uv-line);
+}
+
+.uvReportStatusDot {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.uvReportStatusDot.is-done {
+  color: var(--uv-good);
+}
+
+.uvReportStatusDot.is-in_progress,
+.uvReportStatusDot.is-pending {
+  color: var(--uv-warning);
+}
+
+.uvReportCheckTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.uvReportCheckTitle strong {
+  font-size: 12.5px;
+  color: var(--uv-text);
+}
+
+.uvReportCheckTitle small {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+.uvReportCheckItem p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--uv-text-2);
+}
+
+.uvReportAlertRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--uv-line);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.uvReportAlertRow svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.uvReportAlertRow.is-warn {
+  border-color: rgba(226, 171, 69, 0.4);
+  background: rgba(226, 171, 69, 0.08);
+}
+
+.uvReportAlertRow.is-warn svg {
+  color: var(--uv-warning);
+}
+
+.uvReportAlertRow.is-ok svg {
+  color: var(--uv-good);
+}
+
+.uvReportAlertRow.is-info svg {
+  color: var(--uv-series-1);
+}
+
+.uvReportAlertRow strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--uv-text);
+}
+
+.uvReportAlertRow p {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--uv-text-2);
+}
+
+.uvReportTimeline {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uvReportTimeline > div {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--uv-surface-3);
+  border: 1px solid var(--uv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.uvReportTimeline span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportTimeline strong {
+  font-size: 12.5px;
+  color: var(--uv-text);
+}
+
+.uvReportTimeline small {
+  font-size: 11px;
+  color: var(--uv-text-3);
+}
+
+/* Responsividade */
+@media (max-width: 1120px) {
+  .uvReportKpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .uvReportThreeCol,
+  .uvReportRoadmapGrid,
+  .uvReportTakeaways {
+    grid-template-columns: 1fr;
+  }
+
+  .uvReportTwoCol,
+  .uvReportCrmLayout,
+  .uvReportNomusLayout,
+  .uvReportPillarsGrid,
+  .uvReportMapGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .uvReportRecentItems,
+  .uvReportChannelStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .uvReportPillar--wide {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .uvReportPillar--wide .uvReportPillarProof {
+    margin-left: 0;
+    align-self: flex-start;
+  }
+}
+
+/* Impressão PDF dedicada ao Relatório (1 slide por página em paisagem, tema claro, sem camada interna) */
+@page univet-report {
+  size: landscape;
+  margin: 10mm;
+}
+
+@media print {
+  body:has(.uvReportRoot) .uvPortalHeader,
+  body:has(.uvReportRoot) .uvPortalFooter,
+  .uvReportNavBar,
+  .uvReportAlignToggle,
+  .uvReportInternalOnly {
+    display: none !important;
+  }
+
+  body:has(.uvReportRoot) .uvPortalMain {
+    padding: 0 !important;
+  }
+
+  .uvReportDeck {
+    gap: 0 !important;
+  }
+
+  .uvReportSlide:not(.uvReportInternalOnly) {
+    page: univet-report;
+    display: flex !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: 1px solid rgba(10, 13, 18, 0.14) !important;
+    padding: 18px 22px !important;
+    gap: 14px !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .uvReportSlide#report-slide-proximos-passos {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .uvReportTag.is-google {
+    background: rgba(57, 135, 229, 0.12);
+    color: #1c5cad;
+  }
+
+  .uvReportTag.is-meta {
+    background: rgba(217, 89, 38, 0.12);
+    color: #a63d14;
+  }
+
+  .uvReportClosingBar {
+    background: rgba(18, 119, 90, 0.08) !important;
+  }
+}
