@@ -286,6 +286,12 @@ def build_dashboard(
 
     # Funis: etapa em que cada lead do recorte está AGORA (foto atual, não histórico de passagem).
     stage_counts = Counter((lead["pipeline_id"], lead["status_id"]) for lead in scoped)
+    visit_stage_ids = {
+        status["id"]
+        for pipeline in pipelines
+        for status in pipeline["statuses"]
+        if "visita" in normalize(status.get("name"))
+    }
     pipeline_rows = []
     for pipeline in pipelines:
         stages = [
@@ -396,7 +402,13 @@ def build_dashboard(
             "open_value": float(
                 sum(lead["price"] for lead in scoped if _stage_kind(lead["status_id"]) == "open")
             ),
-            "with_visit": sum(1 for lead in scoped if lead["has_visit"]),
+            "with_visit": sum(
+                1
+                for lead in scoped
+                if lead["has_visit"]
+                or lead["status_id"] in visit_stage_ids
+                or any("visita" in normalize(v) for v in ((lead.get("dims") or {}).get("solicitacao") or []))
+            ),
             "last_lead_at": max((lead["created_at"] for lead in external_leads), default=None),
             "last_activity_at": max((lead["updated_at"] for lead in external_leads), default=None),
             "stale_open": len(stale_ids),

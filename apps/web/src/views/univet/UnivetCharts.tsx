@@ -174,7 +174,7 @@ interface StackedColumnsProps {
 
 export function StackedColumns({ data, series, height, format, axisFormat, hoverIndex, onHover, showXAxis = true, ariaLabel }: StackedColumnsProps) {
   const [ref, width] = useMeasure<HTMLDivElement>();
-  const margin = { top: 10, right: 4, bottom: showXAxis ? 24 : 6, left: 56 };
+  const margin = { top: 10, right: 4, bottom: showXAxis ? 24 : 6, left: 72 };
   const innerW = Math.max(0, width - margin.left - margin.right);
   const innerH = height - margin.top - margin.bottom;
   const totals = data.map((d) => d.values.reduce((sum, v) => sum + v, 0));

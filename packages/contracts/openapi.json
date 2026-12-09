@@ -50934,6 +50934,67 @@
         ]
       }
     },
+    "/portal-api/{slug}/eg/classification/cleanup-beauty": {
+      "post": {
+        "description": "Remove o segmento legado Beauty no Kommo e reclassifica entre Dental e Medical.",
+        "operationId": "portal_eg_cleanup_beauty_portal_api__slug__eg_classification_cleanup_beauty_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Cleanup Beauty Portal Api  Slug  Eg Classification Cleanup Beauty Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Cleanup Beauty",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal-api/{slug}/eg/classification/clear-batch": {
       "post": {
         "description": "Limpa em lote os campos do Kommo de todos os leads que tiveram campos gravados.",
