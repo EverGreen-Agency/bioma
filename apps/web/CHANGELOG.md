@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.18.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.17.0...bioma-web-v1.18.0) (2026-12-09)
+
+
+### Features
+
+* **eg-portal:** add chunked reevaluate rules endpoint and UI trigger ([317dc05](https://github.com/EverGreen-Agency/bioma/commit/317dc0588ee89c0443c2384cfce56487dd4cdbf2))
+* **eg-portal:** botão em lotes para Reavaliar regras novas sem apagar histórico ([079f1cb](https://github.com/EverGreen-Agency/bioma/commit/079f1cb6cb2586d39dbf2f87899585b80609d16c))
+* **eg-portal:** make reps network and internal contacts sections collapsible ([8a51698](https://github.com/EverGreen-Agency/bioma/commit/8a516987d30c15ee5402e8390abc457edc599338))
+* **eg-portal:** recolher Rede de Representantes e Contatos Internos ([c22bd7b](https://github.com/EverGreen-Agency/bioma/commit/c22bd7b5bcd964c3e09356d343edea05183c942c))
+* **eg:** allow stage classification from Incoming/01/02, lower threshold 0.75, force model recheck ([0c35293](https://github.com/EverGreen-Agency/bioma/commit/0c3529322c66be8233c24d429e1f2569aec02c19))
+* **eg:** auto-reevaluate unwritten leads in background after vega calibration ([0cab265](https://github.com/EverGreen-Agency/bioma/commit/0cab265710d242b5f4ad4c3d1dc772f2d0bb2515))
+* **eg:** destravar sugestão de etapas (Incoming/01/02), limiar 0.75 e reavaliação real ([1580e27](https://github.com/EverGreen-Agency/bioma/commit/1580e271dcce9f65d6af915885f7d3a409c60eb6))
+* **eg:** distinguish bot vs human speaker and add 1-click Modal Vega switch ([be772a7](https://github.com/EverGreen-Agency/bioma/commit/be772a78968b37ca1fa11117e9ec5ea5597dbb38))
+* **eg:** reavaliação em segundo plano no servidor com retomada ([550502d](https://github.com/EverGreen-Agency/bioma/commit/550502d79e36745face1439f30f58ac8b2aea6df))
+* **eg:** reclassificação automática dos não gravados após calibração Vega ([ed3dd94](https://github.com/EverGreen-Agency/bioma/commit/ed3dd944e6b6407ca058e0704d8388567378bfd1))
+* **eg:** remove 60-order cap, filter pending reconciled, smart pager ([128eff0](https://github.com/EverGreen-Agency/bioma/commit/128eff0ed29d3f3c6323f1aac40b454ba0a9543c))
+* **eg:** restrict segmento to Dental/Medical and remove reevaluate button ([e3b2d43](https://github.com/EverGreen-Agency/bioma/commit/e3b2d43256491f66b32ca27d6c7e86a7fc77f72c))
+* **eg:** restringir segmento a Dental/Médico e remover botão de reavaliação ([226f2bc](https://github.com/EverGreen-Agency/bioma/commit/226f2bc3993b65444d56e8d2290bede1bacc2284))
+* **eg:** separar Robô/IA vs Atendente e alternar Modal GPU (laya-vega) em 1 clique ([79b1779](https://github.com/EverGreen-Agency/bioma/commit/79b1779f3d1fda785461e626f3b3f32084f6a4a9))
+* **eg:** server-side background reevaluation with pause and resume ([d2eab78](https://github.com/EverGreen-Agency/bioma/commit/d2eab78ecc8326467ccf4287edb27930ae4c318d))
+* **eg:** triangulação completa, filtro pendentes e paginação inteligente ([30e00f6](https://github.com/EverGreen-Agency/bioma/commit/30e00f69f28266e809cd3aa235320958f27301d9))
+* **kommo-nomus:** add representative seed, two-tag scanner and rep triangulation ([44986ed](https://github.com/EverGreen-Agency/bioma/commit/44986edb85d88f93b903098303f9851f7998821b))
+* **kommo-nomus:** seed de representantes, tags separadas e triangulação por consultor ([a1bac11](https://github.com/EverGreen-Agency/bioma/commit/a1bac1199278920effbeeec4fe00b73aea445182))
+* **kommo:** background apply-batch job and KPI counter clarity ([d1b363e](https://github.com/EverGreen-Agency/bioma/commit/d1b363eef9b429ee455b321a810ab53be6d49176))
+* **kommo:** gravação em lote no servidor (2º plano) e clareza dos contadores ([8276ba2](https://github.com/EverGreen-Agency/bioma/commit/8276ba2f18546da6741028f25d1311e4277d04a4))
+
+
+### Bug Fixes
+
+* **bi:** clean executive metrics and add Beauty cleanup ([d0c9297](https://github.com/EverGreen-Agency/bioma/commit/d0c9297c80d9ff8de5e65146d330214db37a475f))
+* **bi:** saneamento do painel Dados reais e remoção do segmento Beauty ([4ab8cbc](https://github.com/EverGreen-Agency/bioma/commit/4ab8cbc5ff2e55ccb9f7d616158d43c64133dcbe))
+* **eg:** corrigir redirect 303 do Modal na calibração Vega e exibir status no painel ([eef9b87](https://github.com/EverGreen-Agency/bioma/commit/eef9b8707802ce88c33e853691cb225f573bc0da))
+* **eg:** follow Modal 303 redirects on Vega fit and surface status inside Vega panel ([9a7692f](https://github.com/EverGreen-Agency/bioma/commit/9a7692f41895439618fff941e4090589bcedefa1))
+* **kommo-eg:** fila estável por chegada, filtros e barra do modo linha de produção ([fe0602c](https://github.com/EverGreen-Agency/bioma/commit/fe0602c3cf66a900f5cc3ced07960762eb61d649))
+* **kommo-eg:** stabilize queue ordering, drawer nav and pending filter ([0644f7b](https://github.com/EverGreen-Agency/bioma/commit/0644f7b50aeb9c66ba9d611e076384d05c7c8b4e))
+* **nomus:** remove Tier 5 territorial fallback from CRM triangulation ([2f51292](https://github.com/EverGreen-Agency/bioma/commit/2f51292090d38a45b1afe7e8735f28641146f26e))
+* **nomus:** remove triangulação por território (Tier 5) ([a864588](https://github.com/EverGreen-Agency/bioma/commit/a864588596fa8d7ec3229c9c57d145d483782b49))
+
 ## [1.17.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.16.0...bioma-web-v1.17.0) (2026-12-06)
 
 
