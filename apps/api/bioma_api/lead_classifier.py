@@ -486,12 +486,19 @@ def extract_message_media(message: dict[str, Any]) -> MediaAttachment | None:
     return None
 
 
-def gemini_generate_endpoint(api_key: str, model: str) -> str:
-    """Seleciona AI Studio (`AIza...`) ou Vertex AI Express (`AQ....`) pela forma da chave."""
+def gemini_generate_endpoints(api_key: str, model: str) -> list[str]:
+    """Lista os endpoints candidatos (AI Studio primeiro; `AQ.` também tenta Vertex AI Express em fallback)."""
     clean_key = (api_key or "").strip()
+    ai_studio = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    vertex_express = f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
     if clean_key.startswith("AQ."):
-        return f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
-    return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        return [ai_studio, vertex_express]
+    return [ai_studio]
+
+
+def gemini_generate_endpoint(api_key: str, model: str) -> str:
+    """Seleciona o endpoint principal de geração para a chave informada (AI Studio)."""
+    return gemini_generate_endpoints(api_key, model)[0]
 
 
 def parse_gemini_http_error(exc: httpx.HTTPStatusError) -> tuple[int, str, str, str]:
@@ -521,15 +528,25 @@ def post_gemini_generate(
     *,
     timeout: float = 45.0,
 ) -> httpx.Response:
-    """Envia `generateContent` ao endpoint compatível sem expor a chave na URL."""
+    """Envia `generateContent` ao AI Studio (`generativelanguage`), com fallback Vertex Express para `AQ.`."""
     clean_key = (api_key or "").strip()
-    endpoint = gemini_generate_endpoint(clean_key, model)
-    return httpx.post(
-        endpoint,
-        headers={"x-goog-api-key": clean_key, "Content-Type": "application/json"},
-        json=payload,
-        timeout=timeout,
-    )
+    endpoints = gemini_generate_endpoints(clean_key, model)
+    last_resp: httpx.Response | None = None
+    for idx, endpoint in enumerate(endpoints):
+        resp = httpx.post(
+            endpoint,
+            headers={"x-goog-api-key": clean_key, "Content-Type": "application/json"},
+            json=payload,
+            timeout=timeout,
+        )
+        last_resp = resp
+        if idx == len(endpoints) - 1:
+            return resp
+        status_code = resp.status_code if isinstance(resp.status_code, int) else 200
+        if status_code not in (400, 401, 403, 404):
+            return resp
+    assert last_resp is not None
+    return last_resp
 
 
 def extract_media_with_gemini(
