@@ -1389,6 +1389,83 @@ def test_classify_stage_with_rules_repescagem_duvida_e_pos_venda():
     assert dec_pv is not None and dec_pv["values"] == ["05 Pós-Venda"]
 
 
+def test_apply_batch_background_job_persists_resumes_and_completes(monkeypatch):
+    import contextlib
+    import time
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal
+
+    org_id = uuid4()
+    stored: dict[str, dict] = {}
+    pending = [20, 10]
+    applied_order: list[int] = []
+
+    @contextlib.contextmanager
+    def fake_connect():
+        yield object()
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal, "_count_pending_suggested_for_org", lambda _conn, _oid: len(pending))
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_background_job",
+        lambda _conn, _oid, name: dict(stored[name]) if name in stored else None,
+    )
+
+    def fake_upsert(_conn, _oid, name, payload):
+        stored[name] = dict(payload)
+        return dict(payload)
+
+    monkeypatch.setattr(kommo_portal.kommo_repo, "upsert_background_job", fake_upsert)
+
+    def fake_apply_chunk(_slug, limit=10):
+        batch = pending[:limit]
+        del pending[:limit]
+        applied_order.extend(batch)
+        return {
+            "processed": len(batch),
+            "fields_written": len(batch) * 3,
+            "stages_moved": len(batch),
+            "remaining": len(pending),
+        }
+
+    monkeypatch.setattr(kommo_portal, "apply_classification_batch", fake_apply_chunk)
+
+    # 1. Simula restart do servidor com 1 lead já gravado e 2 restantes
+    stored[kommo_portal._APPLY_BATCH_JOB_NAME] = {
+        "status": "running",
+        "total": 3,
+        "processed": 1,
+        "fields_written": 3,
+        "stages_moved": 1,
+        "remaining": 2,
+    }
+    recovered = kommo_portal.get_apply_batch_job_status("univet")
+    assert recovered["status"] == "paused"
+    assert recovered["remaining"] == 2
+
+    # 2. Retoma em segundo plano e conclui os 2 leads restantes
+    started = kommo_portal.start_apply_batch_job("univet", resume=True, chunk_limit=1, delay_seconds=0)
+    assert started["status"] == "running"
+
+    for _ in range(50):
+        st = kommo_portal.get_apply_batch_job_status("univet")
+        if st["status"] == "completed":
+            break
+        time.sleep(0.02)
+
+    final = kommo_portal.get_apply_batch_job_status("univet")
+    assert final["status"] == "completed"
+    assert final["processed"] == 3
+    assert final["fields_written"] == 9
+    assert final["stages_moved"] == 3
+    assert final["remaining"] == 0
+    assert applied_order == [20, 10]
+
+
+
 
 
 
