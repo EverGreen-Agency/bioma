@@ -522,6 +522,41 @@ def test_normalize_gemini_mime_e_erro_chave_invalida(monkeypatch):
         lead_classifier.extract_media_with_gemini(b"ogg", "audio/oga", "audio", "bad-key-value")
     assert "API_KEY_INVALID" in str(exc_info.value)
 
+    # Chaves AQ. emitidas pelo AI Studio tentam generativelanguage primeiro e caem em aiplatform só em erro auth/endpoint
+    calls_aistudio: list[str] = []
+
+    def fake_aq_aistudio(url, headers=None, json=None, timeout=None):
+        calls_aistudio.append(url)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"candidates": [{"content": {"parts": [{"text": "Áudio transcrito"}]}}]},
+        )
+
+    monkeypatch.setattr(lead_classifier.httpx, "post", fake_aq_aistudio)
+    txt = lead_classifier.extract_media_with_gemini(b"ogg", "audio/ogg", "audio", "AQ.fake-ai-studio-key")
+    assert txt == "Áudio transcrito"
+    assert calls_aistudio == ["https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"]
+
+    calls_vertex: list[str] = []
+
+    def fake_aq_vertex_fallback(url, headers=None, json=None, timeout=None):
+        calls_vertex.append(url)
+        if "generativelanguage.googleapis.com" in url:
+            return httpx.Response(403, request=httpx.Request("POST", url), json={"error": {"message": "Vertex key"}})
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"candidates": [{"content": {"parts": [{"text": "Fallback Vertex OK"}]}}]},
+        )
+
+    monkeypatch.setattr(lead_classifier.httpx, "post", fake_aq_vertex_fallback)
+    txt_v = lead_classifier.extract_media_with_gemini(b"ogg", "audio/ogg", "audio", "AQ.fake-vertex-key")
+    assert txt_v == "Fallback Vertex OK"
+    assert len(calls_vertex) == 2
+    assert "generativelanguage.googleapis.com" in calls_vertex[0]
+    assert "aiplatform.googleapis.com" in calls_vertex[1]
+
 
 def test_enrich_customer_media_interrompe_em_chave_invalida_sem_sujar_cache(monkeypatch):
     from types import SimpleNamespace
