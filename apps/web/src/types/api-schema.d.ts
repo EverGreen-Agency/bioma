@@ -4418,6 +4418,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/portal-api/{slug}/eg/classification/apply-batch/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Apply Batch Start
+         * @description Inicia ou retoma em segundo plano no servidor a gravação dos leads pendentes no Kommo.
+         */
+        post: operations["portal_eg_classification_apply_batch_start_portal_api__slug__eg_classification_apply_batch_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/apply-batch/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Portal Eg Classification Apply Batch Status
+         * @description Retorna o andamento persistido da gravação em lote no Kommo em segundo plano.
+         */
+        get: operations["portal_eg_classification_apply_batch_status_portal_api__slug__eg_classification_apply_batch_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/portal-api/{slug}/eg/classification/apply-batch/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Eg Classification Apply Batch Stop
+         * @description Pausa com segurança a gravação em lote no Kommo mantendo o progresso já salvo.
+         */
+        post: operations["portal_eg_classification_apply_batch_stop_portal_api__slug__eg_classification_apply_batch_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/portal-api/{slug}/eg/classification/batch": {
         parameters: {
             query?: never;
@@ -15260,6 +15320,14 @@ export interface components {
             meta_ads_id?: string | null;
             /** Search Console Site */
             search_console_site?: string | null;
+        };
+        /** PortalApplyBatchStartInput */
+        PortalApplyBatchStartInput: {
+            /**
+             * Resume
+             * @default true
+             */
+            resume: boolean;
         };
         /** PortalBatchInput */
         PortalBatchInput: {
@@ -30773,6 +30841,115 @@ export interface operations {
                 "application/json": components["schemas"]["PortalBatchInput"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_apply_batch_start_portal_api__slug__eg_classification_apply_batch_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PortalApplyBatchStartInput"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_apply_batch_status_portal_api__slug__eg_classification_apply_batch_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_eg_classification_apply_batch_stop_portal_api__slug__eg_classification_apply_batch_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

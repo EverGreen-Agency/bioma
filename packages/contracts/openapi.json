@@ -19581,6 +19581,17 @@
         "title": "PortalAdsConfigInput",
         "type": "object"
       },
+      "PortalApplyBatchStartInput": {
+        "properties": {
+          "resume": {
+            "default": true,
+            "title": "Resume",
+            "type": "boolean"
+          }
+        },
+        "title": "PortalApplyBatchStartInput",
+        "type": "object"
+      },
       "PortalBatchInput": {
         "properties": {
           "limit": {
@@ -50647,6 +50658,206 @@
           }
         },
         "summary": "Portal Eg Classification Apply Batch",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/apply-batch/start": {
+      "post": {
+        "description": "Inicia ou retoma em segundo plano no servidor a gravação dos leads pendentes no Kommo.",
+        "operationId": "portal_eg_classification_apply_batch_start_portal_api__slug__eg_classification_apply_batch_start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PortalApplyBatchStartInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Apply Batch Start Portal Api  Slug  Eg Classification Apply Batch Start Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Apply Batch Start",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/apply-batch/status": {
+      "get": {
+        "description": "Retorna o andamento persistido da gravação em lote no Kommo em segundo plano.",
+        "operationId": "portal_eg_classification_apply_batch_status_portal_api__slug__eg_classification_apply_batch_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Apply Batch Status Portal Api  Slug  Eg Classification Apply Batch Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Apply Batch Status",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal-api/{slug}/eg/classification/apply-batch/stop": {
+      "post": {
+        "description": "Pausa com segurança a gravação em lote no Kommo mantendo o progresso já salvo.",
+        "operationId": "portal_eg_classification_apply_batch_stop_portal_api__slug__eg_classification_apply_batch_stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Portal Eg Classification Apply Batch Stop Portal Api  Slug  Eg Classification Apply Batch Stop Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Portal Eg Classification Apply Batch Stop",
         "tags": [
           "portal"
         ]

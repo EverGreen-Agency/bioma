@@ -2690,7 +2690,7 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
 
     with connect() as conn:
         remaining_rows = kommo_repo.list_pending_suggested_lead_ids(
-            conn, org["id"], 500, excluded_lead_ids=internal_ids
+            conn, org["id"], 5000, excluded_lead_ids=internal_ids
         )
         remaining = len(remaining_rows)
         if applied:
@@ -2707,6 +2707,218 @@ def apply_classification_batch(slug: str, limit: int = 15) -> dict:
         "stages_moved": stages_moved,
         "remaining": remaining,
     }
+
+
+_APPLY_BATCH_JOB_NAME = "apply_batch"
+_APPLY_BATCH_LOCK = threading.Lock()
+_APPLY_BATCH_THREADS: dict[str, threading.Thread] = {}
+_APPLY_BATCH_STOP_EVENTS: dict[str, threading.Event] = {}
+
+
+def _count_pending_suggested_for_org(conn, org_id: UUID) -> int:
+    snapshot = kommo_repo.get_crm_snapshot(conn, org_id)
+    extra_contacts = _custom_internal_contacts_for_org(conn, org_id)
+    internal_ids = _internal_snapshot_lead_ids(snapshot, extra_contacts)
+    return len(
+        kommo_repo.list_pending_suggested_lead_ids(
+            conn, org_id, 5000, excluded_lead_ids=internal_ids
+        )
+    )
+
+
+def _normalize_apply_batch_job(raw: dict | None, *, pending_default: int = 0) -> dict[str, Any]:
+    data = dict(raw) if isinstance(raw, dict) else {}
+    total = int(data.get("total") if data.get("total") is not None else pending_default)
+    remaining = int(data.get("remaining") if data.get("remaining") is not None else pending_default)
+    return {
+        "status": str(data.get("status") or "idle"),
+        "total": max(0, total),
+        "processed": int(data.get("processed") or 0),
+        "fields_written": int(data.get("fields_written") or 0),
+        "stages_moved": int(data.get("stages_moved") or 0),
+        "remaining": max(0, remaining),
+        "started_at": data.get("started_at"),
+        "updated_at": data.get("updated_at"),
+        "finished_at": data.get("finished_at"),
+        "error": data.get("error"),
+    }
+
+
+def _save_apply_batch_job(org_id: UUID, state: dict[str, Any]) -> dict[str, Any]:
+    with connect() as conn:
+        saved = kommo_repo.upsert_background_job(conn, org_id, _APPLY_BATCH_JOB_NAME, state)
+        return _normalize_apply_batch_job(saved, pending_default=int(state.get("remaining") or 0))
+
+
+def _run_apply_batch_job_worker(
+    slug: str,
+    org_id: UUID,
+    stop_event: threading.Event,
+    initial_state: dict[str, Any],
+    *,
+    chunk_limit: int = 10,
+    delay_seconds: float = 0.05,
+) -> None:
+    state = dict(initial_state)
+    try:
+        while True:
+            if stop_event.is_set():
+                state["status"] = "paused" if int(state["remaining"]) > 0 else "completed"
+                state["updated_at"] = _now_iso()
+                _save_apply_batch_job(org_id, state)
+                break
+
+            chunk = apply_classification_batch(slug, limit=chunk_limit)
+            now = _now_iso()
+            state["processed"] = int(state["processed"]) + int(chunk.get("processed") or 0)
+            state["fields_written"] = int(state["fields_written"]) + int(chunk.get("fields_written") or 0)
+            state["stages_moved"] = int(state["stages_moved"]) + int(chunk.get("stages_moved") or 0)
+            state["remaining"] = int(chunk.get("remaining") or 0)
+            state["total"] = max(int(state["total"]), int(state["processed"]) + int(state["remaining"]))
+            state["updated_at"] = now
+
+            done = state["remaining"] <= 0 or int(chunk.get("processed") or 0) == 0
+            if done:
+                state["status"] = "completed"
+                state["remaining"] = 0
+                state["finished_at"] = now
+                _save_apply_batch_job(org_id, state)
+                break
+            if stop_event.is_set():
+                state["status"] = "paused"
+                _save_apply_batch_job(org_id, state)
+                break
+            _save_apply_batch_job(org_id, state)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha no job em segundo plano de gravação no Kommo (%s)", slug)
+        state["status"] = "error"
+        detail = getattr(exc, "detail", None)
+        state["error"] = (str(detail) if detail else str(exc))[:400]
+        state["updated_at"] = _now_iso()
+        try:
+            with connect() as conn:
+                state["remaining"] = _count_pending_suggested_for_org(conn, org_id)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _save_apply_batch_job(org_id, state)
+        except Exception:  # noqa: BLE001
+            logger.exception("Falha ao persistir estado de erro do job apply_batch (%s)", slug)
+    finally:
+        with _APPLY_BATCH_LOCK:
+            if _APPLY_BATCH_STOP_EVENTS.get(slug) is stop_event:
+                _APPLY_BATCH_STOP_EVENTS.pop(slug, None)
+            current_thread = threading.current_thread()
+            if _APPLY_BATCH_THREADS.get(slug) is current_thread:
+                _APPLY_BATCH_THREADS.pop(slug, None)
+
+
+def get_apply_batch_job_status(slug: str = "univet") -> dict[str, Any]:
+    """Lê o andamento persistido da gravação em lote no Kommo em segundo plano."""
+    with connect() as conn:
+        org = _organization(conn, slug)
+        raw = kommo_repo.get_background_job(conn, org["id"], _APPLY_BATCH_JOB_NAME)
+        pending_now = _count_pending_suggested_for_org(conn, org["id"])
+
+    state = _normalize_apply_batch_job(raw, pending_default=pending_now)
+    with _APPLY_BATCH_LOCK:
+        t = _APPLY_BATCH_THREADS.get(slug)
+        is_alive = bool(t and t.is_alive())
+    if state["status"] == "running" and not is_alive:
+        state["remaining"] = pending_now
+        state["status"] = "paused" if pending_now > 0 else "completed"
+        state["updated_at"] = _now_iso()
+        if state["status"] == "completed" and not state.get("finished_at"):
+            state["finished_at"] = state["updated_at"]
+        state = _save_apply_batch_job(org["id"], state)
+    elif state["status"] == "idle":
+        state["total"] = pending_now
+        state["remaining"] = pending_now
+    return state
+
+
+def start_apply_batch_job(
+    slug: str = "univet",
+    *,
+    resume: bool = True,
+    chunk_limit: int = 10,
+    delay_seconds: float = 0.05,
+) -> dict[str, Any]:
+    """Inicia ou retoma em segundo plano no servidor a aprovação e gravação dos leads pendentes no Kommo."""
+    with _APPLY_BATCH_LOCK:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _APPLY_BATCH_JOB_NAME)
+            pending_now = _count_pending_suggested_for_org(conn, org["id"])
+
+        existing_thread = _APPLY_BATCH_THREADS.get(slug)
+        if existing_thread and existing_thread.is_alive():
+            return _normalize_apply_batch_job(raw, pending_default=pending_now)
+
+        prev = _normalize_apply_batch_job(raw, pending_default=pending_now)
+        can_resume = resume and prev["status"] in ("paused", "running", "error") and pending_now > 0
+        now = _now_iso()
+        if can_resume:
+            state = {
+                **prev,
+                "status": "running",
+                "remaining": pending_now,
+                "total": max(int(prev["total"]), int(prev["processed"]) + pending_now),
+                "updated_at": now,
+                "finished_at": None,
+                "error": None,
+            }
+        else:
+            state = {
+                "status": "completed" if pending_now == 0 else "running",
+                "total": pending_now,
+                "processed": 0,
+                "fields_written": 0,
+                "stages_moved": 0,
+                "remaining": pending_now,
+                "started_at": now,
+                "updated_at": now,
+                "finished_at": now if pending_now == 0 else None,
+                "error": None,
+            }
+
+        saved = _save_apply_batch_job(org["id"], state)
+        if saved["status"] != "running":
+            return saved
+
+        stop_event = threading.Event()
+        worker = threading.Thread(
+            target=_run_apply_batch_job_worker,
+            args=(slug, org["id"], stop_event, dict(saved)),
+            kwargs={"chunk_limit": chunk_limit, "delay_seconds": delay_seconds},
+            name=f"apply-batch-{slug}",
+            daemon=True,
+        )
+        _APPLY_BATCH_STOP_EVENTS[slug] = stop_event
+        _APPLY_BATCH_THREADS[slug] = worker
+        worker.start()
+        return saved
+
+
+def stop_apply_batch_job(slug: str = "univet") -> dict[str, Any]:
+    """Solicita pausa segura da gravação em lote no Kommo mantendo o progresso já gravado."""
+    with _APPLY_BATCH_LOCK:
+        stop_event = _APPLY_BATCH_STOP_EVENTS.get(slug)
+        if stop_event is not None:
+            stop_event.set()
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _APPLY_BATCH_JOB_NAME)
+            pending_now = _count_pending_suggested_for_org(conn, org["id"])
+        state = _normalize_apply_batch_job(raw, pending_default=pending_now)
+        if state["status"] == "running":
+            state["remaining"] = pending_now
+            state["status"] = "paused" if pending_now > 0 else "completed"
+            state["updated_at"] = _now_iso()
+            return _save_apply_batch_job(org["id"], state)
+        return state
 
 
 def clear_lead_fields(slug: str, lead_id: int) -> dict:

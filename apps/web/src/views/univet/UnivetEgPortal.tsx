@@ -384,6 +384,28 @@ export function UnivetEgPortal() {
     }
   }, [reevaluateJob, queryClient]);
 
+  const applyBatchJobQuery = useQuery({
+    queryKey: ["eg-apply-batch-status", SLUG, key],
+    queryFn: () => portalApi.applyBatchStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2500 : false),
+  });
+  const applyBatchJob = applyBatchJobQuery.data;
+  const lastApplyProcessedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!applyBatchJob) return;
+    if (applyBatchJob.processed !== lastApplyProcessedRef.current || applyBatchJob.status === "completed") {
+      if (applyBatchJob.processed !== lastApplyProcessedRef.current) {
+        lastApplyProcessedRef.current = applyBatchJob.processed;
+      }
+      if (applyBatchJob.processed > 0 || applyBatchJob.status === "completed") {
+        void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+        void queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG] });
+      }
+    }
+  }, [applyBatchJob, queryClient]);
+
   const feedList = results.data?.results ?? [];
   const activeLead =
     feedList.find((r) => r.lead_id === selectedLeadId) ??
@@ -637,19 +659,21 @@ export function UnivetEgPortal() {
 
   const handleApplyBatch = () =>
     run("apply_batch", async () => {
-      let totalApplied = 0;
-      let totalFields = 0;
-      let totalStages = 0;
-      let last: { processed: number; fields_written: number; stages_moved?: number; remaining: number } | null = null;
-      do {
-        last = await portalApi.applyClassificationBatch(SLUG, key, 10);
-        totalApplied += last.processed;
-        totalFields += last.fields_written;
-        totalStages += last.stages_moved ?? 0;
-        void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
-      } while (last.remaining > 0 && last.processed > 0 && !stopRef.current);
-      const stageNote = totalStages > 0 ? ` · ${fmtInt(totalStages)} etapa(s) movida(s)` : "";
-      return `Lote enviado com sucesso ao Kommo: ${fmtInt(totalApplied)} leads aprovados (${fmtInt(totalFields)} atualizações${stageNote}).`;
+      const st = await portalApi.applyBatchStart(SLUG, key, true);
+      void queryClient.invalidateQueries({ queryKey: ["eg-apply-batch-status", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      if (st.status === "completed" && st.remaining === 0 && st.processed === 0) {
+        return "Não há leads inéditos pendentes para gravar no Kommo.";
+      }
+      return `Gravação em lote iniciada em 2º plano no servidor (${fmtInt(st.remaining)} leads na fila). Pode fechar ou atualizar a página sem interromper o envio ao Kommo.`;
+    });
+
+  const handleStopApplyBatch = () =>
+    run("apply_batch", async () => {
+      const st = await portalApi.applyBatchStop(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-apply-batch-status", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      return `Gravação em lote pausada em ${fmtInt(st.processed)}/${fmtInt(st.total)} leads (${fmtInt(st.remaining)} restantes).`;
     });
 
   const handleResetHistory = () =>
@@ -2521,16 +2545,33 @@ export function UnivetEgPortal() {
                             <CheckSquare size={13} /> {busy === "apply_batch" ? "Gravando selecionados..." : `Aprovar Selecionados (${selectedLeadIds.size})`}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className={selectedLeadIds.size > 0 ? "uvBtnSecondary" : "uvBtnPrimary"}
-                          style={selectedLeadIds.size === 0 ? { background: "#27ae82", color: "#0b1a15" } : undefined}
-                          disabled={busy !== null || !data.kommo.fetched_at || ((results.data?.summary.suggested ?? 0) === 0 && !results.data?.results.some((r) => r.status === "sugerido" || (r.status === "classificado" && r.fields_written === 0)))}
-                          onClick={handleApplyBatch}
-                          title="Aprova e grava no Kommo CRM todos os leads com sugestões pendentes"
-                        >
-                          <UploadCloud size={13} /> {busy === "apply_batch" ? "Gravando lote no CRM..." : `Aprovar Todos (${results.data?.summary.suggested ?? results.data?.results.filter((r) => r.status === "sugerido" || (r.status === "classificado" && r.fields_written === 0)).length ?? 0})`}
-                        </button>
+                        {applyBatchJob?.status === "running" ? (
+                          <button
+                            type="button"
+                            className="uvBtnSecondary"
+                            disabled={busy !== null}
+                            onClick={handleStopApplyBatch}
+                            title="Pausa com segurança a gravação em segundo plano no servidor (o que já foi gravado fica salvo)"
+                          >
+                            <Square size={13} /> Pausar Gravação ({fmtInt(applyBatchJob.processed)}/{fmtInt(applyBatchJob.total)})
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={selectedLeadIds.size > 0 ? "uvBtnSecondary" : "uvBtnPrimary"}
+                            style={selectedLeadIds.size === 0 ? { background: "#27ae82", color: "#0b1a15" } : undefined}
+                            disabled={busy !== null || !data.kommo.fetched_at || ((results.data?.summary.suggested ?? 0) === 0 && !results.data?.results.some((r) => (r.status === "sugerido" || r.status === "classificado") && r.fields_written === 0))}
+                            onClick={handleApplyBatch}
+                            title="Inicia no servidor em segundo plano a gravação no Kommo de todos os leads inéditos pendentes"
+                          >
+                            <UploadCloud size={13} />{" "}
+                            {busy === "apply_batch"
+                              ? "Iniciando envio..."
+                              : (applyBatchJob?.status === "paused" || applyBatchJob?.status === "error") && (applyBatchJob.remaining ?? 0) > 0
+                                ? `Continuar Gravação (${fmtInt(applyBatchJob.remaining)})`
+                                : `Aprovar Todos (${results.data?.summary.suggested ?? results.data?.results.filter((r) => (r.status === "sugerido" || r.status === "classificado") && r.fields_written === 0).length ?? 0})`}
+                          </button>
+                        )}
                       </div>
 
                       <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
@@ -2842,34 +2883,99 @@ export function UnivetEgPortal() {
                   <p className="uvEmpty">Sincronize os leads primeiro: a fila de classificação é montada a partir deles.</p>
                 ) : (
                   <>
-                    <div className="uvKpiRow">
-                      <Tile
-                        label="Leads lidos"
-                        value={fmtInt(classification?.total ?? 0)}
-                        caption={
-                          (classification?.total ?? 0) > leadsTotal && leadsTotal > 0
-                            ? `de ${fmtInt(leadsTotal)} sincronizados (+${fmtInt((classification?.total ?? 0) - leadsTotal)} webhooks/histórico)`
-                            : `de ${fmtInt(leadsTotal)} leads sincronizados`
-                        }
-                      />
-                      <Tile
-                        label="Sugeridos (Pendentes)"
-                        value={fmtInt(results.data?.summary.suggested ?? results.data?.results.filter((r) => r.status === "sugerido" || (r.status === "classificado" && r.fields_written === 0)).length ?? 0)}
-                        caption="aguardando envio ao Kommo"
-                      />
-                      <Tile
-                        label="Gravados no Kommo"
-                        value={fmtInt(classification?.fields_written ?? 0)}
-                        caption="campos preenchidos no CRM"
-                      />
-                      <Tile
-                        label="Aguardando cliente"
-                        value={fmtInt(results.data?.summary.waiting_customer ?? results.data?.results.filter((r) => r.status === "aguardando_cliente").length ?? 0)}
-                        caption="apenas saudação ('Bom dia')"
-                      />
-                    </div>
+                    {(() => {
+                      const suggestedNewCount =
+                        results.data?.summary.suggested ??
+                        classification?.suggested ??
+                        results.data?.results.filter((r) => (r.status === "sugerido" || r.status === "classificado") && r.fields_written === 0).length ??
+                        0;
+                      const pendingTabCount = results.data?.filter_counts?.pending ?? suggestedNewCount;
+                      const reclassifiedPendingCount = Math.max(0, pendingTabCount - suggestedNewCount);
+                      const writtenLeadsCount =
+                        results.data?.summary.written_leads ??
+                        classification?.written_leads ??
+                        results.data?.filter_counts?.gravado ??
+                        0;
+                      const waitingCustomerCount =
+                        results.data?.summary.waiting_customer ??
+                        classification?.waiting_customer ??
+                        results.data?.results.filter((r) => r.status === "aguardando_cliente").length ??
+                        0;
+                      const waitingTabExtra = Math.max(0, (results.data?.filter_counts?.waiting ?? waitingCustomerCount) - waitingCustomerCount);
+                      return (
+                        <div className="uvKpiRow">
+                          <Tile
+                            label="Leads lidos"
+                            value={fmtInt(classification?.total ?? 0)}
+                            caption={
+                              (classification?.total ?? 0) > leadsTotal && leadsTotal > 0
+                                ? `de ${fmtInt(leadsTotal)} sincronizados (+${fmtInt((classification?.total ?? 0) - leadsTotal)} webhooks/histórico)`
+                                : `de ${fmtInt(leadsTotal)} leads sincronizados`
+                            }
+                          />
+                          <Tile
+                            label="Sugeridos (Pendentes)"
+                            value={fmtInt(suggestedNewCount)}
+                            caption={
+                              reclassifiedPendingCount > 0
+                                ? `aguardando 1º envio (+${fmtInt(reclassifiedPendingCount)} reavaliados na fila)`
+                                : "aguardando envio ao Kommo"
+                            }
+                          />
+                          <Tile
+                            label="Gravados no Kommo"
+                            value={fmtInt(writtenLeadsCount)}
+                            caption={
+                              reclassifiedPendingCount > 0
+                                ? `${fmtInt(classification?.fields_written ?? 0)} campos preenchidos · ${fmtInt(reclassifiedPendingCount)} reavaliados`
+                                : `${fmtInt(classification?.fields_written ?? 0)} campos preenchidos no CRM`
+                            }
+                          />
+                          <Tile
+                            label="Aguardando cliente"
+                            value={fmtInt(waitingCustomerCount)}
+                            caption={
+                              waitingTabExtra > 0
+                                ? `apenas saudação (+${fmtInt(waitingTabExtra)} sem conversa na aba)`
+                                : "apenas saudação ('Bom dia')"
+                            }
+                          />
+                        </div>
+                      );
+                    })()}
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
+                    )}
+                    {applyBatchJob && (applyBatchJob.status === "running" || ((applyBatchJob.status === "paused" || applyBatchJob.status === "error") && applyBatchJob.remaining > 0)) && (
+                      <div style={{ margin: "10px 0 12px", padding: "10px 12px", borderRadius: 8, background: "rgba(39, 174, 130, 0.08)", border: "1px solid rgba(39, 174, 130, 0.35)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                          <span style={{ fontSize: 12.5, color: "var(--uv-text)" }}>
+                            {applyBatchJob.status === "running" ? (
+                              <>
+                                <strong>Gravando leads no Kommo em 2º plano:</strong> {fmtInt(applyBatchJob.processed)} de {fmtInt(applyBatchJob.total)} enviados · {fmtInt(applyBatchJob.fields_written)} campos · {fmtInt(applyBatchJob.stages_moved)} etapas movidas · {fmtInt(applyBatchJob.remaining)} restantes. Pode fechar ou atualizar a página.
+                              </>
+                            ) : applyBatchJob.status === "paused" ? (
+                              <>
+                                <strong>Gravação em lote pausada:</strong> {fmtInt(applyBatchJob.processed)} de {fmtInt(applyBatchJob.total)} enviados · {fmtInt(applyBatchJob.remaining)} restantes.
+                              </>
+                            ) : (
+                              <>
+                                <strong>Gravação em lote interrompida</strong> em {fmtInt(applyBatchJob.processed)}/{fmtInt(applyBatchJob.total)} ({applyBatchJob.error ?? "erro inesperado"}).
+                              </>
+                            )}
+                          </span>
+                          {applyBatchJob.status === "running" ? (
+                            <button type="button" className="uvBtnGhost" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleStopApplyBatch}>
+                              <Square size={12} /> Pausar
+                            </button>
+                          ) : (
+                            <button type="button" className="uvBtnSecondary" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleApplyBatch}>
+                              <Play size={12} /> Continuar ({fmtInt(applyBatchJob.remaining)})
+                            </button>
+                          )}
+                        </div>
+                        <Progress done={applyBatchJob.processed} total={applyBatchJob.total} />
+                      </div>
                     )}
                     {reevaluateJob && (reevaluateJob.status === "running" || ((reevaluateJob.status === "paused" || reevaluateJob.status === "error") && reevaluateJob.remaining > 0)) && (
                       <div style={{ margin: "10px 0 12px", padding: "10px 12px", borderRadius: 8, background: "var(--uv-surface-2)", border: "1px solid var(--uv-line)" }}>

@@ -54,6 +54,10 @@ class PortalReevaluateStartInput(BaseModel):
     force_model_recheck: bool = True
 
 
+class PortalApplyBatchStartInput(BaseModel):
+    resume: bool = True
+
+
 class PortalClassifyTestInput(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
     phone: str | None = None
@@ -317,6 +321,29 @@ def portal_eg_classification_apply_lead(slug: str, lead_id: int) -> dict:
 def portal_eg_classification_apply_batch(slug: str, payload: PortalBatchInput) -> dict:
     """Aprova e envia as decisões de leads sugeridos em lote para o Kommo."""
     return kommo_portal.apply_classification_batch(slug, payload.limit)
+
+
+@router.get("/eg/classification/apply-batch/status", dependencies=[Depends(admin_key)])
+def portal_eg_classification_apply_batch_status(slug: str) -> dict:
+    """Retorna o andamento persistido da gravação em lote no Kommo em segundo plano."""
+    return kommo_portal.get_apply_batch_job_status(slug)
+
+
+@router.post("/eg/classification/apply-batch/start", dependencies=[Depends(admin_key)])
+def portal_eg_classification_apply_batch_start(
+    slug: str, payload: PortalApplyBatchStartInput | None = None
+) -> dict:
+    """Inicia ou retoma em segundo plano no servidor a gravação dos leads pendentes no Kommo."""
+    return kommo_portal.start_apply_batch_job(
+        slug,
+        resume=(payload.resume if payload else True),
+    )
+
+
+@router.post("/eg/classification/apply-batch/stop", dependencies=[Depends(admin_key)])
+def portal_eg_classification_apply_batch_stop(slug: str) -> dict:
+    """Pausa com segurança a gravação em lote no Kommo mantendo o progresso já salvo."""
+    return kommo_portal.stop_apply_batch_job(slug)
 
 
 @router.post("/eg/classification/leads/{lead_id}/clear", dependencies=[Depends(admin_key)])

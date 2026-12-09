@@ -128,6 +128,9 @@ export type EgStatus = {
     total: number;
     simulated: number;
     classified: number;
+    suggested?: number;
+    written_leads?: number;
+    waiting_customer?: number;
     without_conversation: number;
     errors: number;
     fields_written: number;
@@ -188,6 +191,19 @@ export type EgReevaluateProgress = {
 
 export type EgReevaluateJobStatus = EgReevaluateProgress & {
   status: "idle" | "running" | "paused" | "completed" | "error";
+  started_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
+};
+
+export type EgApplyBatchJobStatus = {
+  status: "idle" | "running" | "paused" | "completed" | "error";
+  total: number;
+  processed: number;
+  fields_written: number;
+  stages_moved: number;
+  remaining: number;
   started_at?: string | null;
   updated_at?: string | null;
   finished_at?: string | null;
@@ -510,6 +526,22 @@ export const portalApi = {
       `/portal-api/${slug}/eg/classification/apply-batch`,
       { method: "POST", key, body: { limit } },
     ),
+
+  applyBatchStatus: (slug: string, key: string) =>
+    portalRequest<EgApplyBatchJobStatus>(`/portal-api/${slug}/eg/classification/apply-batch/status`, { key }),
+
+  applyBatchStart: (slug: string, key: string, resume = true) =>
+    portalRequest<EgApplyBatchJobStatus>(`/portal-api/${slug}/eg/classification/apply-batch/start`, {
+      method: "POST",
+      key,
+      body: { resume },
+    }),
+
+  applyBatchStop: (slug: string, key: string) =>
+    portalRequest<EgApplyBatchJobStatus>(`/portal-api/${slug}/eg/classification/apply-batch/stop`, {
+      method: "POST",
+      key,
+    }),
 
   clearLeadClassification: (slug: string, key: string, leadId: number) =>
     portalRequest<{ status: string; lead_id: number; fields_cleared: number }>(
