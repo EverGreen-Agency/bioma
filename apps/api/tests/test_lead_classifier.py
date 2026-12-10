@@ -1465,94 +1465,13 @@ def test_apply_batch_background_job_persists_resumes_and_completes(monkeypatch):
     assert applied_order == [20, 10]
 
 
-def test_is_visibility_campaign_and_cleanup_beauty_segment(monkeypatch):
-    import contextlib
-    from uuid import uuid4
-
-    from bioma_api.lead_classifier import FieldSpec
+def test_is_visibility_campaign():
     from bioma_api.services import kommo_portal
 
     assert kommo_portal._is_visibility_campaign({"campaign_name": "TABUSE", "leads": 0, "crm_leads": 0}) is True
     assert kommo_portal._is_visibility_campaign({"campaign_name": "VISITA NO PERFIL [SEGUIDORES]", "leads": 0, "crm_leads": 0}) is True
     assert kommo_portal._is_visibility_campaign({"campaign_name": "SEARCH | CORE | LOUPES", "leads": 80, "crm_leads": 0}) is False
     assert kommo_portal._is_visibility_campaign({"campaign_name": "04 | LEADS | WARM | WHATSAPP", "leads": 0, "crm_leads": 5}) is False
-
-    org_id = uuid4()
-    patched: list[tuple[int, dict]] = []
-    snapshot_updates: list[dict] = []
-
-    @contextlib.contextmanager
-    def fake_connect():
-        yield object()
-
-    class FakeApi:
-        def request(self, method, path, json=None, **_kw):
-            if method == "PATCH" and path.startswith("/api/v4/leads/"):
-                lid = int(path.rsplit("/", 1)[-1])
-                patched.append((lid, json))
-                return {}
-            return {}
-
-        def close(self):
-            return None
-
-    specs = [
-        FieldSpec(
-            key="segmento",
-            field_id=999,
-            name="Segmento",
-            multiple=False,
-            options={"Dental": 101, "Medical": 102},
-        )
-    ]
-
-    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
-    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
-    monkeypatch.setattr(kommo_portal, "_api", lambda _conn, _oid: FakeApi())
-    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda _api, _oid: specs)
-    monkeypatch.setattr(
-        kommo_portal.kommo_repo,
-        "get_crm_snapshot",
-        lambda _conn, _oid: {
-            "leads": [
-                {"id": 101, "dims": {"segmento": ["Beauty"]}},
-                {"id": 102, "dims": {"segmento": ["Beauty"]}},
-                {"id": 103, "dims": {"segmento": ["Dental"]}},
-            ]
-        },
-    )
-    monkeypatch.setattr(kommo_portal.kommo_repo, "list_all_lead_classifications", lambda _conn, _oid: [])
-    monkeypatch.setattr(kommo_portal.kommo_repo, "update_lead_classification_fields", lambda *_a, **_kw: None)
-    monkeypatch.setattr(kommo_portal.kommo_repo, "cleanup_beauty_feedback", lambda _conn, _oid: 2)
-    monkeypatch.setattr(kommo_portal, "_audit", lambda *_a, **_kw: None)
-    monkeypatch.setattr(
-        kommo_portal.kommo_repo,
-        "update_snapshot_leads_segment",
-        lambda _conn, _oid, upd: snapshot_updates.append(upd) or len(upd),
-    )
-
-    def fake_classify(_oid, _api, _specs, lid, **_kw):
-        if lid == 101:
-            return {"fields": {"segmento": {"values": ["Dental"], "confidence": 0.9, "source": "modelo"}}}
-        return {"fields": {}}
-
-    monkeypatch.setattr(kommo_portal, "_classify_and_store", fake_classify)
-
-    res = kommo_portal.cleanup_beauty_segment("univet")
-    assert res == {
-        "found": 2,
-        "dental": 1,
-        "medical": 0,
-        "cleared": 1,
-        "errors": 0,
-        "snapshot_touched": 2,
-        "feedback_removed": 2,
-    }
-    assert snapshot_updates == [{102: None, 101: "Dental"}]
-    assert patched == [
-        (102, {"custom_fields_values": [{"field_id": 999, "values": []}]}),
-        (101, {"custom_fields_values": [{"field_id": 999, "values": [{"enum_id": 101}]}]}),
-    ]
 
 
 

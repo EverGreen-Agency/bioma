@@ -150,60 +150,6 @@ def update_snapshot_leads_status_price(
         )
 
 
-def update_snapshot_leads_segment(
-    conn,
-    organization_id: UUID,
-    updates: dict[int, str | None],
-) -> int:
-    """Atualiza ou remove `dims['segmento']` no snapshot para refletir limpeza imediata sem ressincronizar tudo."""
-    if not updates:
-        return 0
-    snap = conn.execute(
-        "select leads from kommo_crm_snapshots where organization_id = %s",
-        (organization_id,),
-    ).fetchone()
-    if not snap or not isinstance(snap.get("leads"), list):
-        return 0
-    touched = 0
-    new_leads = []
-    for lead in snap["leads"]:
-        lid = lead.get("id") if isinstance(lead, dict) else None
-        if lid in updates:
-            dims = dict(lead.get("dims") or {})
-            val = updates[lid]
-            if val:
-                dims["segmento"] = [val]
-            else:
-                dims.pop("segmento", None)
-            new_leads.append({**lead, "dims": dims})
-            touched += 1
-        else:
-            new_leads.append(lead)
-    if touched:
-        conn.execute(
-            "update kommo_crm_snapshots set leads = %s where organization_id = %s",
-            (Jsonb(new_leads), organization_id),
-        )
-    return touched
-
-
-def cleanup_beauty_feedback(conn, organization_id: UUID) -> int:
-    """Remove exemplos legados rotulados como Beauty do dataset de calibração."""
-    cursor = conn.execute(
-        """
-        delete from kommo_classification_feedback
-        where organization_id = %s
-          and field_key = 'segmento'
-          and (
-            exists (select 1 from jsonb_array_elements_text(corrected_values) e where lower(e) = 'beauty')
-            or exists (select 1 from jsonb_array_elements_text(predicted_values) e where lower(e) = 'beauty')
-          )
-        """,
-        (organization_id,),
-    )
-    return getattr(cursor, "rowcount", 0)
-
-
 def insert_dedup_run(conn, organization_id: UUID, requested_by: UUID, subdomain: str, report: dict):
     return conn.execute(
         """

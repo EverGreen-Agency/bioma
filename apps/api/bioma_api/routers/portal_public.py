@@ -358,12 +358,6 @@ def portal_eg_classification_clear_batch(slug: str, payload: PortalBatchInput) -
     return kommo_portal.clear_classification_batch(slug, payload.limit)
 
 
-@router.post("/eg/classification/cleanup-beauty", dependencies=[Depends(admin_key)])
-def portal_eg_cleanup_beauty(slug: str) -> dict:
-    """Remove o segmento legado Beauty no Kommo e reclassifica entre Dental e Medical."""
-    return kommo_portal.cleanup_beauty_segment(slug)
-
-
 class PortalAdsConfigInput(BaseModel):
     google_ads_id: str | None = None
     meta_ads_id: str | None = None

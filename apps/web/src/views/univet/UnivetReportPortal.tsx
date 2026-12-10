@@ -1438,10 +1438,10 @@ export function UnivetReportPortal() {
                           <div className="uvReportAlertRow is-warn">
                             <AlertTriangle size={15} />
                             <div>
-                              <strong>Rodar Limpar Beauty ({fmtInt(derived.beautyCount)} leads)</strong>
+                              <strong>Beauty residual no Kommo ({fmtInt(derived.beautyCount)} leads)</strong>
                               <p>
-                                Já ocultado nos slides acima. Clique em <em>Limpar Beauty</em> + <em>Sincronizar</em> em
-                                Operação EG antes da call.
+                                Já ocultado nos slides acima. Reordene esses leads direto no Kommo e clique em{" "}
+                                <em>Sincronizar</em> em Operação EG quando concluir.
                               </p>
                             </div>
                           </div>
