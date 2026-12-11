@@ -8,7 +8,7 @@ import {
   SegmentSegmented,
   formatDateTime,
 } from "../../components/KommoRealDashboard";
-import { isEgAuthorized, portalApi } from "../../lib/portalApi";
+import { isBiomaUser, isEgAuthorized, portalApi } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import "./univet-portal.css";
 
@@ -43,7 +43,7 @@ const PORTALS = [
 
 /** Cabeçalho comum aos portais da Univet, com a navegação entre eles. */
 export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: string; children: React.ReactNode; actions?: React.ReactNode }) {
-  const { data: user } = useCurrentUser();
+  const { data: user } = useCurrentUser({ enabled: isBiomaUser() });
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
   const [logoFailed, setLogoFailed] = useState(false);

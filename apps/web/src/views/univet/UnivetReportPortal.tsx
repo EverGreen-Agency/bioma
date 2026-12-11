@@ -26,7 +26,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import type { KommoDashboard, MediaCampaignItem } from "../../lib/api";
-import { isEgAuthorized, portalApi } from "../../lib/portalApi";
+import { isBiomaUser, isEgAuthorized, portalApi } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
 import { PeriodSegmented, formatDateTime } from "../../components/KommoRealDashboard";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
@@ -237,7 +237,7 @@ const ALIGNMENT_CHECKLIST: AlignmentItem[] = [
 ];
 
 export function UnivetReportPortal() {
-  const { data: user } = useCurrentUser();
+  const { data: user } = useCurrentUser({ enabled: isBiomaUser() });
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
 

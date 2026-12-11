@@ -42,6 +42,8 @@ _CACHE: dict[str, Any] = {
 }
 _CACHE_TTL_SECONDS = 300.0  # 5 minutos
 _CACHE_LOCK = threading.Lock()
+_REFRESH_THREAD_LOCK = threading.Lock()
+_REFRESH_IN_PROGRESS = False
 
 
 def _parse_nomus_timestamp(dt_str: str | None) -> float | None:
@@ -57,27 +59,10 @@ def _parse_nomus_timestamp(dt_str: str | None) -> float | None:
     return None
 
 
-def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
-    """Obtém pedidos, representantes e vendedores com cache de 5 minutos."""
-    now = time.time()
-    if (
-        not force_refresh
-        and (now - _CACHE["fetched_at"]) < _CACHE_TTL_SECONDS
-        and _CACHE["pedidos"]
-        and _CACHE.get("clients_cache")
-    ):
-        return _CACHE
-
+def _refresh_nomus_cache_sync() -> dict[str, Any]:
+    """Atualiza pedidos, representantes, clientes e produtos do Nomus sob lock."""
     with _CACHE_LOCK:
         now = time.time()
-        if (
-            not force_refresh
-            and (now - _CACHE["fetched_at"]) < _CACHE_TTL_SECONDS
-            and _CACHE["pedidos"]
-            and _CACHE.get("clients_cache")
-        ):
-            return _CACHE
-
         client = NomusClient()
         try:
             reps = client.get_representantes()
@@ -180,6 +165,44 @@ def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
                 }
 
         return _CACHE
+
+
+def _trigger_background_nomus_refresh() -> None:
+    """Dispara no máximo uma thread de atualização em segundo plano (stale-while-revalidate)."""
+    global _REFRESH_IN_PROGRESS
+    with _REFRESH_THREAD_LOCK:
+        if _REFRESH_IN_PROGRESS:
+            return
+        _REFRESH_IN_PROGRESS = True
+
+    def _runner() -> None:
+        global _REFRESH_IN_PROGRESS
+        try:
+            _refresh_nomus_cache_sync()
+        finally:
+            with _REFRESH_THREAD_LOCK:
+                _REFRESH_IN_PROGRESS = False
+
+    threading.Thread(target=_runner, name="nomus-cache-refresh", daemon=True).start()
+
+
+def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
+    """Obtém pedidos, representantes e vendedores com cache stale-while-revalidate de 5 minutos."""
+    now = time.time()
+    has_warm_cache = bool(_CACHE["pedidos"] and _CACHE.get("clients_cache"))
+    if not force_refresh and has_warm_cache:
+        if (now - _CACHE["fetched_at"]) >= _CACHE_TTL_SECONDS:
+            _trigger_background_nomus_refresh()
+        return _CACHE
+
+    if not force_refresh:
+        with _CACHE_LOCK:
+            now = time.time()
+            if _CACHE["pedidos"] and _CACHE.get("clients_cache"):
+                if (now - _CACHE["fetched_at"]) >= _CACHE_TTL_SECONDS:
+                    _trigger_background_nomus_refresh()
+                return _CACHE
+    return _refresh_nomus_cache_sync()
 
 
 def get_nomus_status() -> dict[str, Any]:

@@ -40,6 +40,7 @@ import { fmtBRL, fmtInt, fmtPct } from "../../data/univet/univetPortalData";
 import { formatDateTime } from "../../components/KommoRealDashboard";
 import {
   capturePortalKey,
+  isBiomaUser,
   isEgAuthorized,
   portalApi,
   savePortalKey,
@@ -210,7 +211,7 @@ function Tile({ label, value, caption }: { label: string; value: string; caption
 
 export function UnivetEgPortal() {
   const queryClient = useQueryClient();
-  const { data: currentUser, isLoading: loadingUser } = useCurrentUser();
+  const { data: currentUser, isLoading: loadingUser } = useCurrentUser({ enabled: isBiomaUser() });
   const [key, setKey] = useState(() => capturePortalKey());
   const [keyInput, setKeyInput] = useState("");
   const isAuthorized = Boolean(currentUser?.id || isEgAuthorized() || key);
