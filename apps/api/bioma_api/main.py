@@ -1,7 +1,11 @@
+from contextlib import asynccontextmanager
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from bioma_api.config import get_settings
+from bioma_api.services import kommo_portal
 from bioma_api.routers import (
     admin,
     agent_memory,
@@ -63,9 +67,21 @@ from bioma_api.routers import (
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        kommo_portal.start_webhook_daily_scheduler()
+    try:
+        yield
+    finally:
+        kommo_portal.stop_webhook_daily_scheduler()
+
+
 app = FastAPI(
     title=settings.api_name,
     version="0.1.0",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(

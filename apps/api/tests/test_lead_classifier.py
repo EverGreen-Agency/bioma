@@ -1474,6 +1474,101 @@ def test_is_visibility_campaign():
     assert kommo_portal._is_visibility_campaign({"campaign_name": "04 | LEADS | WARM | WHATSAPP", "leads": 0, "crm_leads": 5}) is False
 
 
+def test_webhook_queue_batches_without_waking_gpu_and_runs_at_2359_brt(monkeypatch):
+    import contextlib
+    from datetime import datetime, timezone
+    import time
+    from uuid import uuid4
+
+    from bioma_api.services import kommo_portal, kommo_tracking
+
+    org_id = uuid4()
+    stored: dict[str, dict] = {}
+    classified_calls: list[int] = []
+    tracking_calls: list[list[int]] = []
+
+    @contextlib.contextmanager
+    def fake_connect():
+        yield object()
+
+    class FakeApi:
+        def close(self):
+            return None
+
+    monkeypatch.setattr(kommo_portal, "connect", fake_connect)
+    monkeypatch.setattr(kommo_portal, "_organization", lambda _conn, _slug: {"id": org_id})
+    monkeypatch.setattr(kommo_portal, "_api", lambda _conn, _oid: FakeApi())
+    monkeypatch.setattr(kommo_portal, "_cached_field_specs", lambda _api, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_custom_internal_contacts_for_org", lambda _conn, _oid: [])
+    monkeypatch.setattr(kommo_portal, "_internal_snapshot_lead_ids", lambda _snap, _extra: [999])
+    monkeypatch.setattr(kommo_portal.kommo_repo, "get_crm_snapshot", lambda _conn, _oid: {"leads": []})
+    monkeypatch.setattr(kommo_portal.kommo_repo, "get_lead_classification_detail", lambda _conn, _oid, _lid: None)
+    monkeypatch.setattr(kommo_portal.kommo_repo, "list_webhook_organization_slugs", lambda _conn: ["univet"])
+    monkeypatch.setattr(
+        kommo_portal.kommo_repo,
+        "get_background_job",
+        lambda _conn, _oid, name: dict(stored[name]) if name in stored else None,
+    )
+
+    def fake_upsert(_conn, _oid, name, payload):
+        stored[name] = dict(payload)
+        return dict(payload)
+
+    monkeypatch.setattr(kommo_portal.kommo_repo, "upsert_background_job", fake_upsert)
+    monkeypatch.setattr(
+        kommo_tracking,
+        "process_webhook_leads",
+        lambda _api, _oid, ids: tracking_calls.append(list(ids)),
+    )
+
+    def fake_classify(_oid, _api, _specs, lid, *_a, **_kw):
+        classified_calls.append(lid)
+        return {"status": "sugerido", "fields_written": 0}
+
+    monkeypatch.setattr(kommo_portal, "_classify_and_store", fake_classify)
+
+    # 1. Webhooks ao longo do dia apenas enfileiram (zero chamada ao classificador/GPU), mantendo tracking instantâneo
+    kommo_portal.webhook_process(org_id, {101, 999})
+    kommo_portal.webhook_process(org_id, {101, 202})
+    assert classified_calls == []
+    assert tracking_calls == [[101], [101, 202]]
+
+    st = kommo_portal.get_webhook_queue_status("univet")
+    assert st["queued_count"] == 2
+    assert st["schedule_time_brt"] == "23:59"
+
+    # 2. Fora da janela das 23:59 BRT (ex: 15:00 BRT = 18:00 UTC) não dispara lote
+    assert kommo_portal.run_scheduled_webhook_batches(datetime(2026, 12, 11, 18, 0, tzinfo=timezone.utc)) == []
+    assert classified_calls == []
+
+    # 3. Às 23:59 BRT (= 02:59 UTC do dia seguinte) dispara em lote 1x sequencialmente
+    triggered = kommo_portal.run_scheduled_webhook_batches(datetime(2026, 12, 12, 2, 59, 10, tzinfo=timezone.utc))
+    assert triggered == ["univet"]
+
+    for _ in range(50):
+        cur = kommo_portal.get_webhook_queue_status("univet")
+        if cur["status"] == "completed":
+            break
+        time.sleep(0.02)
+
+    final = kommo_portal.get_webhook_queue_status("univet")
+    assert final["status"] == "completed"
+    assert final["queued_count"] == 0
+    assert final["processed"] == 2
+    assert final["classified"] == 2
+    assert final["last_run_date_brt"] == "2026-12-11"
+    assert sorted(classified_calls) == [101, 202]
+
+    # 4. Novo webhook no mesmo dia depois do lote zera contador anterior e volta para idle aguardando próximo dia
+    kommo_portal.webhook_process(org_id, {303})
+    after_new = kommo_portal.get_webhook_queue_status("univet")
+    assert after_new["status"] == "idle"
+    assert after_new["queued_count"] == 1
+    assert after_new["processed"] == 0
+    # Não re-dispara para a mesma data BRT dentro da janela de tolerância
+    assert kommo_portal.run_scheduled_webhook_batches(datetime(2026, 12, 12, 3, 2, tzinfo=timezone.utc)) == []
+
+
 
 
 

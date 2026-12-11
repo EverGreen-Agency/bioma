@@ -3179,6 +3179,407 @@ def test_classification(slug: str, text: str, phone: str | None = None) -> dict:
 # --- Webhook: classificar a cada mensagem ou lead novo -------------------------
 
 
+_WEBHOOK_QUEUE_JOB_NAME = "webhook_queue"
+_WEBHOOK_SCHEDULE_HOUR_BRT = 23
+_WEBHOOK_SCHEDULE_MINUTE_BRT = 59
+_BRT_TZ = timezone(timedelta(hours=-3))
+_WEBHOOK_QUEUE_LOCK = threading.Lock()
+_WEBHOOK_QUEUE_THREADS: dict[str, threading.Thread] = {}
+_WEBHOOK_QUEUE_STOP_EVENTS: dict[str, threading.Event] = {}
+_SCHEDULER_LOCK = threading.Lock()
+_SCHEDULER_STOP_EVENT: threading.Event | None = None
+_SCHEDULER_THREAD: threading.Thread | None = None
+
+
+def _next_webhook_run_utc(
+    now_utc: datetime | None = None,
+    *,
+    last_run_date_brt: str | None = None,
+) -> datetime:
+    current = (now_utc or datetime.now(timezone.utc)).astimezone(_BRT_TZ)
+    target_brt = current.replace(
+        hour=_WEBHOOK_SCHEDULE_HOUR_BRT,
+        minute=_WEBHOOK_SCHEDULE_MINUTE_BRT,
+        second=0,
+        microsecond=0,
+    )
+    if current >= target_brt or last_run_date_brt == current.date().isoformat():
+        target_brt = target_brt + timedelta(days=1)
+    return target_brt.astimezone(timezone.utc)
+
+
+def _normalize_webhook_queue_job(raw: dict | None, *, now_utc: datetime | None = None) -> dict[str, Any]:
+    data = dict(raw) if isinstance(raw, dict) else {}
+    seen: set[int] = set()
+    queued_ids: list[int] = []
+    for item in data.get("queued_lead_ids") or []:
+        try:
+            lid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if lid not in seen:
+            seen.add(lid)
+            queued_ids.append(lid)
+    status_val = str(data.get("status") or "idle")
+    last_run_date_brt = data.get("last_run_date_brt")
+    next_run_iso = _next_webhook_run_utc(now_utc, last_run_date_brt=last_run_date_brt).isoformat()
+    queued_count = len(queued_ids)
+    total = max(int(data.get("total") or 0), queued_count) if status_val in ("running", "paused") else int(data.get("total") or queued_count)
+    return {
+        "status": status_val,
+        "mode": "batch_daily",
+        "schedule_time_brt": f"{_WEBHOOK_SCHEDULE_HOUR_BRT:02d}:{_WEBHOOK_SCHEDULE_MINUTE_BRT:02d}",
+        "queued_lead_ids": queued_ids,
+        "queued_count": queued_count,
+        "total": max(0, total),
+        "processed": int(data.get("processed") or 0),
+        "remaining": queued_count,
+        "classified": int(data.get("classified") or 0),
+        "errors": int(data.get("errors") or 0),
+        "last_queued_at": data.get("last_queued_at"),
+        "last_run_at": data.get("last_run_at"),
+        "last_run_date_brt": last_run_date_brt,
+        "next_run_at": next_run_iso,
+        "started_at": data.get("started_at"),
+        "updated_at": data.get("updated_at"),
+        "finished_at": data.get("finished_at"),
+        "error": data.get("error"),
+    }
+
+
+def _public_webhook_queue_state(state: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in state.items() if k != "queued_lead_ids"}
+
+
+def _save_webhook_queue_job(org_id: UUID, state: dict[str, Any]) -> dict[str, Any]:
+    with connect() as conn:
+        saved = kommo_repo.upsert_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME, state)
+        return _normalize_webhook_queue_job(saved)
+
+
+def enqueue_webhook_leads_for_classification(
+    organization_id: UUID,
+    lead_ids: list[int] | set[int],
+) -> dict[str, Any]:
+    """Enfileira leads recebidos via webhook para processamento em lote sem acordar a GPU."""
+    incoming = sorted({int(lid) for lid in lead_ids if lid is not None}, reverse=True)
+    with _WEBHOOK_QUEUE_LOCK:
+        with connect() as conn:
+            raw = kommo_repo.get_background_job(conn, organization_id, _WEBHOOK_QUEUE_JOB_NAME)
+        state = _normalize_webhook_queue_job(raw)
+        if not incoming:
+            return _public_webhook_queue_state(state)
+        existing = set(state["queued_lead_ids"])
+        added = [lid for lid in incoming if lid not in existing]
+        if added:
+            merged = sorted(existing | set(added), reverse=True)
+            now = _now_iso()
+            state["queued_lead_ids"] = merged
+            state["queued_count"] = len(merged)
+            state["remaining"] = len(merged)
+            if state["status"] in ("running", "paused"):
+                state["total"] = int(state["processed"]) + len(merged)
+            else:
+                state["status"] = "idle"
+                state["processed"] = 0
+                state["classified"] = 0
+                state["errors"] = 0
+                state["finished_at"] = None
+                state["error"] = None
+                state["total"] = len(merged)
+            state["last_queued_at"] = now
+            state["updated_at"] = now
+            state = _save_webhook_queue_job(organization_id, state)
+        return _public_webhook_queue_state(state)
+
+
+def _run_webhook_batch_worker(
+    slug: str,
+    org_id: UUID,
+    stop_event: threading.Event,
+    *,
+    delay_seconds: float = 0.05,
+) -> None:
+    try:
+        with connect() as conn:
+            snapshot = kommo_repo.get_crm_snapshot(conn, org_id)
+            extra_contacts = _custom_internal_contacts_for_org(conn, org_id)
+            internal_ids = set(_internal_snapshot_lead_ids(snapshot, extra_contacts))
+            api = _api(conn, org_id)
+
+        try:
+            specs = _cached_field_specs(api, org_id)
+            auto_move = bool(get_settings().kommo_auto_move_stage)
+
+            while True:
+                if stop_event.is_set():
+                    with _WEBHOOK_QUEUE_LOCK:
+                        with connect() as conn:
+                            cur = _normalize_webhook_queue_job(
+                                kommo_repo.get_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME)
+                            )
+                        cur["status"] = "paused" if cur["queued_lead_ids"] else "completed"
+                        cur["updated_at"] = _now_iso()
+                        _save_webhook_queue_job(org_id, cur)
+                    break
+
+                with _WEBHOOK_QUEUE_LOCK:
+                    with connect() as conn:
+                        cur = _normalize_webhook_queue_job(
+                            kommo_repo.get_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME)
+                        )
+                    queue = list(cur["queued_lead_ids"])
+                    if not queue:
+                        now = _now_iso()
+                        cur["status"] = "completed"
+                        cur["remaining"] = 0
+                        cur["finished_at"] = now
+                        cur["last_run_at"] = now
+                        cur["updated_at"] = now
+                        _save_webhook_queue_job(org_id, cur)
+                        break
+                    lead_id = int(queue.pop(0))
+
+                if lead_id in internal_ids:
+                    with _WEBHOOK_QUEUE_LOCK:
+                        with connect() as conn:
+                            cur = _normalize_webhook_queue_job(
+                                kommo_repo.get_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME)
+                            )
+                        cur["queued_lead_ids"] = [x for x in cur["queued_lead_ids"] if x != lead_id]
+                        cur["queued_count"] = len(cur["queued_lead_ids"])
+                        cur["remaining"] = cur["queued_count"]
+                        cur["processed"] = int(cur["processed"]) + 1
+                        cur["updated_at"] = _now_iso()
+                        _save_webhook_queue_job(org_id, cur)
+                    continue
+
+                with connect() as conn:
+                    cached_row = kommo_repo.get_lead_classification_detail(conn, org_id, lead_id)
+
+                result = _classify_and_store(
+                    org_id,
+                    api,
+                    specs,
+                    lead_id,
+                    False,
+                    "webhook",
+                    auto_move_stage=auto_move,
+                    extra_contacts=extra_contacts,
+                    cached_row=cached_row,
+                    force_model_recheck=False,
+                )
+
+                with _WEBHOOK_QUEUE_LOCK:
+                    with connect() as conn:
+                        cur = _normalize_webhook_queue_job(
+                            kommo_repo.get_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME)
+                        )
+                    now = _now_iso()
+                    remaining_queue = [x for x in cur["queued_lead_ids"] if x != lead_id]
+                    cur["queued_lead_ids"] = remaining_queue
+                    cur["queued_count"] = len(remaining_queue)
+                    cur["remaining"] = len(remaining_queue)
+                    cur["processed"] = int(cur["processed"]) + 1
+                    cur["total"] = max(int(cur["total"]), int(cur["processed"]) + len(remaining_queue))
+                    if result.get("status") in ("classificado", "sugerido", "gravado"):
+                        cur["classified"] = int(cur["classified"]) + 1
+                    elif result.get("status") == "erro":
+                        cur["errors"] = int(cur["errors"]) + 1
+                    cur["updated_at"] = now
+                    if not remaining_queue:
+                        cur["status"] = "completed"
+                        cur["finished_at"] = now
+                        cur["last_run_at"] = now
+                    elif stop_event.is_set():
+                        cur["status"] = "paused"
+                    _save_webhook_queue_job(org_id, cur)
+                    if not remaining_queue or stop_event.is_set():
+                        break
+
+                if delay_seconds > 0:
+                    time.sleep(delay_seconds)
+        finally:
+            api.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha no processamento em lote da fila webhook (%s)", slug)
+        with _WEBHOOK_QUEUE_LOCK:
+            try:
+                with connect() as conn:
+                    cur = _normalize_webhook_queue_job(
+                        kommo_repo.get_background_job(conn, org_id, _WEBHOOK_QUEUE_JOB_NAME)
+                    )
+                cur["status"] = "error"
+                detail = getattr(exc, "detail", None)
+                cur["error"] = (str(detail) if detail else str(exc))[:400]
+                cur["updated_at"] = _now_iso()
+                _save_webhook_queue_job(org_id, cur)
+            except Exception:  # noqa: BLE001
+                logger.exception("Falha ao salvar erro da fila webhook (%s)", slug)
+    finally:
+        with _WEBHOOK_QUEUE_LOCK:
+            if _WEBHOOK_QUEUE_STOP_EVENTS.get(slug) is stop_event:
+                _WEBHOOK_QUEUE_STOP_EVENTS.pop(slug, None)
+            if _WEBHOOK_QUEUE_THREADS.get(slug) is threading.current_thread():
+                _WEBHOOK_QUEUE_THREADS.pop(slug, None)
+
+
+def get_webhook_queue_status(slug: str = "univet") -> dict[str, Any]:
+    """Lê o estado da fila de webhooks acumulada para processamento em lote."""
+    with _WEBHOOK_QUEUE_LOCK:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _WEBHOOK_QUEUE_JOB_NAME)
+        state = _normalize_webhook_queue_job(raw)
+        t = _WEBHOOK_QUEUE_THREADS.get(slug)
+        is_alive = bool(t and t.is_alive())
+        if state["status"] == "running" and not is_alive:
+            state["status"] = "paused" if state["queued_count"] > 0 else "completed"
+            state["updated_at"] = _now_iso()
+            if state["status"] == "completed" and not state.get("finished_at"):
+                state["finished_at"] = state["updated_at"]
+            state = _save_webhook_queue_job(org["id"], state)
+        return _public_webhook_queue_state(state)
+
+
+def start_webhook_batch_job(
+    slug: str = "univet",
+    *,
+    run_date_brt: str | None = None,
+    delay_seconds: float = 0.05,
+) -> dict[str, Any]:
+    """Processa em lote (1x com a GPU quente) todos os leads acumulados pelo webhook."""
+    with _WEBHOOK_QUEUE_LOCK:
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _WEBHOOK_QUEUE_JOB_NAME)
+        existing_thread = _WEBHOOK_QUEUE_THREADS.get(slug)
+        prev = _normalize_webhook_queue_job(raw)
+        if existing_thread and existing_thread.is_alive():
+            return _public_webhook_queue_state(prev)
+
+        now = _now_iso()
+        queue_len = prev["queued_count"]
+        if queue_len == 0:
+            if run_date_brt:
+                prev["last_run_date_brt"] = run_date_brt
+                prev["updated_at"] = now
+                prev = _save_webhook_queue_job(org["id"], prev)
+            return _public_webhook_queue_state(prev)
+
+        resuming = prev["status"] == "paused"
+        state = {
+            **prev,
+            "status": "running",
+            "total": (int(prev["processed"]) + queue_len) if resuming else queue_len,
+            "processed": int(prev["processed"]) if resuming else 0,
+            "remaining": queue_len,
+            "classified": int(prev["classified"]) if resuming else 0,
+            "errors": int(prev["errors"]) if resuming else 0,
+            "started_at": prev["started_at"] if resuming and prev.get("started_at") else now,
+            "updated_at": now,
+            "finished_at": None,
+            "error": None,
+            "last_run_date_brt": run_date_brt or prev.get("last_run_date_brt"),
+        }
+        saved = _save_webhook_queue_job(org["id"], state)
+
+        stop_event = threading.Event()
+        worker = threading.Thread(
+            target=_run_webhook_batch_worker,
+            args=(slug, org["id"], stop_event),
+            kwargs={"delay_seconds": delay_seconds},
+            name=f"webhook-batch-{slug}",
+            daemon=True,
+        )
+        _WEBHOOK_QUEUE_STOP_EVENTS[slug] = stop_event
+        _WEBHOOK_QUEUE_THREADS[slug] = worker
+        worker.start()
+        return _public_webhook_queue_state(saved)
+
+
+def stop_webhook_batch_job(slug: str = "univet") -> dict[str, Any]:
+    """Pausa o processamento em lote da fila de webhooks preservando os leads ainda na fila."""
+    with _WEBHOOK_QUEUE_LOCK:
+        stop_event = _WEBHOOK_QUEUE_STOP_EVENTS.get(slug)
+        if stop_event is not None:
+            stop_event.set()
+        with connect() as conn:
+            org = _organization(conn, slug)
+            raw = kommo_repo.get_background_job(conn, org["id"], _WEBHOOK_QUEUE_JOB_NAME)
+        state = _normalize_webhook_queue_job(raw)
+        if state["status"] == "running":
+            state["status"] = "paused" if state["queued_count"] > 0 else "completed"
+            state["updated_at"] = _now_iso()
+            state = _save_webhook_queue_job(org["id"], state)
+        return _public_webhook_queue_state(state)
+
+
+def run_scheduled_webhook_batches(now_utc: datetime | None = None) -> list[str]:
+    """Dispara o lote diário às 23:59 BRT (com janela de tolerância até 00:14) se houver leads na fila."""
+    current_brt = (now_utc or datetime.now(timezone.utc)).astimezone(_BRT_TZ)
+    in_window = (
+        (current_brt.hour == _WEBHOOK_SCHEDULE_HOUR_BRT and current_brt.minute == _WEBHOOK_SCHEDULE_MINUTE_BRT)
+        or (current_brt.hour == 0 and current_brt.minute < 15)
+    )
+    if not in_window:
+        return []
+    run_date_brt = (
+        current_brt.date().isoformat()
+        if current_brt.hour == _WEBHOOK_SCHEDULE_HOUR_BRT
+        else (current_brt.date() - timedelta(days=1)).isoformat()
+    )
+    triggered: list[str] = []
+    with connect() as conn:
+        slugs = kommo_repo.list_webhook_organization_slugs(conn)
+    for slug in slugs:
+        st = get_webhook_queue_status(slug)
+        if st.get("last_run_date_brt") == run_date_brt:
+            continue
+        if st.get("status") == "running" or int(st.get("queued_count") or 0) <= 0:
+            continue
+        res = start_webhook_batch_job(slug, run_date_brt=run_date_brt)
+        if res.get("status") == "running":
+            triggered.append(slug)
+    return triggered
+
+
+def _scheduler_loop(stop_event: threading.Event, poll_seconds: float) -> None:
+    while not stop_event.is_set():
+        try:
+            run_scheduled_webhook_batches()
+        except Exception:  # noqa: BLE001
+            logger.exception("Erro no agendador diário da fila de webhooks")
+        if stop_event.wait(poll_seconds):
+            break
+
+
+def start_webhook_daily_scheduler(poll_seconds: float = 30.0) -> None:
+    with _SCHEDULER_LOCK:
+        global _SCHEDULER_STOP_EVENT, _SCHEDULER_THREAD
+        if _SCHEDULER_THREAD and _SCHEDULER_THREAD.is_alive():
+            return
+        stop_event = threading.Event()
+        thread = threading.Thread(
+            target=_scheduler_loop,
+            args=(stop_event, poll_seconds),
+            name="kommo-webhook-daily-scheduler",
+            daemon=True,
+        )
+        _SCHEDULER_STOP_EVENT = stop_event
+        _SCHEDULER_THREAD = thread
+        thread.start()
+
+
+def stop_webhook_daily_scheduler() -> None:
+    with _SCHEDULER_LOCK:
+        global _SCHEDULER_STOP_EVENT, _SCHEDULER_THREAD
+        if _SCHEDULER_STOP_EVENT is not None:
+            _SCHEDULER_STOP_EVENT.set()
+        _SCHEDULER_STOP_EVENT = None
+        _SCHEDULER_THREAD = None
+
+
 def webhook_enable(slug: str, api_base_url: str) -> dict:
     with connect() as conn:
         org = _organization(conn, slug)
@@ -3225,43 +3626,23 @@ def webhook_authorize(slug: str, secret: str) -> UUID:
 
 
 def webhook_process(organization_id: UUID, lead_ids: set[int]) -> None:
-    """Roda em segundo plano depois de responder 200 ao Kommo. Gera sugestões sem gravar direto."""
+    """Roda em segundo plano após responder 200 ao Kommo: atualiza UTMs e enfileira IA para o lote das 23:59 BRT."""
     if not lead_ids:
         return
     with connect() as conn:
-        recent = set()
-        for lead_id in lead_ids:
-            row = kommo_repo.get_lead_classification(conn, organization_id, lead_id)
-            # Se o lead estava aguardando o cliente detalhar, não bloqueia a reclassificação quando uma nova mensagem chegar
-            if row and row.get("status") != "aguardando_cliente" and (time.time() - row["classified_at"].timestamp()) < _RECLASSIFY_AFTER_SECONDS:
-                recent.add(lead_id)
         snapshot = kommo_repo.get_crm_snapshot(conn, organization_id)
         extra_contacts = _custom_internal_contacts_for_org(conn, organization_id)
         internal_ids = set(_internal_snapshot_lead_ids(snapshot, extra_contacts))
         api = _api(conn, organization_id)
+    eligible_ids = sorted(lead_ids - internal_ids)
     try:
+        if eligible_ids:
+            enqueue_webhook_leads_for_classification(organization_id, eligible_ids)
         try:
-            specs = _field_specs(api)
-            auto_move = bool(get_settings().kommo_auto_move_stage)
-            for lead_id in lead_ids - recent - internal_ids:
-                # write=False: apenas classifica e sugere para confirmação humana; auto_move_stage desligado por padrão
-                _classify_and_store(
-                    organization_id,
-                    api,
-                    specs,
-                    lead_id,
-                    False,
-                    "webhook",
-                    auto_move_stage=auto_move,
-                    extra_contacts=extra_contacts,
-                )
-        except httpx.HTTPError:
-            pass  # o lead continua na fila do histórico; nada a devolver para o Kommo
-        try:
-            # Origem do lead (REF do site / Click-to-WhatsApp Meta) -> grava UTMs vazias no Kommo.
+            # Origem do lead (REF do site / Click-to-WhatsApp Meta) -> grava UTMs vazias no Kommo sem usar GPU.
             from bioma_api.services import kommo_tracking
 
-            kommo_tracking.process_webhook_leads(api, organization_id, sorted(lead_ids - internal_ids))
+            kommo_tracking.process_webhook_leads(api, organization_id, eligible_ids)
         except Exception:  # noqa: BLE001 - atribuição nunca derruba o webhook
             logger.exception("Falha na atribuição de origem via webhook")
     finally:

@@ -210,6 +210,26 @@ export type EgApplyBatchJobStatus = {
   error?: string | null;
 };
 
+export type EgWebhookQueueStatus = {
+  status: "idle" | "running" | "paused" | "completed" | "error";
+  mode: "batch_daily";
+  schedule_time_brt: string;
+  queued_count: number;
+  total: number;
+  processed: number;
+  remaining: number;
+  classified: number;
+  errors: number;
+  last_queued_at?: string | null;
+  last_run_at?: string | null;
+  last_run_date_brt?: string | null;
+  next_run_at?: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
+};
+
 export type EgClassificationField = {
   key: string;
   label: string;
@@ -497,6 +517,18 @@ export const portalApi = {
     }),
   reevaluateStop: (slug: string, key: string) =>
     portalRequest<EgReevaluateJobStatus>(`/portal-api/${slug}/eg/classification/reevaluate/stop`, {
+      method: "POST",
+      key,
+    }),
+  webhookQueueStatus: (slug: string, key: string) =>
+    portalRequest<EgWebhookQueueStatus>(`/portal-api/${slug}/eg/classification/webhook-queue/status`, { key }),
+  webhookQueueStart: (slug: string, key: string) =>
+    portalRequest<EgWebhookQueueStatus>(`/portal-api/${slug}/eg/classification/webhook-queue/start`, {
+      method: "POST",
+      key,
+    }),
+  webhookQueueStop: (slug: string, key: string) =>
+    portalRequest<EgWebhookQueueStatus>(`/portal-api/${slug}/eg/classification/webhook-queue/stop`, {
       method: "POST",
       key,
     }),
