@@ -520,6 +520,18 @@ def touch_webhook(conn, organization_id: UUID) -> None:
     )
 
 
+def list_webhook_organization_slugs(conn) -> list[str]:
+    rows = conn.execute(
+        """
+        select o.slug
+        from organizations o
+        join kommo_webhooks w on w.organization_id = o.id
+        order by o.slug asc
+        """
+    ).fetchall()
+    return [str(row["slug"]) for row in rows if row.get("slug")]
+
+
 def get_media_transcriptions(conn, organization_id: UUID, message_keys: list[str]) -> dict[str, dict]:
     if not message_keys:
         return {}

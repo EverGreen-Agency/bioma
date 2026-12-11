@@ -34,6 +34,7 @@ import {
   UserPlus,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import { fmtBRL, fmtInt, fmtPct } from "../../data/univet/univetPortalData";
 import { formatDateTime } from "../../components/KommoRealDashboard";
@@ -227,7 +228,7 @@ export function UnivetEgPortal() {
   const nomusData = dashboardQuery.data?.dashboard?.nomus;
   const kommoTotals = dashboardQuery.data?.dashboard?.totals;
 
-  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping" | "vega_engine">(null);
+  const [busy, setBusy] = useState<null | "connect" | "sync" | "scan" | "webhook" | "dedup" | "classify" | "reevaluate" | "webhook_queue" | "apply_lead" | "apply_batch" | "reset" | "clear_lead" | "clear_batch" | "internal_scan" | "internal_tag" | "feedback" | "calibrate" | "benchmark" | "vega_ping" | "vega_engine">(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const stopRef = useRef(false);
@@ -405,6 +406,28 @@ export function UnivetEgPortal() {
       }
     }
   }, [applyBatchJob, queryClient]);
+
+  const webhookQueueQuery = useQuery({
+    queryKey: ["eg-webhook-queue-status", SLUG, key],
+    queryFn: () => portalApi.webhookQueueStatus(SLUG, key),
+    enabled: Boolean(data?.kommo.configured),
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2500 : 30_000),
+  });
+  const webhookQueue = webhookQueueQuery.data;
+  const lastWebhookProcessedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!webhookQueue) return;
+    if (webhookQueue.processed !== lastWebhookProcessedRef.current || webhookQueue.status === "completed") {
+      if (webhookQueue.processed !== lastWebhookProcessedRef.current) {
+        lastWebhookProcessedRef.current = webhookQueue.processed;
+      }
+      if (webhookQueue.processed > 0 || webhookQueue.status === "completed") {
+        void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+        void queryClient.invalidateQueries({ queryKey: ["eg-status", SLUG] });
+      }
+    }
+  }, [webhookQueue, queryClient]);
 
   const feedList = results.data?.results ?? [];
   const activeLead =
@@ -674,6 +697,24 @@ export function UnivetEgPortal() {
       void queryClient.invalidateQueries({ queryKey: ["eg-apply-batch-status", SLUG] });
       void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
       return `Gravação em lote pausada em ${fmtInt(st.processed)}/${fmtInt(st.total)} leads (${fmtInt(st.remaining)} restantes).`;
+    });
+
+  const handleStartWebhookQueue = () =>
+    run("webhook_queue", async () => {
+      const st = await portalApi.webhookQueueStart(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-webhook-queue-status", SLUG] });
+      if (st.queued_count === 0 && st.status !== "running") {
+        return "Nenhum lead aguardando na fila de webhooks.";
+      }
+      return `Processamento em lote da fila de webhooks iniciado em 2º plano (${fmtInt(st.remaining)} leads usando 1 único disparo de GPU).`;
+    });
+
+  const handleStopWebhookQueue = () =>
+    run("webhook_queue", async () => {
+      const st = await portalApi.webhookQueueStop(SLUG, key);
+      void queryClient.invalidateQueries({ queryKey: ["eg-webhook-queue-status", SLUG] });
+      void queryClient.invalidateQueries({ queryKey: ["eg-classification", SLUG] });
+      return `Fila de webhooks pausada (${fmtInt(st.queued_count)} leads mantidos na fila para as 23:59 BRT).`;
     });
 
   const handleResetHistory = () =>
@@ -2495,7 +2536,7 @@ export function UnivetEgPortal() {
                       )}
                     </div>
                     <p className="uvCardSubtitle">
-                      Lista cronológica descendente: a cada webhook de mensagem nova ou execução em lote, os leads classificados descem nesta lista.
+                      Lista cronológica descendente: webhooks acumulam ao longo do dia sem acordar a GPU e rodam juntos em lote às 23:59 BRT (rastreamento UTM segue instantâneo).
                     </p>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
@@ -2526,6 +2567,17 @@ export function UnivetEgPortal() {
                           >
                             <Play size={13} /> Analisar Conversas com IA
                           </button>
+                          {(webhookQueue?.queued_count ?? 0) > 0 && webhookQueue?.status !== "running" && (
+                            <button
+                              type="button"
+                              className="uvBtnSecondary"
+                              disabled={busy !== null}
+                              onClick={handleStartWebhookQueue}
+                              title="Processa agora em lote os leads acumulados pelo webhook em vez de aguardar as 23:59 BRT"
+                            >
+                              <Zap size={13} /> Processar Fila Webhook ({fmtInt(webhookQueue?.queued_count ?? 0)})
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -2945,6 +2997,40 @@ export function UnivetEgPortal() {
                     })()}
                     {busy === "classify" && classifyProgress && (
                       <p className="uvChartNote">Lendo conversas: {fmtInt(classifyProgress.remaining)} leads na fila. Cada lead exige de 4 a 6 consultas ao Kommo.</p>
+                    )}
+                    {webhookQueue && (
+                      <div style={{ margin: "10px 0 12px", padding: "9px 12px", borderRadius: 8, background: webhookQueue.status === "running" ? "rgba(56, 189, 248, 0.09)" : "var(--uv-surface-2)", border: webhookQueue.status === "running" ? "1px solid rgba(56, 189, 248, 0.35)" : "1px solid var(--uv-line)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: webhookQueue.status === "running" ? 6 : 0 }}>
+                          <span style={{ fontSize: 12, color: "var(--uv-text)" }}>
+                            {webhookQueue.status === "running" ? (
+                              <>
+                                <strong>Lote diário de webhooks em execução (GPU quente):</strong> {fmtInt(webhookQueue.processed)} de {fmtInt(webhookQueue.total)} processados · {fmtInt(webhookQueue.remaining)} na fila.
+                              </>
+                            ) : webhookQueue.queued_count > 0 ? (
+                              <>
+                                <strong>Fila de webhooks (23:59 BRT):</strong> {fmtInt(webhookQueue.queued_count)} lead(s) aguardando o lote noturno (GPU em standby até as {webhookQueue.schedule_time_brt} BRT).
+                              </>
+                            ) : (
+                              <>
+                                <strong>Lote diário de webhooks ({webhookQueue.schedule_time_brt} BRT):</strong> nenhum lead acumulado no momento — novos webhooks entram na fila sem acordar a GPU.
+                                {webhookQueue.last_run_at ? ` Último lote: ${formatDateTime(webhookQueue.last_run_at)} (${fmtInt(webhookQueue.processed)} processados).` : ""}
+                              </>
+                            )}
+                          </span>
+                          {webhookQueue.status === "running" ? (
+                            <button type="button" className="uvBtnGhost" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleStopWebhookQueue}>
+                              <Square size={12} /> Pausar
+                            </button>
+                          ) : webhookQueue.queued_count > 0 ? (
+                            <button type="button" className="uvBtnSecondary" style={{ fontSize: 11, padding: "4px 10px" }} disabled={busy !== null} onClick={handleStartWebhookQueue}>
+                              <Play size={12} /> Processar Fila Agora ({fmtInt(webhookQueue.queued_count)})
+                            </button>
+                          ) : null}
+                        </div>
+                        {webhookQueue.status === "running" && (
+                          <Progress done={webhookQueue.processed} total={webhookQueue.total} />
+                        )}
+                      </div>
                     )}
                     {applyBatchJob && (applyBatchJob.status === "running" || ((applyBatchJob.status === "paused" || applyBatchJob.status === "error") && applyBatchJob.remaining > 0)) && (
                       <div style={{ margin: "10px 0 12px", padding: "10px 12px", borderRadius: 8, background: "rgba(39, 174, 130, 0.08)", border: "1px solid rgba(39, 174, 130, 0.35)" }}>

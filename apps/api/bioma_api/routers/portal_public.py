@@ -281,6 +281,24 @@ def portal_eg_classify_reevaluate_stop(slug: str) -> dict:
     return kommo_portal.stop_reevaluate_job(slug)
 
 
+@router.get("/eg/classification/webhook-queue/status", dependencies=[Depends(admin_key)])
+def portal_eg_webhook_queue_status(slug: str) -> dict:
+    """Retorna a fila acumulada de webhooks e horário do próximo lote diário (23:59 BRT)."""
+    return kommo_portal.get_webhook_queue_status(slug)
+
+
+@router.post("/eg/classification/webhook-queue/start", dependencies=[Depends(admin_key)])
+def portal_eg_webhook_queue_start(slug: str) -> dict:
+    """Processa imediatamente em lote (1x com GPU quente) os leads acumulados na fila de webhook."""
+    return kommo_portal.start_webhook_batch_job(slug)
+
+
+@router.post("/eg/classification/webhook-queue/stop", dependencies=[Depends(admin_key)])
+def portal_eg_webhook_queue_stop(slug: str) -> dict:
+    """Pausa o processamento da fila de webhook preservando os leads pendentes."""
+    return kommo_portal.stop_webhook_batch_job(slug)
+
+
 @router.get("/eg/classification/results", dependencies=[Depends(admin_key)])
 def portal_eg_classification_results(
     slug: str,
