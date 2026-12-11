@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.20.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.19.0...bioma-web-v1.20.0) (2026-12-11)
+
+
+### Features
+
+* **univet:** add source date windows, before-after impact slide and fix flex wrap ([7d51a03](https://github.com/EverGreen-Agency/bioma/commit/7d51a03868c05fcb56f3bebbca49b757afb6510e))
+* **univet:** add source date windows, before-after impact slide and fix flex wrap ([825ff42](https://github.com/EverGreen-Agency/bioma/commit/825ff4272d75afa6b7c478007acb7e272a00e5a7))
+
+
+### Bug Fixes
+
+* **univet:** revert report PR 112 and guard nomus cache against 429 ([256f75d](https://github.com/EverGreen-Agency/bioma/commit/256f75de22667feb4039dfc45fd617bdc2cbf6ba))
+* **univet:** revert report PR 112 and guard nomus cache against 429 ([6aaa56e](https://github.com/EverGreen-Agency/bioma/commit/6aaa56e254867af4dfde92763cfb693b136ec4e5))
+
+
+### Performance Improvements
+
+* **kommo:** batch webhook classification daily at 23:59 BRT ([f52b161](https://github.com/EverGreen-Agency/bioma/commit/f52b1611263b115edc9e1b7c832f11214d65161e))
+* **kommo:** processar fila de webhooks em lote às 23:59 BRT ([bb62cb6](https://github.com/EverGreen-Agency/bioma/commit/bb62cb619da7909a0aba9dee0cbbf016d4daea6b))
+
 ## [1.19.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.18.0...bioma-web-v1.19.0) (2026-12-09)
 
 
