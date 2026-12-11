@@ -10,10 +10,18 @@ export function useApiHealth() {
   });
 }
 
-export function useCurrentUser() {
+export function useCurrentUser(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ["user"],
-    queryFn: api.me,
+    queryFn: async () => {
+      try {
+        return await api.me();
+      } catch (err) {
+        try { localStorage.removeItem("bioma_user_cache"); } catch {}
+        throw err;
+      }
+    },
+    enabled: options?.enabled ?? true,
     retry: false,
     initialData: () => {
       try {
