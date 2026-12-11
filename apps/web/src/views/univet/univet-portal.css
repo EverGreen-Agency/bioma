@@ -3674,12 +3674,6 @@ button.uvBarListRow:hover {
   color: var(--uv-text-2);
 }
 
-.uvReportSeoHighlights li > span {
-  flex: 1;
-  min-width: 0;
-  line-height: 1.45;
-}
-
 .uvReportSeoHighlights li svg {
   flex-shrink: 0;
   margin-top: 2px;
@@ -3688,190 +3682,6 @@ button.uvBarListRow:hover {
 
 .uvReportSeoHighlights strong {
   color: var(--uv-text);
-}
-
-/* Janela temporal por fonte (Slide 1) */
-.uvReportWindowBar {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.uvReportWindowItem {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--uv-line);
-  font-size: 11.5px;
-  color: var(--uv-text-2);
-  min-width: 0;
-}
-
-.uvReportWindowItem svg {
-  flex-shrink: 0;
-  color: var(--uv-accent-ink);
-}
-
-.uvReportWindowItem > span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.uvReportWindowItem strong {
-  color: var(--uv-text);
-}
-
-/* Antes vs Depois & Evolução Mensal (Slide 2) */
-.uvReportCompareGrid {
-  display: grid;
-  grid-template-columns: 1.05fr 1fr;
-  gap: 16px;
-}
-
-.uvReportBeforeAfterTable {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.uvReportBaRow {
-  display: grid;
-  grid-template-columns: 0.72fr 1fr 1.25fr;
-  gap: 10px;
-  align-items: center;
-  padding: 9px 11px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid var(--uv-line);
-  font-size: 12px;
-  color: var(--uv-text-2);
-}
-
-.uvReportBaHead {
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--uv-line);
-  border-radius: 0;
-  padding: 4px 11px 7px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--uv-text-3);
-}
-
-.uvReportBaRow strong {
-  color: var(--uv-text);
-}
-
-.uvReportMonthCards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.uvReportMonthCard {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 11px;
-  background: var(--uv-surface-3);
-  border: 1px solid var(--uv-line);
-}
-
-.uvReportMonthTop {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.uvReportMonthTop strong {
-  font-size: 14px;
-  color: var(--uv-text);
-}
-
-.uvReportMonthMetrics {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.uvReportMonthMetrics > div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.uvReportMonthMetrics span {
-  font-size: 10.5px;
-  color: var(--uv-text-3);
-}
-
-.uvReportMonthMetrics strong {
-  font-size: 13.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--uv-text);
-}
-
-.uvReportMonthMetrics em {
-  font-style: normal;
-  font-size: 11.5px;
-}
-
-.uvReportMonthFoot {
-  margin-top: auto;
-  font-size: 10.5px;
-  color: var(--uv-text-3);
-}
-
-.uvReportNoteBox {
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: rgba(57, 135, 229, 0.08);
-  border: 1px solid rgba(57, 135, 229, 0.25);
-  font-size: 12px;
-  color: var(--uv-text-2);
-  line-height: 1.45;
-}
-
-.uvReportNoteBox strong {
-  color: var(--uv-text);
-}
-
-/* Card de retomada de seguidores Instagram (Slide 4) */
-.uvReportIgGrowthBox {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(39, 174, 130, 0.08);
-  border: 1px solid rgba(39, 174, 130, 0.28);
-  font-size: 12px;
-  color: var(--uv-text-2);
-  line-height: 1.42;
-}
-
-.uvReportIgGrowthBox strong {
-  color: var(--uv-text);
-}
-
-.uvReportIgGrowthBox small {
-  font-size: 11.5px;
-  color: var(--uv-text-2);
-}
-
-.uvReportIgGrowthBox code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  color: var(--uv-accent-ink);
 }
 
 /* CRM (Slide 4) */
@@ -4273,8 +4083,7 @@ button.uvBarListRow:hover {
 
   .uvReportThreeCol,
   .uvReportRoadmapGrid,
-  .uvReportTakeaways,
-  .uvReportMonthCards {
+  .uvReportTakeaways {
     grid-template-columns: 1fr;
   }
 
@@ -4282,24 +4091,13 @@ button.uvBarListRow:hover {
   .uvReportCrmLayout,
   .uvReportNomusLayout,
   .uvReportPillarsGrid,
-  .uvReportMapGrid,
-  .uvReportCompareGrid {
+  .uvReportMapGrid {
     grid-template-columns: 1fr;
   }
 
-  .uvReportWindowBar,
   .uvReportRecentItems,
   .uvReportChannelStats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .uvReportBaRow {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-
-  .uvReportBaHead {
-    display: none;
   }
 
   .uvReportPillar--wide {

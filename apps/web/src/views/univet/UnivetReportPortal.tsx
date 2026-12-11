@@ -13,7 +13,6 @@ import {
   Download,
   Eye,
   Globe,
-  History,
   Instagram,
   Layers,
   LayoutList,
@@ -29,7 +28,7 @@ import {
 import type { KommoDashboard, MediaCampaignItem } from "../../lib/api";
 import { isEgAuthorized, portalApi } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
-import { formatDateTime } from "../../components/KommoRealDashboard";
+import { PeriodSegmented, formatDateTime } from "../../components/KommoRealDashboard";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
 import { BrazilMap } from "./UnivetCharts";
 import "./univet-portal.css";
@@ -37,7 +36,6 @@ import "./univet-portal.css";
 const SLUG = "univet";
 
 type ViewMode = "slides" | "continuous";
-type ReportPeriod = 90 | 30;
 
 interface SlideMeta {
   id: string;
@@ -58,67 +56,61 @@ const REPORT_SLIDES: SlideMeta[] = [
     subtitle: "Faturamento real do Nomus ERP, volume comercial no Kommo CRM e retorno sobre a mídia paga.",
   },
   {
-    id: "evolucao",
-    number: 2,
-    shortTitle: "Antes vs. Depois",
-    kicker: "02 · Impacto da Operação",
-    title: "Antes vs. Depois da EverGreen & Evolução Mensal",
-    subtitle: "O salto estrutural desde o início da operação e a evolução mês a mês de pedidos e rastreabilidade.",
-  },
-  {
     id: "midia",
-    number: 3,
+    number: 2,
     shortTitle: "Mídia Paga",
-    kicker: "03 · Aquisição & Marca",
+    kicker: "02 · Aquisição & Marca",
     title: "Onde o Investimento Gera Demanda",
     subtitle: "Separação clara entre campanhas de geração de leads (conversão) e campanhas de presença, marca e seguidores.",
   },
   {
     id: "digital",
-    number: 4,
+    number: 3,
     shortTitle: "Site & Instagram",
-    kicker: "04 · Presença Digital",
+    kicker: "03 · Presença Digital",
     title: "Site que Converte, Instagram & SEO/GEO",
-    subtitle: "Cliques de WhatsApp rastreados por página, retomada de seguidores no Instagram e base inicial no Google.",
+    subtitle: "Cliques de WhatsApp rastreados por página, alcance orgânico no Instagram e base inicial de indexação no Google.",
   },
   {
     id: "crm",
-    number: 5,
+    number: 4,
     shortTitle: "CRM & IA",
-    kicker: "05 · Inteligência Comercial",
+    kicker: "04 · Inteligência Comercial",
     title: "Funil Pós-Limpeza & Perfil de Demanda",
     subtitle: "Leitura real do que o mercado procura e o potencial mapeado na base de repescagem para o pré-CIOSP.",
   },
   {
     id: "nomus",
-    number: 6,
+    number: 5,
     shortTitle: "Faturamento",
-    kicker: "06 · Receita & Território",
+    kicker: "05 · Receita & Território",
     title: "Mapa do Brasil, Produtos & Canais",
     subtitle: "Distribuição geográfica e mix de receita direto do Nomus ERP — a fonte da verdade de faturamento.",
   },
   {
     id: "bastidores",
-    number: 7,
+    number: 6,
     shortTitle: "Bastidores",
-    kicker: "07 · O Trabalho Invisível",
+    kicker: "06 · O Trabalho Invisível",
     title: "A Máquina Construída nos Bastidores",
     subtitle: "Infraestrutura de dados, automação comercial com IA e SEO que sustentam o crescimento da Univet.",
   },
   {
     id: "proximos-passos",
-    number: 8,
+    number: 7,
     shortTitle: "Plano 2027",
-    kicker: "08 · Recesso & Aceleração",
+    kicker: "07 · Recesso & Aceleração",
     title: "Dezembro, Recesso Blindado & Pré-CIOSP",
     subtitle: "Operação contínua no fim de ano e frentes prioritárias para acelerar vendas e audiência em janeiro.",
   },
 ];
 
-const REPORT_PERIODS: { days: ReportPeriod; label: string; caption: string }[] = [
-  { days: 90, label: "Operação EG (90d)", caption: "Período ativo sob operação EverGreen (últimos 90 dias)" },
-  { days: 30, label: "Últimos 30 dias", caption: "Janela 100% simétrica nas 3 fontes (últimos 30 dias)" },
-];
+const PERIOD_LABEL: Record<number, string> = {
+  30: "Últimos 30 dias",
+  90: "Últimos 90 dias",
+  180: "Últimos 6 meses",
+  0: "Retrospectiva acumulada (todo o histórico)",
+};
 
 const AWARENESS_CAMPAIGN_RE =
   /tabuse|hirata|cercamento|renato|visita no perfil|ig growth|seguidor|awareness|alcance|post do instagram|traffic/i;
@@ -166,35 +158,6 @@ function cleanCaption(raw: string | null | undefined): string {
   return single.length > 78 ? `${single.slice(0, 77)}…` : single;
 }
 
-function parseBrDateToIso(brDate: string | null | undefined): string | null {
-  if (!brDate) return null;
-  const match = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(brDate.trim());
-  if (!match) return null;
-  return `${match[3]}-${match[2]}-${match[1]}`;
-}
-
-function formatIsoToBrShort(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
-  if (!match) return null;
-  return `${match[3]}/${match[2]}/${match[1]}`;
-}
-
-function formatTsToBr(ts: number | null | undefined): string | null {
-  if (!ts) return null;
-  return new Date(ts * 1000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
-}
-
-function getTimelineWindowLabel(data: KommoDashboard | null): string {
-  const tl = data?.timeline ?? [];
-  if (!tl.length) return "Período sincronizado";
-  const firstPart = (tl[0].range_label || "").split(" a ")[0]?.trim();
-  const lastParts = (tl[tl.length - 1].range_label || "").split(" a ");
-  const lastPart = (lastParts[1] ?? lastParts[0] ?? "").trim();
-  if (firstPart && lastPart) return `${firstPart} a ${lastPart}`;
-  return tl[0].label;
-}
-
 function getDimension(data: KommoDashboard, key: string) {
   const dim = (data.dimensions ?? []).find((d) => d.key === key);
   if (!dim) return { filled: 0, total: 0, items: [] as { label: string; count: number }[] };
@@ -205,30 +168,6 @@ function getDimension(data: KommoDashboard, key: string) {
   const filled = filtered.reduce((acc, item) => acc + item.count, 0);
   return { filled, total: dim.total, items: filtered };
 }
-
-interface MonthlyOrderBucket {
-  ym: string;
-  label: string;
-  orders: number;
-  revenue: number;
-  conciliatedOrders: number;
-  conciliatedRevenue: number;
-}
-
-const MONTH_PT: Record<string, string> = {
-  "01": "Jan",
-  "02": "Fev",
-  "03": "Mar",
-  "04": "Abr",
-  "05": "Mai",
-  "06": "Jun",
-  "07": "Jul",
-  "08": "Ago",
-  "09": "Set",
-  "10": "Out",
-  "11": "Nov",
-  "12": "Dez",
-};
 
 interface AlignmentItem {
   id: string;
@@ -251,7 +190,7 @@ const ALIGNMENT_CHECKLIST: AlignmentItem[] = [
     label: "Campanha dedicada de crescimento de seguidores no Instagram",
     owner: "Gustavo",
     status: "done",
-    note: "Ativa (05 | TRAFFIC | IG GROWTH | BR) gerando cliques e retomando ganho de seguidores.",
+    note: "Ativa (05 | TRAFFIC | IG GROWTH | BR) gerando cliques iniciais.",
   },
   {
     id: "maia-followup",
@@ -275,13 +214,6 @@ const ALIGNMENT_CHECKLIST: AlignmentItem[] = [
     note: "Orçamentos elevados para absorver a sobra de novembro; acompanhar ritmo diário.",
   },
   {
-    id: "nomus-history",
-    label: "Ampliar histórico do Nomus ERP (Jul–Set pré-EverGreen) após a call",
-    owner: "EverGreen",
-    status: "in_progress",
-    note: "Validado na API que o ERP tem pedidos desde 29/06/2026; ampliar paginação pós-reunião.",
-  },
-  {
     id: "optics-backlink",
     label: "Alinhar backlink/menção no site da Optics com o Gabriel",
     owner: "EverGreen + Mayara",
@@ -295,6 +227,13 @@ const ALIGNMENT_CHECKLIST: AlignmentItem[] = [
     status: "in_progress",
     note: "Enriquecer capas do blog e artigos técnicos para o pré-CIOSP.",
   },
+  {
+    id: "kommo-media",
+    label: "Retorno suporte Kommo (envio de imagens/vídeos pelo agente IA)",
+    owner: "EverGreen",
+    status: "in_progress",
+    note: "Hoje a Maia envia PDF normalmente; acompanhamento de imagens abertas em andamento.",
+  },
 ];
 
 export function UnivetReportPortal() {
@@ -302,8 +241,8 @@ export function UnivetReportPortal() {
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
 
-  // Padrão honesto: 90d = período de operação EverGreen (evita misturar gasto legado pré-setembro)
-  const [days, setDays] = useState<ReportPeriod>(90);
+  // Padrão definido no planejamento: retrospectiva acumulada (0 = todo histórico)
+  const [days, setDays] = useState<number>(0);
   const [viewMode, setViewMode] = useState<ViewMode>("slides");
   const [currentSlide, setCurrentSlide] = useState<number>(0);
   const [showAlignment, setShowAlignment] = useState<boolean>(false);
@@ -314,20 +253,14 @@ export function UnivetReportPortal() {
     queryFn: () => portalApi.dashboard(SLUG, days, "todos"),
   });
 
-  // Query paralela de 30d (comparativo recente) e 0d (para histórico pré-EG e posts IG completos)
+  // Query leve paralela de 30d para o comparativo recente no Slide 1 e pacing no Alinhamento
   const recentQuery = useQuery({
     queryKey: ["portal-dashboard", SLUG, 30, "todos"],
     queryFn: () => portalApi.dashboard(SLUG, 30, "todos"),
   });
 
-  const allTimeQuery = useQuery({
-    queryKey: ["portal-dashboard", SLUG, 0, "todos"],
-    queryFn: () => portalApi.dashboard(SLUG, 0, "todos"),
-  });
-
   const data = mainQuery.data?.dashboard ?? null;
   const recent = recentQuery.data?.dashboard ?? null;
-  const allTime = allTimeQuery.data?.dashboard ?? null;
   const fetchedAt = mainQuery.data?.fetched_at ?? null;
 
   const totalSlides = REPORT_SLIDES.length + (canSeeEg && showAlignment ? 1 : 0);
@@ -376,71 +309,6 @@ export function UnivetReportPortal() {
       .filter((c) => isAwarenessCampaign(c))
       .sort((a, b) => b.spend - a.spend);
 
-    // Datas reais por fonte calculadas diretamente do payload
-    const nomusIsoDates = (nomus?.audited_orders ?? [])
-      .map((o) => parseBrDateToIso(o.data_emissao))
-      .filter((x): x is string => Boolean(x))
-      .sort();
-    const nomusWindow =
-      nomusIsoDates.length > 0
-        ? `${formatIsoToBrShort(nomusIsoDates[0])} a ${formatIsoToBrShort(nomusIsoDates[nomusIsoDates.length - 1])}`
-        : "Sem pedidos no recorte";
-
-    const timelineWindow = getTimelineWindowLabel(data);
-    const mediaWindow = days === 30 ? timelineWindow : `${timelineWindow} (90d)`;
-    const kommoLastLead = formatTsToBr(data.totals.last_lead_at) ?? "hoje";
-    const kommoWindow =
-      days === 30
-        ? timelineWindow
-        : `${getTimelineWindowLabel(allTime ?? data).split(" a ")[0] ?? "16/10"} a ${kommoLastLead}`;
-
-    const siteStart = formatIsoToBrShort(data.site_clarity?.first_capture);
-    const siteEnd = formatIsoToBrShort(data.site_clarity?.last_capture);
-    const siteWindow =
-      siteStart && siteEnd
-        ? `${siteStart} a ${siteEnd} (${data.site_clarity?.captured_days ?? 0}d)`
-        : "Rastreamento ativo";
-
-    // Evolução mensal real dos pedidos no Nomus ERP (Out -> Nov -> Dez)
-    const monthBucketsMap = new Map<string, MonthlyOrderBucket>();
-    for (const o of (allTime?.nomus?.audited_orders ?? nomus?.audited_orders ?? [])) {
-      const iso = parseBrDateToIso(o.data_emissao);
-      if (!iso) continue;
-      const ym = iso.slice(0, 7);
-      const [yyyy, mm] = ym.split("-");
-      const existing = monthBucketsMap.get(ym) ?? {
-        ym,
-        label: `${MONTH_PT[mm] ?? mm}/${yyyy}`,
-        orders: 0,
-        revenue: 0,
-        conciliatedOrders: 0,
-        conciliatedRevenue: 0,
-      };
-      existing.orders += 1;
-      existing.revenue += Number(o.valor || 0);
-      if (o.status_triangulacao === "conciliado") {
-        existing.conciliatedOrders += 1;
-        existing.conciliatedRevenue += Number(o.valor || 0);
-      }
-      monthBucketsMap.set(ym, existing);
-    }
-    const monthlyNomus = Array.from(monthBucketsMap.values()).sort((a, b) => a.ym.localeCompare(b.ym));
-
-    // Comparativo Mídia Pré-EverGreen vs Operação EverGreen (diferença entre days=0 e days=90)
-    const egBase = days === 90 ? data : allTime;
-    const preEgMetaSpend =
-      allTime?.media && egBase?.media && days === 90
-        ? Math.max(0, (allTime.media.meta_ads.spend ?? 0) - (data.media?.meta_ads.spend ?? 0))
-        : allTime?.media && recent?.media
-          ? Math.max(0, (allTime.media.meta_ads.spend ?? 0) - (allTime.media.meta_ads.spend ?? 0))
-          : null;
-    const preEgExactSpend =
-      allTime?.media && data.media && days === 90
-        ? Math.max(0, allTime.media.total_spend - data.media.total_spend)
-        : allTime?.media && allTimeQuery.data?.dashboard
-          ? null
-          : null;
-
     // Funil pós-limpeza (oculta etapas com 0 leads na visão diretoria)
     const primaryPipeline = data.pipelines?.[0] ?? null;
     const activeStages = (primaryPipeline?.stages ?? []).filter((s) => s.count > 0);
@@ -449,6 +317,8 @@ export function UnivetReportPortal() {
       activeStages.find((s) => /repescagem/i.test(s.name))?.count ?? 0;
     const posVendaCount =
       activeStages.find((s) => /p[oó]s-?venda/i.test(s.name))?.count ?? 0;
+    const incomingCount =
+      activeStages.find((s) => /incoming|entrada/i.test(s.name))?.count ?? 0;
 
     // Classificações curadas (sem Beauty)
     const produtoDim = getDimension(data, "produto");
@@ -474,24 +344,7 @@ export function UnivetReportPortal() {
       .sort((a, b) => b[1].revenue - a[1].revenue)
       .slice(0, 7);
 
-    // Instagram: se no recorte 30d posts_count vier 0 (último post sincronizado é anterior), usa o fallback do histórico
-    const igCurrent = media?.instagram ?? null;
-    const igPostsSource =
-      igCurrent && igCurrent.posts_count > 0
-        ? igCurrent
-        : allTime?.media?.instagram && allTime.media.instagram.posts_count > 0
-          ? allTime.media.instagram
-          : igCurrent;
-    const igIsFallbackPosts = Boolean(igCurrent && igCurrent.posts_count === 0 && igPostsSource && igPostsSource.posts_count > 0);
-    const followersNow = igCurrent?.followers_count ?? 0;
-    const followersBaselineDec03 = 32540; // registrado na reunião 03/12 pela Mayara
-    const followersDeltaSinceMeeting = followersNow > followersBaselineDec03 ? followersNow - followersBaselineDec03 : null;
-
-    const igGrowthCampaign = (recent?.media?.campaigns ?? campaigns).find((c) =>
-      /ig growth|seguidor/i.test(c.campaign_name),
-    );
-
-    // Diagnósticos ao vivo para a camada interna "Alinhamento"
+    // Diagnósticos ao vivo para a camada interna "Alinhamento 10/12"
     const rawSegment = (data.dimensions ?? []).find((d) => d.key === "segmento");
     const beautyCount =
       rawSegment?.items.find((i) => i.label.trim().toLowerCase() === "beauty")?.count ?? 0;
@@ -502,6 +355,9 @@ export function UnivetReportPortal() {
     const claritySessions = data.site_clarity?.totals?.sessions ?? 0;
     const clarityWaClicks = data.site_clarity?.totals?.whatsapp_clicks ?? 0;
     const clarityLeads = data.site_clarity?.totals?.leads ?? 0;
+    const igGrowthCampaign = (recent?.media?.campaigns ?? campaigns).find((c) =>
+      /ig growth|seguidor/i.test(c.campaign_name),
+    );
 
     return {
       nomus,
@@ -509,16 +365,11 @@ export function UnivetReportPortal() {
       media,
       conversionCampaigns,
       awarenessCampaigns,
-      nomusWindow,
-      kommoWindow,
-      mediaWindow,
-      siteWindow,
-      monthlyNomus,
-      preEgSpend: preEgExactSpend ?? preEgMetaSpend,
       activeStages,
       maxStageCount,
       repescagemCount,
       posVendaCount,
+      incomingCount,
       produtoDim,
       solicitacaoDim,
       atendimentoDim,
@@ -527,41 +378,19 @@ export function UnivetReportPortal() {
       ufStatsMap,
       topProducts,
       vendorEntries,
-      igCurrent,
-      igPostsSource,
-      igIsFallbackPosts,
-      followersNow,
-      followersBaselineDec03,
-      followersDeltaSinceMeeting,
-      igGrowthCampaign,
       beautyCount,
       crmPaCount,
       nomusPaOrders,
       claritySessions,
       clarityWaClicks,
       clarityLeads,
+      igGrowthCampaign,
     };
-  }, [data, recent, allTime, days, allTimeQuery.data]);
-
-  const activePeriodMeta = REPORT_PERIODS.find((p) => p.days === days) ?? REPORT_PERIODS[0];
+  }, [data, recent]);
 
   const actions = (
     <>
-      <div className="uvSegmented" role="group" aria-label="Janela do relatório">
-        {REPORT_PERIODS.map((p) => (
-          <button
-            key={p.days}
-            type="button"
-            className="uvSegmentedBtn"
-            aria-pressed={days === p.days}
-            onClick={() => setDays(p.days)}
-            title={p.caption}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-
+      <PeriodSegmented value={days} onChange={setDays} />
       <div className="uvSegmented" role="group" aria-label="Modo de exibição do relatório">
         <button
           type="button"
@@ -596,17 +425,17 @@ export function UnivetReportPortal() {
               setCurrentSlide(REPORT_SLIDES.length);
             }
           }}
-          title="Exibir ou ocultar notas internas de alinhamento (nunca entra no PDF)"
+          title="Exibir ou ocultar notas internas de alinhamento de 10/12 (nunca entra no PDF)"
         >
           <ShieldCheck size={13} />
-          <span>Alinhamento EG</span>
+          <span>Alinhamento 10/12</span>
         </button>
       )}
       <button
         type="button"
         className="uvBtnSecondary"
         onClick={() => window.print()}
-        title="Exportar os 8 slides da Diretoria em PDF (1 slide por página, sem notas internas)"
+        title="Exportar os 7 slides da Diretoria em PDF (1 slide por página, sem notas internas)"
       >
         <Download size={14} />
         <span>Exportar PDF</span>
@@ -618,17 +447,8 @@ export function UnivetReportPortal() {
 
   const navItems = [
     ...REPORT_SLIDES.map((s) => ({ id: s.id, label: `${s.number}. ${s.shortTitle}`, internal: false })),
-    ...(canSeeEg && showAlignment ? [{ id: "alinhamento", label: "Alinhamento EG", internal: true }] : []),
+    ...(canSeeEg && showAlignment ? [{ id: "alinhamento", label: "Alinhamento 10/12", internal: true }] : []),
   ];
-
-  // Gasto pré-EG exato quando comparando 90d vs todo histórico no Meta Ads
-  const preEgMetaDisplay = useMemo(() => {
-    if (!allTime?.media || !data?.media) return null;
-    if (days === 90) {
-      return Math.max(0, allTime.media.total_spend - data.media.total_spend);
-    }
-    return null;
-  }, [allTime, data, days]);
 
   return (
     <UnivetPortalChrome subtitle="Relatório Executivo · Fechamento de Ano" actions={actions}>
@@ -713,40 +533,12 @@ export function UnivetReportPortal() {
                   <span className="uvReportKicker">{REPORT_SLIDES[0].kicker}</span>
                   <h2 className="uvReportTitle">{REPORT_SLIDES[0].title}</h2>
                   <p className="uvReportSubtitle">
-                    {activePeriodMeta.label}
-                    {fetchedAt ? ` · Leitura ao vivo em ${formatDateTime(fetchedAt)}` : ""}
+                    {PERIOD_LABEL[days] ?? `Últimos ${days} dias`}
+                    {fetchedAt ? ` · Atualizado ao vivo em ${formatDateTime(fetchedAt)}` : ""}
                   </p>
                 </div>
                 <span className="uvReportBadgeAccent">100% Dados Reais · Bioma</span>
               </header>
-
-              {/* Janela temporal explícita por fonte */}
-              <div className="uvReportWindowBar" aria-label="Cobertura temporal das fontes">
-                <div className="uvReportWindowItem">
-                  <Calendar size={13} />
-                  <span>
-                    <strong>Nomus ERP:</strong> {derived.nomusWindow}
-                  </span>
-                </div>
-                <div className="uvReportWindowItem">
-                  <Calendar size={13} />
-                  <span>
-                    <strong>Kommo CRM:</strong> {derived.kommoWindow}
-                  </span>
-                </div>
-                <div className="uvReportWindowItem">
-                  <Calendar size={13} />
-                  <span>
-                    <strong>Google & Meta Ads:</strong> {derived.mediaWindow}
-                  </span>
-                </div>
-                <div className="uvReportWindowItem">
-                  <Calendar size={13} />
-                  <span>
-                    <strong>Site REF:</strong> {derived.siteWindow}
-                  </span>
-                </div>
-              </div>
 
               <div className="uvReportKpiGrid">
                 <div className="uvReportKpi uvReportKpi--hero">
@@ -755,7 +547,7 @@ export function UnivetReportPortal() {
                     {derived.nomus ? fmtCompactBRL(derived.nomus.faturamento_total) : "n/d"}
                   </strong>
                   <span className="uvReportKpiMeta">
-                    {derived.nomus ? `${fmtInt(derived.nomus.pedidos_count)} pedidos (${derived.nomusWindow})` : "Sem leitura ERP"}
+                    {derived.nomus ? `${fmtInt(derived.nomus.pedidos_count)} pedidos faturados` : "Sem leitura ERP"}
                   </span>
                 </div>
 
@@ -772,8 +564,8 @@ export function UnivetReportPortal() {
                   <strong className="uvReportKpiVal">{fmtInt(data.totals.leads)}</strong>
                   <span className="uvReportKpiMeta">
                     {data.totals.excluded_internal
-                      ? `${fmtInt(data.totals.excluded_internal)} contatos internos excluídos`
-                      : derived.kommoWindow}
+                      ? `${fmtInt(data.totals.excluded_internal)} contatos internos filtrados`
+                      : "Base comercial ativa"}
                   </span>
                 </div>
 
@@ -806,7 +598,7 @@ export function UnivetReportPortal() {
                 <div className="uvReportRecentStrip">
                   <div className="uvReportRecentHead">
                     <TrendingUp size={15} />
-                    <strong>Janela simétrica dos últimos 30 dias ({getTimelineWindowLabel(recent)})</strong>
+                    <strong>Ritmo dos últimos 30 dias (recorte mais recente)</strong>
                   </div>
                   <div className="uvReportRecentItems">
                     <div>
@@ -829,7 +621,7 @@ export function UnivetReportPortal() {
                       <small>{recent.media ? `${fmtInt(recent.media.total_leads)} leads nas plataformas` : ""}</small>
                     </div>
                     <div>
-                      <span>Site → WhatsApp ({recent.site_clarity?.captured_days ?? 8}d)</span>
+                      <span>Site → WhatsApp (6d)</span>
                       <strong>{fmtInt(recent.site_clarity?.totals?.whatsapp_clicks ?? 0)} cliques</strong>
                       <small>{fmtInt(recent.site_clarity?.totals?.leads ?? 0)} leads rastreados via REF</small>
                     </div>
@@ -841,7 +633,7 @@ export function UnivetReportPortal() {
                 <div className="uvReportTakeaway">
                   <Sparkles size={15} />
                   <p>
-                    <strong>Rastreabilidade 3,5x acima do esperado:</strong>{" "}
+                    <strong>Rastreabilidade 3x acima do esperado:</strong>{" "}
                     {derived.tri
                       ? `${fmtPct(derived.tri.conciliated_pct)} dos pedidos faturados (${fmtCompactBRL(derived.tri.conciliated_revenue)}) já conciliam com o CRM`
                       : "A triangulação CRM ⟷ ERP já está ativa"}
@@ -867,9 +659,9 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 2: ANTES VS. DEPOIS & EVOLUÇÃO MENSAL ==================== */}
+            {/* ==================== SLIDE 2: MÍDIA PAGA ==================== */}
             <article
-              id="report-slide-evolucao"
+              id="report-slide-midia"
               className={`uvReportSlide${!isSlideVisible(1) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
@@ -878,143 +670,7 @@ export function UnivetReportPortal() {
                   <h2 className="uvReportTitle">{REPORT_SLIDES[1].title}</h2>
                   <p className="uvReportSubtitle">{REPORT_SLIDES[1].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeAccent">
-                  <History size={13} /> Início efetivo: Set–Out/2026
-                </span>
-              </header>
-
-              <div className="uvReportCompareGrid">
-                {/* Antes vs Depois */}
-                <div className="uvReportPanel">
-                  <div className="uvReportPanelHead">
-                    <h4>O que mudou na operação (Antes vs. Depois)</h4>
-                    <span className="uvReportMuted">Contrato Set · Operação efetiva Out–Dez</span>
-                  </div>
-
-                  <div className="uvReportBeforeAfterTable">
-                    <div className="uvReportBaRow uvReportBaHead">
-                      <span>Frente</span>
-                      <span>Antes da EverGreen</span>
-                      <span>Hoje (Operação EG)</span>
-                    </div>
-                    <div className="uvReportBaRow">
-                      <strong>Google Ads</strong>
-                      <span className="uvReportMuted">R$ 0 (canal inativo)</span>
-                      <span className="uvReportAccentText">
-                        <strong>{derived.media ? fmtInt(derived.media.google_ads.leads) : "235"} conv.</strong> · CPL{" "}
-                        {derived.media?.google_ads.cpl ? fmtBRL2(derived.media.google_ads.cpl) : "R$ 24"} (topo nos leilões)
-                      </span>
-                    </div>
-                    <div className="uvReportBaRow">
-                      <strong>Meta Ads</strong>
-                      <span className="uvReportMuted">
-                        {preEgMetaDisplay !== null ? `${fmtCompactBRL(preEgMetaDisplay)} ` : ""}Foco só em alcance/perfil
-                      </span>
-                      <span className="uvReportAccentText">
-                        <strong>Funil direto</strong> (WhatsApp {recent?.media?.campaigns?.find((c) => /HIGH INTENT/i.test(c.campaign_name))?.cpl ? fmtBRL2(recent.media.campaigns.find((c) => /HIGH INTENT/i.test(c.campaign_name))!.cpl!) : "R$ 2,52"} · Site Dental)
-                      </span>
-                    </div>
-                    <div className="uvReportBaRow">
-                      <strong>CRM & IA</strong>
-                      <span className="uvReportMuted">Sem automação nem triagem</span>
-                      <span className="uvReportAccentText">
-                        <strong>{fmtInt((allTime ?? data).totals.leads)} leads</strong> limpos · IA Maia 24/7 + regra 15m+15m
-                      </span>
-                    </div>
-                    <div className="uvReportBaRow">
-                      <strong>Rastreamento</strong>
-                      <span className="uvReportMuted">Sem vínculo Site → Venda</span>
-                      <span className="uvReportAccentText">
-                        <strong>{fmtInt(derived.clarityLeads)} leads via REF</strong> ·{" "}
-                        {derived.tri ? fmtPct(derived.tri.conciliated_pct) : "35%"} conciliados ao ERP
-                      </span>
-                    </div>
-                    <div className="uvReportBaRow">
-                      <strong>Site & SEO</strong>
-                      <span className="uvReportMuted">Páginas institucionais básicas</span>
-                      <span className="uvReportAccentText">
-                        <strong>Especialidades + Modelos + GEO</strong> (llms.txt no ar)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Evolução Mensal no Nomus */}
-                <div className="uvReportPanel">
-                  <div className="uvReportPanelHead">
-                    <h4>Evolução Mensal Real (Nomus ERP ⟷ Kommo)</h4>
-                    <span className="uvReportMuted">{derived.nomusWindow}</span>
-                  </div>
-
-                  <div className="uvReportMonthCards">
-                    {derived.monthlyNomus.map((m, idx) => {
-                      const prev = idx > 0 ? derived.monthlyNomus[idx - 1] : null;
-                      const concShare = m.orders > 0 ? m.conciliatedOrders / m.orders : 0;
-                      const ordersDelta =
-                        prev && prev.orders > 0 && idx < derived.monthlyNomus.length - 1
-                          ? Math.round(((m.orders - prev.orders) / prev.orders) * 100)
-                          : null;
-                      const isPartial = m.ym === "2026-12" || m.ym === "2026-10";
-                      return (
-                        <div key={m.ym} className="uvReportMonthCard">
-                          <div className="uvReportMonthTop">
-                            <strong>{m.label}</strong>
-                            <span className="uvReportMuted">
-                              {m.ym === "2026-10"
-                                ? "A partir de 12/10"
-                                : m.ym === "2026-12"
-                                  ? "Parcial até 11/12"
-                                  : "Mês cheio"}
-                            </span>
-                          </div>
-                          <div className="uvReportMonthMetrics">
-                            <div>
-                              <span>Pedidos</span>
-                              <strong>
-                                {fmtInt(m.orders)}
-                                {ordersDelta !== null && (
-                                  <em className="uvReportAccentText"> ({ordersDelta >= 0 ? "+" : ""}{ordersDelta}%)</em>
-                                )}
-                              </strong>
-                            </div>
-                            <div>
-                              <span>Faturamento</span>
-                              <strong>{fmtCompactBRL(m.revenue)}</strong>
-                            </div>
-                            <div>
-                              <span>Conciliados CRM</span>
-                              <strong className="uvReportAccentText">
-                                {fmtInt(m.conciliatedOrders)} ({fmtPct(concShare, 1)})
-                              </strong>
-                            </div>
-                          </div>
-                          {isPartial && <span className="uvReportMonthFoot">Recorte parcial no período</span>}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="uvReportNoteBox">
-                    <strong>Nota de transparência (histórico pré-outubro):</strong> os pedidos anteriores a 12/10 (Jul–Set)
-                    já foram confirmados na API do Nomus ERP e serão incorporados após esta rodada de alinhamento para fechar
-                    o comparativo completo de receita na apresentação da diretoria.
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            {/* ==================== SLIDE 3: MÍDIA PAGA ==================== */}
-            <article
-              id="report-slide-midia"
-              className={`uvReportSlide${!isSlideVisible(2) ? " uvReportSlide--hidden" : ""}`}
-            >
-              <header className="uvReportSlideHead">
-                <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[2].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[2].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[2].subtitle}</p>
-                </div>
-                <span className="uvReportBadgeNeutral">{derived.mediaWindow}</span>
+                <span className="uvReportBadgeNeutral">{PERIOD_LABEL[days] ?? `${days}d`}</span>
               </header>
 
               {derived.media && (
@@ -1162,18 +818,18 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 4: SITE, INSTAGRAM & SEO/GEO ==================== */}
+            {/* ==================== SLIDE 3: SITE, INSTAGRAM & SEO/GEO ==================== */}
             <article
               id="report-slide-digital"
-              className={`uvReportSlide${!isSlideVisible(3) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(2) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[3].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[3].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[3].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[2].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[2].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[2].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">Site {derived.siteWindow}</span>
+                <span className="uvReportBadgeNeutral">Orgânico + Rastreamento Site</span>
               </header>
 
               <div className="uvReportThreeCol">
@@ -1183,7 +839,11 @@ export function UnivetReportPortal() {
                     <h4>
                       <Globe size={15} /> Vitrine que Converte (Site → WhatsApp)
                     </h4>
-                    <span className="uvReportMuted">{derived.siteWindow}</span>
+                    <span className="uvReportMuted">
+                      {data.site_clarity?.captured_days
+                        ? `Primeiros ${data.site_clarity.captured_days} dias de rastreamento REF`
+                        : "Rastreamento ativo"}
+                    </span>
                   </div>
                   <div className="uvReportMiniKpis">
                     <div>
@@ -1220,64 +880,37 @@ export function UnivetReportPortal() {
                   </div>
                 </div>
 
-                {/* Bloco 2: Instagram Orgânico + Retomada de Seguidores */}
+                {/* Bloco 2: Instagram Orgânico */}
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
                     <h4>
-                      <Instagram size={15} /> Instagram ({derived.igCurrent?.username ? `@${derived.igCurrent.username}` : "@univetloupesbrasil"})
+                      <Instagram size={15} /> Instagram ({derived.media?.instagram?.username ? `@${derived.media.instagram.username}` : "@univetloupesbrasil"})
                     </h4>
-                    <span className="uvReportMuted">Perfil 28d + retomada de seguidores</span>
+                    <span className="uvReportMuted">Base e alcance orgânico</span>
                   </div>
                   <div className="uvReportMiniKpis uvReportMiniKpis--3">
                     <div>
-                      <span>Seguidores atuais</span>
-                      <strong>{fmtInt(derived.followersNow)}</strong>
+                      <span>Seguidores</span>
+                      <strong>{fmtInt(derived.media?.instagram?.followers_count ?? 0)}</strong>
                     </div>
                     <div>
                       <span>Visitas perfil (28d)</span>
-                      <strong>{fmtInt(derived.igCurrent?.profile_views ?? 0)}</strong>
+                      <strong>{fmtInt(derived.media?.instagram?.profile_views ?? 0)}</strong>
                     </div>
                     <div>
                       <span>Cliques bio (28d)</span>
-                      <strong>{fmtInt(derived.igCurrent?.website_clicks ?? 0)}</strong>
+                      <strong>{fmtInt(derived.media?.instagram?.website_clicks ?? 0)}</strong>
                     </div>
                   </div>
-
-                  {/* Card de resposta à dor da Mayara (crescimento estancado em 03/12) */}
-                  <div className="uvReportIgGrowthBox">
-                    <div>
-                      <strong>Retomada de Seguidores (pós-03/12):</strong>{" "}
-                      {derived.followersDeltaSinceMeeting !== null ? (
-                        <>
-                          de {fmtInt(derived.followersBaselineDec03)} para{" "}
-                          <span className="uvReportAccentText">
-                            <strong>{fmtInt(derived.followersNow)} (+{fmtInt(derived.followersDeltaSinceMeeting)} em 8 dias)</strong>
-                          </span>{" "}
-                          — já superando o ganho de outubro inteiro (~40).
-                        </>
-                      ) : (
-                        <>base atual de {fmtInt(derived.followersNow)} seguidores.</>
-                      )}
-                    </div>
-                    {derived.igGrowthCampaign && (
-                      <small>
-                        Campanha <code>IG GROWTH</code> ativa: {fmtBRL(derived.igGrowthCampaign.spend)} ·{" "}
-                        {fmtInt(derived.igGrowthCampaign.impressions)} impr. ·{" "}
-                        <strong>{fmtInt(derived.igGrowthCampaign.clicks)} cliques</strong> no perfil
-                      </small>
-                    )}
-                  </div>
-
                   <div className="uvReportIgSummary">
                     <span>
-                      {igPostsLabel(derived.igPostsSource?.posts_count ?? 0, derived.igIsFallbackPosts)}{" "}
-                      <strong>{fmtInt(derived.igPostsSource?.views ?? 0)}</strong> visualizações ·{" "}
-                      <strong>{fmtInt(derived.igPostsSource?.reach ?? 0)}</strong> de alcance ·{" "}
-                      <strong>{fmtInt(derived.igPostsSource?.engagement_total ?? 0)}</strong> interações
+                      <strong>{fmtInt(derived.media?.instagram?.views ?? 0)}</strong> visualizações ·{" "}
+                      <strong>{fmtInt(derived.media?.instagram?.reach ?? 0)}</strong> de alcance ·{" "}
+                      <strong>{fmtInt(derived.media?.instagram?.engagement_total ?? 0)}</strong> interações
                     </span>
                   </div>
                   <div className="uvReportPostList">
-                    {(derived.igPostsSource?.top_posts ?? []).slice(0, 2).map((post) => (
+                    {(derived.media?.instagram?.top_posts ?? []).slice(0, 3).map((post) => (
                       <div key={post.ig_media_id} className="uvReportPostItem">
                         <p>{cleanCaption(post.caption)}</p>
                         <small>
@@ -1314,28 +947,16 @@ export function UnivetReportPortal() {
                     <h5>Entregas de indexação já no ar</h5>
                     <ul>
                       <li>
-                        <CheckCircle2 size={14} />
-                        <span>
-                          Páginas dedicadas por <strong>especialidade</strong> (Odonto e Medicina)
-                        </span>
+                        <CheckCircle2 size={14} /> Páginas dedicadas por <strong>especialidade</strong> (Odonto e Medicina)
                       </li>
                       <li>
-                        <CheckCircle2 size={14} />
-                        <span>
-                          Páginas individuais de <strong>lupas, fotóforos e guias</strong>
-                        </span>
+                        <CheckCircle2 size={14} /> Páginas individuais de <strong>lupas, fotóforos e guias</strong>
                       </li>
                       <li>
-                        <CheckCircle2 size={14} />
-                        <span>
-                          <code>llms.txt</code> e sitemap dinâmico para buscas por IA (GEO)
-                        </span>
+                        <CheckCircle2 size={14} /> <code>llms.txt</code> e sitemap dinâmico para buscas por IA (GEO)
                       </li>
                       <li>
-                        <ArrowUpRight size={14} />
-                        <span>
-                          Termos de marca (<em>univetloupes</em>, <em>univet cotia</em>) já na 1ª página
-                        </span>
+                        <ArrowUpRight size={14} /> Termos de marca (<em>univetloupes</em>, <em>univet cotia</em>) já na 1ª página
                       </li>
                     </ul>
                   </div>
@@ -1343,20 +964,18 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 5: INTELIGÊNCIA COMERCIAL (CRM + IA) ==================== */}
+            {/* ==================== SLIDE 4: INTELIGÊNCIA COMERCIAL (CRM + IA) ==================== */}
             <article
               id="report-slide-crm"
-              className={`uvReportSlide${!isSlideVisible(4) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(3) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[4].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[4].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[4].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[3].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[3].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[3].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">
-                  {fmtInt(data.totals.leads)} leads ({derived.kommoWindow})
-                </span>
+                <span className="uvReportBadgeNeutral">{fmtInt(data.totals.leads)} leads comerciais</span>
               </header>
 
               <div className="uvReportCrmLayout">
@@ -1479,18 +1098,18 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 6: NOMUS ERP, PRODUTOS & MAPA ==================== */}
+            {/* ==================== SLIDE 5: NOMUS ERP, PRODUTOS & MAPA ==================== */}
             <article
               id="report-slide-nomus"
-              className={`uvReportSlide${!isSlideVisible(5) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(4) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[5].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[5].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[5].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[4].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[4].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[4].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">Nomus ERP · {derived.nomusWindow}</span>
+                <span className="uvReportBadgeNeutral">Fonte da verdade: Nomus ERP</span>
               </header>
 
               <div className="uvReportNomusLayout">
@@ -1586,16 +1205,16 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 7: BASTIDORES DA MÁQUINA ==================== */}
+            {/* ==================== SLIDE 6: BASTIDORES DA MÁQUINA ==================== */}
             <article
               id="report-slide-bastidores"
-              className={`uvReportSlide${!isSlideVisible(6) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(5) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[6].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[6].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[6].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[5].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[5].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[5].subtitle}</p>
                 </div>
                 <span className="uvReportBadgeAccent">Entregas Estruturais no Ar</span>
               </header>
@@ -1671,16 +1290,16 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 8: PLANO DE AÇÃO ==================== */}
+            {/* ==================== SLIDE 7: PLANO DE AÇÃO ==================== */}
             <article
               id="report-slide-proximos-passos"
-              className={`uvReportSlide${!isSlideVisible(7) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(6) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[7].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[7].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[7].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[6].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[6].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[6].subtitle}</p>
                 </div>
                 <span className="uvReportBadgeNeutral">Dezembro 2026 → CIOSP 2027</span>
               </header>
@@ -1720,7 +1339,7 @@ export function UnivetReportPortal() {
                     <li>
                       <strong>Frente de crescimento no Instagram:</strong> campanha dedicada ativa{" "}
                       {derived.igGrowthCampaign
-                        ? `(${fmtInt(derived.igGrowthCampaign.clicks)} cliques no perfil · +${fmtInt(derived.followersDeltaSinceMeeting ?? 49)} seguidores pós-03/12)`
+                        ? `(${fmtInt(derived.igGrowthCampaign.clicks)} cliques iniciais)`
                         : "(em execução)"}{" "}
                       rumo à meta de <strong>+1.000 seguidores/mês</strong> até 40 mil.
                     </li>
@@ -1759,20 +1378,20 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== CAMADA INTERNA: ALINHAMENTO EG (OCULTA NO PDF) ==================== */}
+            {/* ==================== CAMADA INTERNA: ALINHAMENTO 10/12 (SÓ EG, OCULTA NO PDF) ==================== */}
             {canSeeEg && showAlignment && (
               <article
                 id="report-slide-alinhamento"
-                className={`uvReportSlide uvReportInternalOnly${!isSlideVisible(8) ? " uvReportSlide--hidden" : ""}`}
+                className={`uvReportSlide uvReportInternalOnly${!isSlideVisible(7) ? " uvReportSlide--hidden" : ""}`}
               >
                 <header className="uvReportSlideHead">
                   <div>
                     <span className="uvReportKicker uvReportKicker--warn">
-                      Uso Interno · Alinhamento Mayara · Oculto no PDF
+                      Uso Interno · Alinhamento Mayara (10/12) · Oculto no PDF
                     </span>
                     <h2 className="uvReportTitle">Checklist de 03/12 & Saúde da Base</h2>
                     <p className="uvReportSubtitle">
-                      Painel exclusivo para a revisão com a Mayara antes de congelar a apresentação da diretoria (18/12).
+                      Painel exclusivo para a revisão de amanhã (10/12) antes de congelar a apresentação da diretoria (18/12).
                     </p>
                   </div>
                   <span className="uvReportBadgeWarn">
@@ -1821,8 +1440,8 @@ export function UnivetReportPortal() {
                             <div>
                               <strong>Beauty residual no Kommo ({fmtInt(derived.beautyCount)} leads)</strong>
                               <p>
-                                Já ocultado nos slides acima. Reordene esses leads direto no Kommo ou use{" "}
-                                <em>Limpar Beauty</em> em Operação EG + <em>Sincronizar</em>.
+                                Já ocultado nos slides acima. Reordene esses leads direto no Kommo e clique em{" "}
+                                <em>Sincronizar</em> em Operação EG quando concluir.
                               </p>
                             </div>
                           </div>
@@ -1843,7 +1462,7 @@ export function UnivetReportPortal() {
                               <strong>Outlier na UF do CRM: PA = {fmtInt(derived.crmPaCount)} leads</strong>
                               <p>
                                 Nomus ERP registra apenas {fmtInt(derived.nomusPaOrders)} pedido(s) no PA. Por segurança, o
-                                Slide 6 usa 100% geografia do Nomus.
+                                Slide 5 usa 100% geografia do Nomus.
                               </p>
                             </div>
                           </div>
@@ -1882,7 +1501,7 @@ export function UnivetReportPortal() {
                             <div>
                               <strong>Ritmo de mídia (30d: {fmtBRL(recent.media.total_spend)})</strong>
                               <p>
-                                Confirmar com o Gu o gasto fechado de 01/11–30/11 e o ritmo diário para cravar os{" "}
+                                Confirmar com o Gu na call o gasto fechado de 01/11–30/11 e o ritmo diário para cravar os{" "}
                                 <strong>R$ 10 mil</strong> em dezembro.
                               </p>
                             </div>
@@ -1897,14 +1516,14 @@ export function UnivetReportPortal() {
                       </div>
                       <div className="uvReportTimeline">
                         <div>
-                          <span>Hoje (11/12)</span>
+                          <span>10/12</span>
                           <strong>Revisão ao vivo com Mayara</strong>
                           <small>Validar números, narrativa e fotos/estudos</small>
                         </div>
                         <div>
                           <span>14/12</span>
-                          <strong>Refino + Histórico Jul–Set</strong>
-                          <small>Puxar pedidos Jun–Set do Nomus e exportar PDF</small>
+                          <strong>Refino final</strong>
+                          <small>Ajustes pós-feedback e exportação do PDF</small>
                         </div>
                         <div>
                           <span>18/12</span>
@@ -1922,9 +1541,4 @@ export function UnivetReportPortal() {
       </div>
     </UnivetPortalChrome>
   );
-}
-
-function igPostsLabel(postsCount: number, isFallback: boolean): string {
-  if (isFallback) return `Posts sincronizados (${fmtInt(postsCount)} · até 29/10):`;
-  return `Posts no recorte (${fmtInt(postsCount)}):`;
 }
