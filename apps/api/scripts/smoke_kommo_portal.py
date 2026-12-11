@@ -168,6 +168,7 @@ def main() -> None:
     def cleanup() -> None:
         with connect() as conn:
             for table in (
+                "kommo_portal_settings",
                 "kommo_classification_feedback",
                 "kommo_media_transcriptions",
                 "kommo_internal_contacts",
@@ -279,11 +280,20 @@ def main() -> None:
             data={"message[add][0][entity_id]": "1", "message[add][0][entity_type]": "lead", "message[add][0][text]": "oi"},
         )
         assert_status(hook, 200, "webhook de mensagem")
+        q_status = client.get(f"{base}/eg/classification/webhook-queue/status", headers=KEY).json()
+        check(q_status["queued_count"] == 1, "webhook enfileirou o lead para o lote sem classificar na hora")
+        started = client.post(f"{base}/eg/classification/webhook-queue/start", headers=KEY)
+        assert_status(started, 200, "processar fila de webhook")
+        for _ in range(50):
+            cur = client.get(f"{base}/eg/classification/webhook-queue/status", headers=KEY).json()
+            if cur["status"] == "completed":
+                break
+            time.sleep(0.05)
         with connect() as conn:
             row = conn.execute(
                 "select trigger from kommo_lead_classifications where organization_id = %s and lead_id = 1", (org_id,)
             ).fetchone()
-        check(row is not None and row["trigger"] == "webhook", "mensagem nova reclassificou o lead pelo webhook")
+        check(row is not None and row["trigger"] == "webhook", "mensagem nova reclassificou o lead ao processar a fila de webhook")
     finally:
         kommo_portal.KommoApi = real_api_class
         kommo_crm._fetch_crm = real_fetch
