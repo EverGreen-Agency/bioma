@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import threading
 import time
 import unicodedata
 from collections import Counter
@@ -40,6 +41,7 @@ _CACHE: dict[str, Any] = {
     "products_cache": {},
 }
 _CACHE_TTL_SECONDS = 300.0  # 5 minutos
+_CACHE_LOCK = threading.Lock()
 
 
 def _parse_nomus_timestamp(dt_str: str | None) -> float | None:
@@ -58,95 +60,126 @@ def _parse_nomus_timestamp(dt_str: str | None) -> float | None:
 def get_cached_nomus_data(force_refresh: bool = False) -> dict[str, Any]:
     """Obtém pedidos, representantes e vendedores com cache de 5 minutos."""
     now = time.time()
-    if not force_refresh and (now - _CACHE["fetched_at"]) < _CACHE_TTL_SECONDS and _CACHE["pedidos"]:
+    if (
+        not force_refresh
+        and (now - _CACHE["fetched_at"]) < _CACHE_TTL_SECONDS
+        and _CACHE["pedidos"]
+        and _CACHE.get("clients_cache")
+    ):
         return _CACHE
 
-    client = NomusClient()
-    try:
-        reps = client.get_representantes()
-        vends = client.get_vendedores()
-        pedidos = client.get_all_pedidos(max_pages=4)  # até 200 pedidos recentes
+    with _CACHE_LOCK:
+        now = time.time()
+        if (
+            not force_refresh
+            and (now - _CACHE["fetched_at"]) < _CACHE_TTL_SECONDS
+            and _CACHE["pedidos"]
+            and _CACHE.get("clients_cache")
+        ):
+            return _CACHE
 
-        _CACHE["fetched_at"] = now
-        _CACHE["representantes"] = reps
-        _CACHE["vendedores"] = vends
-        _CACHE["pedidos"] = pedidos
+        client = NomusClient()
+        try:
+            reps = client.get_representantes()
+            vends = client.get_vendedores()
+            pedidos = client.get_all_pedidos(max_pages=4)  # até 200 pedidos recentes
 
-        # Cache de clientes em lote para enriquecimento de pedidos na triangulação
-        clients_just_loaded = False
-        if not _CACHE.get("clients_cache"):
-            clients_list = []
-            for p in range(1, 5):
-                batch = client.get_clientes(p)
-                if not batch:
-                    break
-                clients_list.extend(batch)
-                if len(batch) < 50:
-                    break
-            _CACHE["clients_cache"] = {c["id"]: c for c in clients_list if isinstance(c, dict) and "id" in c}
-            clients_just_loaded = True
+            # Cache de clientes em lote para enriquecimento de pedidos na triangulação
+            clients_just_loaded = False
+            clients_cache: dict[int, dict[str, Any]] = dict(_CACHE.get("clients_cache") or {})
+            if not clients_cache:
+                clients_list: list[dict[str, Any]] = []
+                for p in range(1, 5):
+                    try:
+                        batch = client.get_clientes(p)
+                    except NomusError as exc:
+                        if exc.status_code == 429:
+                            logger.warning(
+                                "Nomus 429 ao buscar clientes pagina %d; mantendo cache parcial (%d clientes).",
+                                p,
+                                len(clients_list),
+                            )
+                            break
+                        raise
+                    if not batch:
+                        break
+                    clients_list.extend(batch)
+                    if len(batch) < 50:
+                        break
+                clients_cache = {c["id"]: c for c in clients_list if isinstance(c, dict) and "id" in c}
+                clients_just_loaded = bool(clients_cache)
 
-        products_cache: dict[int, str] = _CACHE.get("products_cache") or {}
-        reps_map = {r.get("id"): r.get("nome") for r in reps if isinstance(r, dict) and r.get("id")}
-        for v in vends:
-            if isinstance(v, dict) and v.get("id") and v.get("id") not in reps_map:
-                reps_map[v["id"]] = v.get("nome")
+            _CACHE["representantes"] = reps
+            _CACHE["vendedores"] = vends
+            _CACHE["pedidos"] = pedidos
+            if clients_cache:
+                _CACHE["clients_cache"] = clients_cache
+                _CACHE["fetched_at"] = now
+            else:
+                # Se clients_cache falhou por 429, agenda nova tentativa rápida em 20s
+                _CACHE["fetched_at"] = max(0.0, now - _CACHE_TTL_SECONDS + 20.0)
 
-        # Prioriza os produtos de maior quantidade e faturamento da linha Loupes (excluindo Safety)
-        # para não estourar o rate limit (429) da API do Nomus (~25-30 req/janela).
-        pid_counts: Counter[int] = Counter()
-        pid_revenue: Counter[int] = Counter()
-        for p in pedidos:
-            vid = p.get("idPessoaVendedor")
-            if is_safety_representative(vid, reps_map.get(vid, "")):
-                continue
-            for it in p.get("itensPedido") or []:
-                raw_pid = it.get("idProduto")
-                if not raw_pid or (it.get("observacoes") or "").strip():
+            products_cache: dict[int, str] = _CACHE.get("products_cache") or {}
+            reps_map = {r.get("id"): r.get("nome") for r in reps if isinstance(r, dict) and r.get("id")}
+            for v in vends:
+                if isinstance(v, dict) and v.get("id") and v.get("id") not in reps_map:
+                    reps_map[v["id"]] = v.get("nome")
+
+            # Prioriza os produtos de maior quantidade e faturamento da linha Loupes (excluindo Safety)
+            # para não estourar o rate limit (429) da API do Nomus (~25-30 req/janela).
+            pid_counts: Counter[int] = Counter()
+            pid_revenue: Counter[int] = Counter()
+            for p in pedidos:
+                vid = p.get("idPessoaVendedor")
+                if is_safety_representative(vid, reps_map.get(vid, "")):
                     continue
-                pid = int(raw_pid)
-                if pid in products_cache:
+                for it in p.get("itensPedido") or []:
+                    raw_pid = it.get("idProduto")
+                    if not raw_pid or (it.get("observacoes") or "").strip():
+                        continue
+                    pid = int(raw_pid)
+                    if pid in products_cache:
+                        continue
+                    qty = float(it.get("quantidade") or 1)
+                    pid_counts[pid] += max(int(qty), 1)
+                    pid_revenue[pid] += parse_ptbr_float(it.get("valorUnitario")) * qty
+
+            prioritized_pids: list[int] = []
+            seen_pids: set[int] = set()
+            for pid, _ in pid_counts.most_common(10) + pid_revenue.most_common(15):
+                if pid not in seen_pids:
+                    seen_pids.add(pid)
+                    prioritized_pids.append(pid)
+
+            batch_limit = 10 if clients_just_loaded else 16
+            for pid in prioritized_pids[:batch_limit]:
+                try:
+                    prod = client.get_produto(pid)
+                    label = (prod.get("descricao") or "").strip() or (prod.get("nome") or "").strip()
+                    if label:
+                        products_cache[pid] = label
+                except NomusError as exc:
+                    if exc.status_code == 429:
+                        logger.warning("Nomus 429 ao buscar produto #%s; mantendo cache parcial (%d itens).", pid, len(products_cache))
+                        break
                     continue
-                qty = float(it.get("quantidade") or 1)
-                pid_counts[pid] += max(int(qty), 1)
-                pid_revenue[pid] += parse_ptbr_float(it.get("valorUnitario")) * qty
+                except Exception:
+                    continue
+            _CACHE["products_cache"] = products_cache
+        except Exception as exc:
+            logger.warning("Falha ao atualizar dados do Nomus ERP: %s", exc)
+            if not _CACHE["pedidos"]:
+                # Se nunca houve leitura e a rede falhar, retorna vazio com segurança
+                return {
+                    "fetched_at": now,
+                    "representantes": [],
+                    "vendedores": [],
+                    "pedidos": [],
+                    "clients_cache": {},
+                    "products_cache": {},
+                }
 
-        prioritized_pids: list[int] = []
-        seen_pids: set[int] = set()
-        for pid, _ in pid_counts.most_common(10) + pid_revenue.most_common(15):
-            if pid not in seen_pids:
-                seen_pids.add(pid)
-                prioritized_pids.append(pid)
-
-        batch_limit = 10 if clients_just_loaded else 16
-        for pid in prioritized_pids[:batch_limit]:
-            try:
-                prod = client.get_produto(pid)
-                label = (prod.get("descricao") or "").strip() or (prod.get("nome") or "").strip()
-                if label:
-                    products_cache[pid] = label
-            except NomusError as exc:
-                if exc.status_code == 429:
-                    logger.warning("Nomus 429 ao buscar produto #%s; mantendo cache parcial (%d itens).", pid, len(products_cache))
-                    break
-                continue
-            except Exception:
-                continue
-        _CACHE["products_cache"] = products_cache
-    except Exception as exc:
-        logger.warning("Falha ao atualizar dados do Nomus ERP: %s", exc)
-        if not _CACHE["pedidos"]:
-            # Se nunca houve leitura e a rede falhar, retorna vazio com segurança
-            return {
-                "fetched_at": now,
-                "representantes": [],
-                "vendedores": [],
-                "pedidos": [],
-                "clients_cache": {},
-                "products_cache": {},
-            }
-
-    return _CACHE
+        return _CACHE
 
 
 def get_nomus_status() -> dict[str, Any]:
