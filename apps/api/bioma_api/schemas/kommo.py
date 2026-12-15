@@ -29,6 +29,8 @@ class KommoDashboardTotals(BaseModel):
     without_rep: int = 0
     excluded_internal: int = 0
     avg_cycle_days: float | None = None
+    post_sale_contacts: int = 0
+    commercial_leads: int = 0
 
 
 class KommoUfCount(BaseModel):
@@ -311,6 +313,33 @@ class SearchConsoleSummary(BaseModel):
     top_pages: list[GscPageItem] = []
 
 
+class AdsGeoBreakdownItem(BaseModel):
+    uf: str
+    label: str
+    spend: float = 0.0
+    google_spend: float = 0.0
+    meta_spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    leads: int = 0
+    cpl: float | None = None
+
+
+class AdsDemographicBucket(BaseModel):
+    key: str
+    label: str
+    spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    leads: int = 0
+    share: float = 0.0
+
+
+class AdsDemographicsSummary(BaseModel):
+    by_gender: list[AdsDemographicBucket] = []
+    by_age: list[AdsDemographicBucket] = []
+
+
 class MediaAnalyticsSummary(BaseModel):
     sources: list[MediaSourceStatus] = []
     google_ads: MediaChannelTotals = Field(default_factory=MediaChannelTotals)
@@ -322,6 +351,8 @@ class MediaAnalyticsSummary(BaseModel):
     total_leads: int = 0
     campaigns: list[MediaCampaignItem] = []
     creatives: list[MediaCreativeItem] = []
+    geo_breakdown: list[AdsGeoBreakdownItem] = []
+    demographics: AdsDemographicsSummary = Field(default_factory=AdsDemographicsSummary)
     instagram: InstagramOrganicSummary = Field(default_factory=InstagramOrganicSummary)
     ga4: Ga4Summary | None = None
     search_console: SearchConsoleSummary | None = None

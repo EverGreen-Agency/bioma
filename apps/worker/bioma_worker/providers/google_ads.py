@@ -3,6 +3,7 @@ from typing import Any
 from uuid import UUID
 
 import logging
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
@@ -178,7 +179,277 @@ def sync(
         conversions,
     )
     _sync_ad_creatives(conn, client, endpoint, headers, client_id, date_from, date_to)
+    _sync_audience_breakdowns(conn, client, endpoint, headers, client_id, date_to)
     return total
+
+
+_GOOGLE_BR_STATE_BY_NAME: dict[str, tuple[str, str]] = {
+    "acre": ("AC", "Acre"),
+    "alagoas": ("AL", "Alagoas"),
+    "amapa": ("AP", "Amapá"),
+    "amazonas": ("AM", "Amazonas"),
+    "bahia": ("BA", "Bahia"),
+    "ceara": ("CE", "Ceará"),
+    "distrito federal": ("DF", "Distrito Federal"),
+    "federal district": ("DF", "Distrito Federal"),
+    "espirito santo": ("ES", "Espírito Santo"),
+    "goias": ("GO", "Goiás"),
+    "maranhao": ("MA", "Maranhão"),
+    "mato grosso": ("MT", "Mato Grosso"),
+    "mato grosso do sul": ("MS", "Mato Grosso do Sul"),
+    "minas gerais": ("MG", "Minas Gerais"),
+    "para": ("PA", "Pará"),
+    "paraiba": ("PB", "Paraíba"),
+    "parana": ("PR", "Paraná"),
+    "pernambuco": ("PE", "Pernambuco"),
+    "piaui": ("PI", "Piauí"),
+    "rio de janeiro": ("RJ", "Rio de Janeiro"),
+    "rio grande do norte": ("RN", "Rio Grande do Norte"),
+    "rio grande do sul": ("RS", "Rio Grande do Sul"),
+    "rondonia": ("RO", "Rondônia"),
+    "roraima": ("RR", "Roraima"),
+    "santa catarina": ("SC", "Santa Catarina"),
+    "sao paulo": ("SP", "São Paulo"),
+    "sergipe": ("SE", "Sergipe"),
+    "tocantins": ("TO", "Tocantins"),
+}
+
+_GOOGLE_AGE_MAP: dict[str, tuple[str, str]] = {
+    "AGE_RANGE_18_24": ("18-24", "18-24 anos"),
+    "AGE_RANGE_25_34": ("25-34", "25-34 anos"),
+    "AGE_RANGE_35_44": ("35-44", "35-44 anos"),
+    "AGE_RANGE_45_54": ("45-54", "45-54 anos"),
+    "AGE_RANGE_55_64": ("55-64", "55-64 anos"),
+    "AGE_RANGE_65_UP": ("65+", "65+ anos"),
+    "AGE_RANGE_UNDETERMINED": ("unknown", "Não informado"),
+}
+
+_GOOGLE_GENDER_MAP: dict[str, tuple[str, str]] = {
+    "FEMALE": ("female", "Feminino"),
+    "MALE": ("male", "Masculino"),
+    "UNDETERMINED": ("unknown", "Não informado"),
+}
+
+
+def _plain_google_text(text: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch)
+    ).strip()
+
+
+def _resolve_google_br_state(name: str | None) -> tuple[str, str] | None:
+    if not name:
+        return None
+    norm = _plain_google_text(name)
+    if norm.startswith("state of "):
+        norm = norm[9:].strip()
+    if norm in _GOOGLE_BR_STATE_BY_NAME:
+        return _GOOGLE_BR_STATE_BY_NAME[norm]
+    for state_name, pair in _GOOGLE_BR_STATE_BY_NAME.items():
+        if norm.startswith(f"{state_name},") or f", {state_name}" in norm:
+            return pair
+    return None
+
+
+def _sync_audience_breakdowns(
+    conn,
+    client: GoogleApiClient,
+    endpoint: str,
+    headers: dict[str, str],
+    client_id: UUID,
+    date_to: date,
+) -> None:
+    """Sincroniza desempenho por estado (UF) e demografia (idade/gênero) do Google Ads para 30d e 90d."""
+    workspace_id = resolve_workspace_id(conn, client_id)
+    rows_to_upsert: list[dict[str, Any]] = []
+
+    for window_days in (30, 90):
+        since = date_to - timedelta(days=window_days)
+        start_s = since.isoformat()
+        end_s = date_to.isoformat()
+
+        # 1. Região (estado) via user_location_view + lookup de geo_target_constant
+        try:
+            geo_rows = _search(
+                client,
+                endpoint,
+                headers,
+                f"""
+                SELECT segments.geo_target_region,
+                       metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
+                FROM geographic_view
+                WHERE segments.date BETWEEN '{start_s}' AND '{end_s}'
+                """,
+            )
+            region_resources = sorted(
+                {
+                    str((r.get("segments") or {}).get("geoTargetRegion") or "").strip()
+                    for r in geo_rows
+                    if (r.get("segments") or {}).get("geoTargetRegion")
+                }
+            )
+            geo_names: dict[str, str] = {}
+            if region_resources:
+                quoted = ", ".join(f"'{res}'" for res in region_resources[:60])
+                const_rows = _search(
+                    client,
+                    endpoint,
+                    headers,
+                    f"""
+                    SELECT geo_target_constant.resource_name, geo_target_constant.name,
+                           geo_target_constant.canonical_name
+                    FROM geo_target_constant
+                    WHERE geo_target_constant.resource_name IN ({quoted})
+                    """,
+                )
+                for cr in const_rows:
+                    gtc = cr.get("geoTargetConstant") or {}
+                    res_name = str(gtc.get("resourceName") or "")
+                    geo_names[res_name] = str(gtc.get("name") or gtc.get("canonicalName") or "")
+
+            by_uf: dict[str, dict[str, Any]] = {}
+            for r in geo_rows:
+                res_name = str((r.get("segments") or {}).get("geoTargetRegion") or "").strip()
+                resolved = _resolve_google_br_state(geo_names.get(res_name))
+                if not resolved:
+                    continue
+                uf, label = resolved
+                m = r.get("metrics") or {}
+                conv = int(round(_number(m.get("conversions"), float, 0.0)))
+                bucket = by_uf.setdefault(
+                    uf,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "google_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "region",
+                        "dimension_key": uf,
+                        "dimension_label": label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                bucket["impressions"] += _number(m.get("impressions"), int, 0)
+                bucket["clicks"] += _number(m.get("clicks"), int, 0)
+                bucket["spend_cents"] += round(_number(m.get("costMicros"), int, 0) / 10_000)
+                bucket["conversions"] += conv
+                bucket["leads"] += conv
+            rows_to_upsert.extend(by_uf.values())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao sincronizar breakdown regional Google Ads (%dd): %s", window_days, exc)
+
+        # 2. Faixa etária (age_range_view)
+        try:
+            age_rows = _search(
+                client,
+                endpoint,
+                headers,
+                f"""
+                SELECT ad_group_criterion.age_range.type,
+                       metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
+                FROM age_range_view
+                WHERE segments.date BETWEEN '{start_s}' AND '{end_s}'
+                """,
+            )
+            by_age: dict[str, dict[str, Any]] = {}
+            for r in age_rows:
+                raw_type = str(((r.get("adGroupCriterion") or {}).get("ageRange") or {}).get("type") or "")
+                a_key, a_label = _GOOGLE_AGE_MAP.get(raw_type, ("unknown", "Não informado"))
+                m = r.get("metrics") or {}
+                conv = int(round(_number(m.get("conversions"), float, 0.0)))
+                bucket = by_age.setdefault(
+                    a_key,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "google_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "age",
+                        "dimension_key": a_key,
+                        "dimension_label": a_label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                bucket["impressions"] += _number(m.get("impressions"), int, 0)
+                bucket["clicks"] += _number(m.get("clicks"), int, 0)
+                bucket["spend_cents"] += round(_number(m.get("costMicros"), int, 0) / 10_000)
+                bucket["conversions"] += conv
+                bucket["leads"] += conv
+            rows_to_upsert.extend(by_age.values())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao sincronizar faixa etária Google Ads (%dd): %s", window_days, exc)
+
+        # 3. Gênero (gender_view)
+        try:
+            gender_rows = _search(
+                client,
+                endpoint,
+                headers,
+                f"""
+                SELECT ad_group_criterion.gender.type,
+                       metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions
+                FROM gender_view
+                WHERE segments.date BETWEEN '{start_s}' AND '{end_s}'
+                """,
+            )
+            by_gender: dict[str, dict[str, Any]] = {}
+            for r in gender_rows:
+                raw_type = str(((r.get("adGroupCriterion") or {}).get("gender") or {}).get("type") or "")
+                g_key, g_label = _GOOGLE_GENDER_MAP.get(raw_type, ("unknown", "Não informado"))
+                m = r.get("metrics") or {}
+                conv = int(round(_number(m.get("conversions"), float, 0.0)))
+                bucket = by_gender.setdefault(
+                    g_key,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "google_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "gender",
+                        "dimension_key": g_key,
+                        "dimension_label": g_label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                bucket["impressions"] += _number(m.get("impressions"), int, 0)
+                bucket["clicks"] += _number(m.get("clicks"), int, 0)
+                bucket["spend_cents"] += round(_number(m.get("costMicros"), int, 0) / 10_000)
+                bucket["conversions"] += conv
+                bucket["leads"] += conv
+            rows_to_upsert.extend(by_gender.values())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao sincronizar gênero Google Ads (%dd): %s", window_days, exc)
+
+    if rows_to_upsert:
+        upsert_rows(
+            conn,
+            "workspace_ads_audience_breakdowns",
+            (
+                "workspace_id", "client_id", "platform", "window_days", "breakdown_type",
+                "dimension_key", "dimension_label", "impressions", "clicks", "spend_cents",
+                "conversions", "leads", "date_from", "date_to",
+            ),
+            ("workspace_id", "platform", "window_days", "breakdown_type", "dimension_key"),
+            rows_to_upsert,
+        )
 
 
 def _google_creative_format(ad_type: str | None) -> str:
