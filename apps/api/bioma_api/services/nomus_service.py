@@ -606,6 +606,7 @@ def compute_nomus_analytics(
     exclude_safety: bool = True,
     extra_contacts: list[dict[str, str]] | None = None,
     segment: str = "todos",
+    since_ts: float | None = None,
 ) -> dict[str, Any]:
     """Calcula faturamento, pedidos e triangulação com o Kommo CRM.
 
@@ -622,12 +623,12 @@ def compute_nomus_analytics(
             reps_map[v["id"]] = v.get("nome")
 
     now = time.time()
-    cutoff_ts = (now - days * 86400) if days > 0 else 0.0
-    previous_cutoff = (cutoff_ts - days * 86400) if days > 0 else 0.0
+    cutoff_ts = since_ts if since_ts is not None else ((now - days * 86400) if days > 0 else 0.0)
+    previous_cutoff = (cutoff_ts - days * 86400) if (since_ts is None and days > 0) else 0.0
 
     filtered_pedidos = []
-    previous_faturamento_total: float | None = 0.0 if days > 0 else None
-    previous_pedidos_count: int | None = 0 if days > 0 else None
+    previous_faturamento_total: float | None = 0.0 if (since_ts is None and days > 0) else None
+    previous_pedidos_count: int | None = 0 if (since_ts is None and days > 0) else None
 
     for p in pedidos:
         if exclude_safety:
@@ -639,7 +640,7 @@ def compute_nomus_analytics(
         # Usa data de emissão ou data de criação
         emissao_ts = _parse_nomus_timestamp(p.get("dataEmissao")) or _parse_nomus_timestamp(p.get("dataCriacao"))
         if emissao_ts is not None and emissao_ts < cutoff_ts:
-            if days > 0 and emissao_ts >= previous_cutoff and segment == "todos":
+            if since_ts is None and days > 0 and emissao_ts >= previous_cutoff and segment == "todos":
                 previous_faturamento_total = (previous_faturamento_total or 0.0) + parse_ptbr_float(p.get("valorTotal"))
                 previous_pedidos_count = (previous_pedidos_count or 0) + 1
             continue

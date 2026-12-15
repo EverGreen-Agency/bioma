@@ -67,6 +67,8 @@ class KommoTimelineBucket(BaseModel):
     label: str
     range_label: str
     leads: int
+    start_ts: int | None = None
+    end_ts: int | None = None
     orders: int = 0
     revenue: float = 0.0
     conciliated_revenue: float = 0.0
@@ -74,6 +76,46 @@ class KommoTimelineBucket(BaseModel):
     spend: float = 0.0
     google_spend: float = 0.0
     meta_spend: float = 0.0
+
+
+class MonthlyEvolutionBucket(BaseModel):
+    key: str
+    label: str
+    short_label: str
+    days_count: int = 0
+    is_partial: bool = False
+    spend: float = 0.0
+    google_spend: float = 0.0
+    meta_spend: float = 0.0
+    impressions: int = 0
+    clicks: int = 0
+    ads_leads: int = 0
+    cpl: float | None = None
+    crm_contacts: int = 0
+    crm_commercial_leads: int = 0
+    crm_post_sale: int = 0
+    nomus_orders: int = 0
+    nomus_revenue: float = 0.0
+    conciliated_orders: int = 0
+    note: str | None = None
+
+
+class WeeklyMediaTimelineBucket(BaseModel):
+    key: str
+    label: str
+    range_label: str
+    is_eg_operation: bool = True
+    is_eg_start_week: bool = False
+    spend: float = 0.0
+    google_spend: float = 0.0
+    meta_spend: float = 0.0
+    clicks: int = 0
+    impressions: int = 0
+    ads_leads: int = 0
+    cpl: float | None = None
+    crm_commercial_leads: int = 0
+    nomus_orders: int = 0
+    nomus_revenue: float = 0.0
 
 
 class KommoDimension(BaseModel):
@@ -446,10 +488,14 @@ class SiteClaritySummary(BaseModel):
 
 class KommoDashboard(BaseModel):
     period_days: int
+    since_date: str | None = None
+    eg_milestone_date: str = "2026-09-28"
     segment: str = "todos"
     totals: KommoDashboardTotals
     pipelines: list[KommoPipelineSummary]
     timeline: list[KommoTimelineBucket]
+    monthly_evolution: list[MonthlyEvolutionBucket] = []
+    media_weekly_timeline: list[WeeklyMediaTimelineBucket] = []
     dimensions: list[KommoDimension]
     quality: list[KommoFieldQuality]
     loss_reasons: list[KommoRankedItem]

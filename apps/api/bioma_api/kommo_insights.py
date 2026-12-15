@@ -219,6 +219,33 @@ def compact_pipelines(pipelines: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+_POST_SALE_TOKENS = ("pos-venda", "pos venda", "reparo", "manutencao", "garantia", "pecas", "acessorio")
+_POST_SALE_STAGE_TOKENS = ("pos-venda", "pos venda", "posvenda", "manutencao", "reparo")
+
+
+def extract_post_sale_stage_ids(pipelines: list[dict[str, Any]]) -> set[int]:
+    """Identifica IDs de etapas que representam pós-venda/manutenção/reparo."""
+    ids: set[int] = set()
+    for pipeline in pipelines:
+        statuses = pipeline.get("statuses") or pipeline.get("stages") or []
+        for st in statuses:
+            if st.get("id") is not None and any(tok in normalize(st.get("name")) for tok in _POST_SALE_STAGE_TOKENS):
+                ids.add(int(st["id"]))
+    return ids
+
+
+def is_post_sale_lead(lead: dict[str, Any], post_sale_stage_ids: set[int]) -> bool:
+    """Retorna True se o contato pertence a pós-venda, reparo ou manutenção."""
+    if lead.get("status_id") in post_sale_stage_ids:
+        return True
+    dims = lead.get("dims") or {}
+    atendimento_vals = [normalize(v) for v in (dims.get("tipo_atendimento") or [])]
+    if any(any(tok in val for tok in _POST_SALE_TOKENS) for val in atendimento_vals):
+        return True
+    solicitacao_vals = [normalize(v) for v in (dims.get("solicitacao") or [])]
+    return any(any(tok in val for tok in ("pos-venda", "pos venda", "reparo", "manutencao", "garantia")) for val in solicitacao_vals)
+
+
 def _stage_kind(status_id: Any) -> str:
     if status_id == WON_STATUS_ID:
         return "won"
@@ -268,16 +295,23 @@ def build_dashboard(
     now_ts: float,
     extra_contacts: list[dict[str, str]] | None = None,
     segment: str = "todos",
+    since_ts: float | None = None,
 ) -> dict[str, Any]:
-    """Monta o painel para os leads criados nos últimos `days` dias (0 = todo o histórico)."""
+    """Monta o painel para os leads criados nos últimos `days` dias (ou desde `since_ts`)."""
     all_external = [lead for lead in leads if not is_internal_lead(lead, extra_contacts=extra_contacts)]
     excluded_internal_count = len(leads) - len(all_external)
     external_leads = [lead for lead in all_external if _lead_matches_segment(lead, segment)]
-    window_start = now_ts - days * 86400 if days > 0 else 0
-    previous_start = window_start - days * 86400 if days > 0 else 0
+    if since_ts is not None:
+        window_start = since_ts
+        previous_start = 0.0
+    else:
+        window_start = now_ts - days * 86400 if days > 0 else 0
+        previous_start = window_start - days * 86400 if days > 0 else 0
     scoped = [lead for lead in external_leads if lead["created_at"] >= window_start]
     previous = (
-        [lead for lead in external_leads if previous_start <= lead["created_at"] < window_start] if days > 0 else []
+        [lead for lead in external_leads if previous_start <= lead["created_at"] < window_start]
+        if since_ts is None and days > 0
+        else []
     )
     total = len(scoped)
 
@@ -292,12 +326,7 @@ def build_dashboard(
         for status in pipeline["statuses"]
         if "visita" in normalize(status.get("name"))
     }
-    post_sale_stage_ids = {
-        status["id"]
-        for pipeline in pipelines
-        for status in pipeline["statuses"]
-        if any(tok in normalize(status.get("name")) for tok in ("pos-venda", "pos venda", "posvenda", "manutencao", "reparo"))
-    }
+    post_sale_stage_ids = extract_post_sale_stage_ids(pipelines)
     pipeline_rows = []
     for pipeline in pipelines:
         stages = [
@@ -319,7 +348,7 @@ def build_dashboard(
     # Linha do tempo em intervalos iguais, do início do recorte até agora.
     timeline: list[dict[str, Any]] = []
     if scoped:
-        start = window_start if days > 0 else min(lead["created_at"] for lead in scoped)
+        start = window_start if (since_ts is not None or days > 0) else min(lead["created_at"] for lead in scoped)
         span = max(now_ts - start, 86400.0)
         size = span / _TIMELINE_BUCKETS
         counts = [0] * _TIMELINE_BUCKETS
@@ -331,6 +360,8 @@ def build_dashboard(
                 "label": _day_label(start + i * size),
                 "range_label": f"{_day_label(start + i * size)} a {_day_label(start + (i + 1) * size - 1)}",
                 "leads": counts[i],
+                "start_ts": int(start + i * size),
+                "end_ts": int(start + (i + 1) * size),
             }
             for i in range(_TIMELINE_BUCKETS)
         ]
@@ -350,7 +381,6 @@ def build_dashboard(
 
     # Reunião 11/12: separa demanda de Venda Nova (sem distorção de reparo/pós-venda em fotóforos)
     # e classifica entrada de contatos em horário comercial vs. fora do expediente (BRT UTC-3).
-    post_sale_tokens = ("pos-venda", "pos venda", "reparo", "manutencao", "garantia", "pecas", "acessorio")
     brt_tz = timezone(timedelta(hours=-3))
     new_sale_product_counter: Counter = Counter()
     new_sale_product_filled = 0
@@ -359,14 +389,7 @@ def build_dashboard(
     post_sale_contacts_count = 0
 
     for lead in scoped:
-        atendimento_vals = [normalize(v) for v in (lead["dims"].get("tipo_atendimento") or [])]
-        solicitacao_vals = [normalize(v) for v in (lead["dims"].get("solicitacao") or [])]
-        is_post_sale = (
-            lead["status_id"] in post_sale_stage_ids
-            or any(any(tok in val for tok in post_sale_tokens) for val in atendimento_vals)
-            or any(any(tok in val for tok in ("pos-venda", "pos venda", "reparo", "manutencao", "garantia")) for val in solicitacao_vals)
-        )
-        if is_post_sale:
+        if is_post_sale_lead(lead, post_sale_stage_ids):
             post_sale_contacts_count += 1
         else:
             prod_vals = [
@@ -460,7 +483,7 @@ def build_dashboard(
         "totals": {
             "leads_all_time": len(external_leads),
             "leads": total,
-            "leads_previous": len(previous) if days > 0 else None,
+            "leads_previous": len(previous) if (since_ts is None and days > 0) else None,
             "open": total - len(won) - len(lost),
             "won": len(won),
             "lost": len(lost),

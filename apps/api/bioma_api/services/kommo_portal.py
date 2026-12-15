@@ -255,15 +255,27 @@ def _apply_portal_settings_to_dashboard(
         dashboard["insights"] = merged[:4]
 
 
-def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_settings: bool = True) -> dict:
+def public_dashboard(
+    slug: str,
+    days: int,
+    segment: str = "todos",
+    *,
+    apply_settings: bool = True,
+    since_date: date | None = None,
+) -> dict:
     days = kommo_crm._validate_days(days)
     segment = _validate_segment(segment)
+    since_ts = (
+        datetime(since_date.year, since_date.month, since_date.day, 0, 0, tzinfo=_BRT_TZ).timestamp()
+        if since_date is not None
+        else None
+    )
     with connect() as conn:
         org = _organization(conn, slug)
         config = kommo_repo.get_config_public(conn, org["id"])
         snapshot = kommo_repo.get_crm_snapshot(conn, org["id"])
         extra_contacts = _custom_internal_contacts_for_org(conn, org["id"])
-        media_data = _build_portal_media_analytics(conn, org["id"], days)
+        media_data = _build_portal_media_analytics(conn, org["id"], days, since_date=since_date)
         portal_settings = kommo_repo.get_portal_settings(conn, org["id"]) if apply_settings else None
         attribution_model, touch_map = "first_touch", {}
         try:
@@ -281,6 +293,7 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
         days,
         extra_contacts=extra_contacts,
         segment=segment,
+        since_ts=since_ts,
     )
     if response.get("dashboard"):
         nomus_data: dict[str, Any] | None = None
@@ -294,12 +307,14 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
             # Toque escolhido pelo modelo de atribuição (primeiro ou último anúncio do lead).
             lead["attr_touch"] = touch_map.get(int(lead["id"])) if lead.get("id") is not None else None
         response["dashboard"]["attribution_model"] = attribution_model
+        response["dashboard"]["since_date"] = since_date.isoformat() if since_date is not None else None
+        response["dashboard"]["eg_milestone_date"] = EG_MILESTONE_DATE.isoformat()
         if slug == "univet":
             try:
                 from bioma_api.services import nomus_service
 
                 nomus_data = nomus_service.compute_nomus_analytics(
-                    days, external_leads, extra_contacts=extra_contacts, segment=segment
+                    days, external_leads, extra_contacts=extra_contacts, segment=segment, since_ts=since_ts
                 )
                 response["dashboard"]["nomus"] = nomus_data
             except Exception as exc:
@@ -311,6 +326,8 @@ def public_dashboard(slug: str, days: int, segment: str = "todos", *, apply_sett
             segment=segment,
             nomus_data=nomus_data,
             media_data=media_data,
+            since_date=since_date,
+            since_ts=since_ts,
         )
         try:
             from bioma_api.services import clarity_site
@@ -546,6 +563,226 @@ def _build_executive_insights(
     return insights[:4]
 
 
+EG_MILESTONE_DATE = date(2026, 9, 28)
+_BRT_TZ = timezone(timedelta(hours=-3))
+_MONTH_PT_FULL = {
+    1: "Janeiro",
+    2: "Fevereiro",
+    3: "Março",
+    4: "Abril",
+    5: "Maio",
+    6: "Junho",
+    7: "Julho",
+    8: "Agosto",
+    9: "Setembro",
+    10: "Outubro",
+    11: "Novembro",
+    12: "Dezembro",
+}
+_MONTH_PT_SHORT = {
+    1: "Jan",
+    2: "Fev",
+    3: "Mar",
+    4: "Abr",
+    5: "Mai",
+    6: "Jun",
+    7: "Jul",
+    8: "Ago",
+    9: "Set",
+    10: "Out",
+    11: "Nov",
+    12: "Dez",
+}
+
+
+def _month_end_date(year: int, month: int) -> date:
+    if month == 12:
+        return date(year, 12, 31)
+    return date(year, month + 1, 1) - timedelta(days=1)
+
+
+def _next_month_ym(year: int, month: int) -> tuple[int, int]:
+    return (year + 1, 1) if month == 12 else (year, month + 1)
+
+
+def _day_bucket_ts(d: date) -> float:
+    return datetime(d.year, d.month, d.day, 0, 0, tzinfo=_BRT_TZ).timestamp()
+
+
+def _build_monthly_and_weekly_series(
+    external_leads: list[dict[str, Any]],
+    post_sale_stage_ids: set[int],
+    order_points: list[dict[str, Any]],
+    daily_media_all: list[dict[str, Any]],
+    *,
+    since_date: date | None,
+    now_ts: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Constrói visão mensal calendário (desde 28/09 ou `since_date`) e semanal com marco de entrada EG."""
+    today_brt = datetime.fromtimestamp(now_ts, tz=_BRT_TZ).date()
+    eff_start = since_date if since_date is not None else EG_MILESTONE_DATE
+    if eff_start > today_brt:
+        eff_start = today_brt
+
+    # --- Blocos mensais calendário ---
+    month_windows: list[tuple[date, date, str, str, str | None]] = []
+    cur_start = eff_start
+    while cur_start <= today_brt:
+        m_end = _month_end_date(cur_start.year, cur_start.month)
+        # Se a janela começa nos últimos dias de um mês (ex.: 28–30/09 = 3 dias), agrupa com o mês seguinte
+        if (m_end - cur_start).days + 1 <= 5 and m_end < today_brt:
+            ny, nm = _next_month_ym(cur_start.year, cur_start.month)
+            next_end = min(today_brt, _month_end_date(ny, nm))
+            label = f"{_MONTH_PT_SHORT[cur_start.month]}/{_MONTH_PT_SHORT[nm]} ({cur_start.strftime('%d/%m')}–{next_end.strftime('%d/%m')})"
+            short_label = f"{_MONTH_PT_SHORT[cur_start.month]}/{_MONTH_PT_SHORT[nm]}"
+            note = "Início operação EG (28/09) · ERP desde 12/10 · CRM em 16/10"
+            month_windows.append((cur_start, next_end, label, short_label, note))
+            cur_start = next_end + timedelta(days=1)
+            continue
+
+        b_end = min(today_brt, m_end)
+        is_partial = b_end < m_end
+        if is_partial:
+            label = f"{_MONTH_PT_FULL[cur_start.month]} ({cur_start.strftime('%d/%m')}–{b_end.strftime('%d/%m')})"
+            short_label = f"{_MONTH_PT_SHORT[cur_start.month]} (parc.)"
+            note = f"Parcial de {(b_end - cur_start).days + 1} dias · ritmo diário acelerado"
+        else:
+            label = _MONTH_PT_FULL[cur_start.month]
+            short_label = _MONTH_PT_SHORT[cur_start.month]
+            note = "1º mês cheio · pico de pedidos no ERP" if (cur_start.year, cur_start.month) == (2026, 11) else None
+        month_windows.append((cur_start, b_end, label, short_label, note))
+        cur_start = b_end + timedelta(days=1)
+
+    media_by_date: dict[date, dict[str, Any]] = {row["date"]: row for row in daily_media_all if row.get("date")}
+    monthly_rows: list[dict[str, Any]] = []
+    for b_start, b_end, label, short_label, note in month_windows:
+        start_t = _day_bucket_ts(b_start)
+        end_t = _day_bucket_ts(b_end + timedelta(days=1))
+        g_sp = m_sp = g_conv_f = 0.0
+        imp = clk = m_ld = 0
+        d_iter = b_start
+        while d_iter <= b_end:
+            dm = media_by_date.get(d_iter)
+            if dm:
+                g_sp += float(dm.get("google_spend") or 0.0)
+                m_sp += float(dm.get("meta_spend") or 0.0)
+                imp += int(dm.get("impressions") or 0)
+                clk += int(dm.get("clicks") or 0)
+                g_conv_f += float(dm.get("google_conv") or 0.0)
+                m_ld += int(dm.get("meta_leads") or 0)
+            d_iter += timedelta(days=1)
+
+        spend = round(g_sp + m_sp, 2)
+        ads_leads = int(round(g_conv_f)) + m_ld
+
+        crm_contacts = crm_post = crm_comm = 0
+        for lead in external_leads:
+            ts = lead.get("created_at") or 0
+            if start_t <= ts < end_t:
+                crm_contacts += 1
+                if kommo_insights.is_post_sale_lead(lead, post_sale_stage_ids):
+                    crm_post += 1
+                else:
+                    crm_comm += 1
+
+        nomus_orders = conc_orders = 0
+        nomus_rev = 0.0
+        for pt in order_points:
+            ts = pt.get("ts")
+            if ts is not None and start_t <= ts < end_t:
+                nomus_orders += 1
+                nomus_rev += float(pt.get("valor") or 0.0)
+                if pt.get("conciliated"):
+                    conc_orders += 1
+
+        days_cnt = (b_end - b_start).days + 1
+        monthly_rows.append(
+            {
+                "key": f"{b_start.isoformat()}_{b_end.isoformat()}",
+                "label": label,
+                "short_label": short_label,
+                "days_count": days_cnt,
+                "is_partial": b_end < _month_end_date(b_start.year, b_start.month),
+                "spend": spend,
+                "google_spend": round(g_sp, 2),
+                "meta_spend": round(m_sp, 2),
+                "impressions": imp,
+                "clicks": clk,
+                "ads_leads": ads_leads,
+                "cpl": round(spend / ads_leads, 2) if ads_leads > 0 and spend > 0 else None,
+                "crm_contacts": crm_contacts,
+                "crm_commercial_leads": crm_comm,
+                "crm_post_sale": crm_post,
+                "nomus_orders": nomus_orders,
+                "nomus_revenue": round(nomus_rev, 2),
+                "conciliated_orders": conc_orders,
+                "note": note,
+            }
+        )
+
+    # --- Série semanal ancorada em 28/09/2026 (4 semanas pré-EG + operação EG) ---
+    min_offset = -4
+    max_offset = max(0, (today_brt - EG_MILESTONE_DATE).days // 7)
+    weekly_rows: list[dict[str, Any]] = []
+    for w_idx in range(min_offset, max_offset + 1):
+        w_start = EG_MILESTONE_DATE + timedelta(days=w_idx * 7)
+        w_end = min(today_brt, w_start + timedelta(days=6))
+        start_t = _day_bucket_ts(w_start)
+        end_t = _day_bucket_ts(w_end + timedelta(days=1))
+        g_sp = m_sp = g_conv_f = 0.0
+        imp = clk = m_ld = 0
+        d_iter = w_start
+        while d_iter <= w_end:
+            dm = media_by_date.get(d_iter)
+            if dm:
+                g_sp += float(dm.get("google_spend") or 0.0)
+                m_sp += float(dm.get("meta_spend") or 0.0)
+                imp += int(dm.get("impressions") or 0)
+                clk += int(dm.get("clicks") or 0)
+                g_conv_f += float(dm.get("google_conv") or 0.0)
+                m_ld += int(dm.get("meta_leads") or 0)
+            d_iter += timedelta(days=1)
+
+        spend = round(g_sp + m_sp, 2)
+        ads_leads = int(round(g_conv_f)) + m_ld
+
+        crm_comm = 0
+        nomus_orders = 0
+        nomus_rev = 0.0
+        if w_idx >= 0:
+            for lead in external_leads:
+                ts = lead.get("created_at") or 0
+                if start_t <= ts < end_t and not kommo_insights.is_post_sale_lead(lead, post_sale_stage_ids):
+                    crm_comm += 1
+            for pt in order_points:
+                ts = pt.get("ts")
+                if ts is not None and start_t <= ts < end_t:
+                    nomus_orders += 1
+                    nomus_rev += float(pt.get("valor") or 0.0)
+
+        weekly_rows.append(
+            {
+                "key": w_start.isoformat(),
+                "label": w_start.strftime("%d/%m"),
+                "range_label": f"{w_start.strftime('%d/%m')} a {w_end.strftime('%d/%m')}",
+                "is_eg_operation": w_idx >= 0,
+                "is_eg_start_week": w_idx == 0,
+                "spend": spend,
+                "google_spend": round(g_sp, 2),
+                "meta_spend": round(m_sp, 2),
+                "clicks": clk,
+                "impressions": imp,
+                "ads_leads": ads_leads,
+                "cpl": round(spend / ads_leads, 2) if ads_leads > 0 and spend > 0 else None,
+                "crm_commercial_leads": crm_comm,
+                "nomus_orders": nomus_orders,
+                "nomus_revenue": round(nomus_rev, 2),
+            }
+        )
+
+    return monthly_rows, weekly_rows
+
+
 def _enrich_executive_dashboard(
     dashboard: dict[str, Any],
     external_leads: list[dict[str, Any]],
@@ -553,6 +790,8 @@ def _enrich_executive_dashboard(
     segment: str,
     nomus_data: dict[str, Any] | None,
     media_data: dict[str, Any] | None,
+    since_date: date | None = None,
+    since_ts: float | None = None,
 ) -> None:
     """Cruza timeline, canais de aquisição, atribuição de campanhas e leituras reais."""
     now_ts = time.time()
@@ -560,19 +799,32 @@ def _enrich_executive_dashboard(
         lead
         for lead in external_leads
         if kommo_insights._lead_matches_segment(lead, segment)
-        and (days == 0 or lead["created_at"] >= now_ts - days * 86400)
+        and (
+            lead["created_at"] >= since_ts
+            if since_ts is not None
+            else (days == 0 or lead["created_at"] >= now_ts - days * 86400)
+        )
     ]
     leads_by_id = {lead["id"]: lead for lead in scoped_leads if lead.get("id") is not None}
 
     order_points = nomus_data.pop("_order_points", []) if nomus_data else []
     daily_spend = media_data.pop("_daily_spend", []) if media_data else []
+    daily_media_all = media_data.pop("_daily_media_all", []) if media_data else []
     ig_post_dates = (media_data or {}).get("instagram", {}).pop("_post_points", [])
 
     # Garante timeline de 12 janelas para cruzar Leads, Receita Nomus e Gasto em Mídia
     buckets = 12
-    start = now_ts - days * 86400 if days > 0 else min(
-        [*(lead["created_at"] for lead in scoped_leads), *(p["ts"] for p in order_points if p.get("ts"))],
-        default=now_ts - 90 * 86400,
+    start = (
+        since_ts
+        if since_ts is not None
+        else (
+            now_ts - days * 86400
+            if days > 0
+            else min(
+                [*(lead["created_at"] for lead in scoped_leads), *(p["ts"] for p in order_points if p.get("ts"))],
+                default=now_ts - 90 * 86400,
+            )
+        )
     )
     span = max(now_ts - start, 86400.0)
     size = span / buckets
@@ -584,11 +836,15 @@ def _enrich_executive_dashboard(
                 "label": kommo_insights._day_label(start + i * size),
                 "range_label": f"{kommo_insights._day_label(start + i * size)} a {kommo_insights._day_label(start + (i + 1) * size - 1)}",
                 "leads": 0,
+                "start_ts": int(start + i * size),
+                "end_ts": int(start + (i + 1) * size),
             }
             for i in range(buckets)
         ]
 
-    for row in timeline:
+    for i, row in enumerate(timeline):
+        row.setdefault("start_ts", int(start + i * size))
+        row.setdefault("end_ts", int(start + (i + 1) * size))
         row.setdefault("orders", 0)
         row.setdefault("revenue", 0.0)
         row.setdefault("conciliated_revenue", 0.0)
@@ -596,6 +852,21 @@ def _enrich_executive_dashboard(
         row.setdefault("spend", 0.0)
         row.setdefault("google_spend", 0.0)
         row.setdefault("meta_spend", 0.0)
+
+    post_sale_stage_ids = kommo_insights.extract_post_sale_stage_ids(dashboard.get("pipelines") or [])
+    seg_external_leads = [
+        lead for lead in external_leads if kommo_insights._lead_matches_segment(lead, segment)
+    ]
+    monthly_rows, weekly_rows = _build_monthly_and_weekly_series(
+        seg_external_leads,
+        post_sale_stage_ids,
+        order_points,
+        daily_media_all,
+        since_date=since_date,
+        now_ts=now_ts,
+    )
+    dashboard["monthly_evolution"] = monthly_rows
+    dashboard["media_weekly_timeline"] = weekly_rows
 
     for pt in order_points:
         ts = pt.get("ts")
@@ -3913,7 +4184,12 @@ def _query_gsc_summary(conn, client_ids: list[UUID], date_from: date | None) -> 
     }
 
 
-def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dict[str, Any] | None:
+def _build_portal_media_analytics(
+    conn,
+    organization_id: UUID,
+    days: int,
+    since_date: date | None = None,
+) -> dict[str, Any] | None:
     try:
         conn_rows = conn.execute(
             """
@@ -3954,11 +4230,14 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
             client_ids = [c_row["id"]]
 
     date_to = date.today()
-    date_from = date_to - timedelta(days=days) if days > 0 else None
-    prev_from = date_from - timedelta(days=days) if date_from is not None else None
+    date_from = since_date if since_date is not None else (date_to - timedelta(days=days) if days > 0 else None)
+    prev_from = (date_from - timedelta(days=days)) if (since_date is None and date_from is not None and days > 0) else None
+    history_floor = date(2026, 9, 1)
+    daily_history_from = min(date_from, history_floor) if date_from is not None else history_floor
 
     daily_spend_by_date: dict[date, dict[str, float]] = {}
-    previous_spend: float | None = 0.0 if date_from is not None else None
+    daily_media_all_by_date: dict[date, dict[str, Any]] = {}
+    previous_spend: float | None = 0.0 if (since_date is None and date_from is not None) else None
 
     campaigns: list[dict[str, Any]] = []
     g_spend = g_imp = g_clicks = g_conv = 0
@@ -4013,19 +4292,34 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                 }
             )
         g_daily = conn.execute(
-            f"""
-            select date, coalesce(sum(cost_micros), 0)::bigint as cost_micros
+            """
+            select date,
+                   coalesce(sum(cost_micros), 0)::bigint as cost_micros,
+                   coalesce(sum(impressions), 0)::bigint as impressions,
+                   coalesce(sum(clicks), 0)::bigint as clicks,
+                   coalesce(sum(conversions), 0)::numeric as conversions
             from ads_campaign_daily
-            where client_id = any(%s){g_date_clause}
+            where client_id = any(%s) and date >= %s
             group by date
             order by date asc
             """,
-            g_params,
+            (client_ids, daily_history_from),
         ).fetchall()
         for drow in g_daily:
-            slot = daily_spend_by_date.setdefault(drow["date"], {"google_spend": 0.0, "meta_spend": 0.0})
-            slot["google_spend"] += float(drow["cost_micros"] or 0) / 1_000_000.0
-        if date_from is not None and prev_from is not None:
+            dt = drow["date"]
+            g_sp = float(drow["cost_micros"] or 0) / 1_000_000.0
+            if date_from is None or dt >= date_from:
+                slot = daily_spend_by_date.setdefault(dt, {"google_spend": 0.0, "meta_spend": 0.0})
+                slot["google_spend"] += g_sp
+            mslot = daily_media_all_by_date.setdefault(
+                dt,
+                {"date": dt, "google_spend": 0.0, "meta_spend": 0.0, "impressions": 0, "clicks": 0, "google_conv": 0.0, "meta_leads": 0},
+            )
+            mslot["google_spend"] += g_sp
+            mslot["impressions"] += int(drow["impressions"] or 0)
+            mslot["clicks"] += int(drow["clicks"] or 0)
+            mslot["google_conv"] += float(drow["conversions"] or 0.0)
+        if prev_from is not None and date_from is not None:
             g_prev = conn.execute(
                 """
                 select coalesce(sum(cost_micros), 0)::bigint as cost_micros
@@ -4091,19 +4385,34 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
                 }
             )
         m_daily = conn.execute(
-            f"""
-            select date, coalesce(sum(spend_cents), 0)::bigint as spend_cents
+            """
+            select date,
+                   coalesce(sum(spend_cents), 0)::bigint as spend_cents,
+                   coalesce(sum(impressions), 0)::bigint as impressions,
+                   coalesce(sum(clicks), 0)::bigint as clicks,
+                   coalesce(sum(leads), 0)::bigint as leads
             from workspace_meta_ads_daily_metrics
-            where workspace_id = any(%s){m_date_clause}
+            where workspace_id = any(%s) and date >= %s
             group by date
             order by date asc
             """,
-            m_params,
+            (workspace_ids, daily_history_from),
         ).fetchall()
         for drow in m_daily:
-            slot = daily_spend_by_date.setdefault(drow["date"], {"google_spend": 0.0, "meta_spend": 0.0})
-            slot["meta_spend"] += float(drow["spend_cents"] or 0) / 100.0
-        if date_from is not None and prev_from is not None:
+            dt = drow["date"]
+            m_sp = float(drow["spend_cents"] or 0) / 100.0
+            if date_from is None or dt >= date_from:
+                slot = daily_spend_by_date.setdefault(dt, {"google_spend": 0.0, "meta_spend": 0.0})
+                slot["meta_spend"] += m_sp
+            mslot = daily_media_all_by_date.setdefault(
+                dt,
+                {"date": dt, "google_spend": 0.0, "meta_spend": 0.0, "impressions": 0, "clicks": 0, "google_conv": 0.0, "meta_leads": 0},
+            )
+            mslot["meta_spend"] += m_sp
+            mslot["impressions"] += int(drow["impressions"] or 0)
+            mslot["clicks"] += int(drow["clicks"] or 0)
+            mslot["meta_leads"] += int(drow["leads"] or 0)
+        if prev_from is not None and date_from is not None:
             m_prev = conn.execute(
                 """
                 select coalesce(sum(spend_cents), 0)::bigint as spend_cents
@@ -4279,7 +4588,9 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
 
     ga4_summary = _query_ga4_summary(conn, client_ids, date_from)
     gsc_summary = _query_gsc_summary(conn, client_ids, date_from)
-    geo_breakdown, demographics = _query_ads_audience_breakdowns(conn, workspace_ids, days)
+    geo_breakdown, demographics = _query_ads_audience_breakdowns(
+        conn, workspace_ids, 90 if since_date is not None else days
+    )
 
     return {
         "sources": sources,
@@ -4298,6 +4609,7 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "ga4": ga4_summary,
         "search_console": gsc_summary,
         "_daily_spend": [{"date": dt, **vals} for dt, vals in sorted(daily_spend_by_date.items())],
+        "_daily_media_all": [vals for _dt, vals in sorted(daily_media_all_by_date.items())],
     }
 
 

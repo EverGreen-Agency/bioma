@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Download, MapPin, X } from "lucide-react";
 import {
   KommoDashboardBody,
-  PeriodSegmented,
   formatDateTime,
 } from "../../components/KommoRealDashboard";
 import { isBiomaUser, isEgAuthorized, portalApi } from "../../lib/portalApi";
@@ -114,19 +113,25 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
   );
 }
 
-const PERIOD_LABEL: Record<number, string> = {
-  30: "últimos 30 dias",
-  90: "últimos 90 dias",
-  180: "últimos 6 meses",
-  0: "todo o histórico",
-};
+const EG_OPERATION_SINCE = "2026-09-28";
+
+type PortalWindowKey = "eg" | "30" | "90" | "180" | "0";
+
+const BI_WINDOWS: { id: PortalWindowKey; label: string; days: number; since?: string; heroText: string }[] = [
+  { id: "eg", label: "Desde 28/09 (EG)", days: 0, since: EG_OPERATION_SINCE, heroText: "desde 28/09/2026 (operação EverGreen)" },
+  { id: "30", label: "30 dias", days: 30, heroText: "últimos 30 dias" },
+  { id: "90", label: "90 dias", days: 90, heroText: "últimos 90 dias" },
+  { id: "180", label: "6 meses", days: 180, heroText: "últimos 6 meses" },
+  { id: "0", label: "Tudo", days: 0, heroText: "todo o histórico" },
+];
 
 export function UnivetRealPortal() {
-  const [days, setDays] = useState(0);
+  const [windowKey, setWindowKey] = useState<PortalWindowKey>("eg");
   const [selectedUf, setSelectedUf] = useState<string | null>(null);
+  const currentWin = BI_WINDOWS.find((w) => w.id === windowKey) ?? BI_WINDOWS[0];
   const query = useQuery({
-    queryKey: ["portal-dashboard", SLUG, days, "todos"],
-    queryFn: () => portalApi.dashboard(SLUG, days, "todos"),
+    queryKey: ["portal-dashboard", SLUG, currentWin.days, "todos", currentWin.since ?? null],
+    queryFn: () => portalApi.dashboard(SLUG, currentWin.days, "todos", currentWin.since ?? null),
   });
   const response = query.data;
 
@@ -144,7 +149,19 @@ export function UnivetRealPortal() {
           <X size={13} />
         </button>
       )}
-      <PeriodSegmented value={days} onChange={setDays} />
+      <div className="uvSegmented" role="group" aria-label="Período">
+        {BI_WINDOWS.map((win) => (
+          <button
+            key={win.id}
+            type="button"
+            className="uvSegmentedBtn"
+            aria-pressed={windowKey === win.id}
+            onClick={() => setWindowKey(win.id)}
+          >
+            {win.label}
+          </button>
+        ))}
+      </div>
       <button type="button" className="uvBtnSecondary" onClick={() => window.print()} title="Exportar o painel em PDF">
         <Download size={14} />
         <span>PDF</span>
@@ -157,7 +174,7 @@ export function UnivetRealPortal() {
       <section className="uvHero">
         <h2 className="uvHeroHeadline">Da campanha ao pedido faturado</h2>
         <p className="uvHeroSubtitle">
-          Brasil, {PERIOD_LABEL[days] ?? "recorte selecionado"}.{" "}
+          Brasil, {currentWin.heroText}.{" "}
           {response?.fetched_at
             ? `Lido em ${formatDateTime(response.fetched_at)}. Dados 100% reais de Mídia (Google Ads e Meta Ads), Kommo CRM e Nomus ERP — linha Loupes.`
             : "Números reais lidos diretamente de Mídia, Kommo CRM e Nomus ERP, sem dados simulados."}

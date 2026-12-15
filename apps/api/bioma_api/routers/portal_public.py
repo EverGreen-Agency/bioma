@@ -4,6 +4,7 @@ O painel devolve só agregados. As rotas `/eg` exigem a chave do portal no cabe�
 `Authorization: Portal <chave>` (o CORS da API já libera `Authorization`).
 """
 
+from datetime import date
 import json
 import time
 from typing import Literal
@@ -68,9 +69,10 @@ def portal_dashboard(
     slug: str,
     days: int = Query(default=0),
     segment: str = Query(default="todos"),
+    since: date | None = Query(default=None),
 ) -> KommoDashboardResponse:
     """Painel de dados reais: agregados da última sincronização, sem dado pessoal."""
-    return KommoDashboardResponse(**kommo_portal.public_dashboard(slug, days, segment=segment))
+    return KommoDashboardResponse(**kommo_portal.public_dashboard(slug, days, segment=segment, since_date=since))
 
 
 @router.post("/kommo/webhook/{secret}")
