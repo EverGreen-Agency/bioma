@@ -392,7 +392,7 @@ body:has(.uvPortalWrapper) {
 /* ---------- Indicadores ---------- */
 .uvKpiBand {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -3348,6 +3348,63 @@ button.uvBarListRow:hover {
   color: var(--uv-text);
 }
 
+/* Jornada sem siglas (Slide 5) */
+.uvReportJourneySteps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.uvReportJourneyStep {
+  padding: 14px 16px;
+  border-radius: var(--uv-radius-card);
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uvReportJourneyStep--accent {
+  border-color: rgba(39, 174, 130, 0.38);
+  background: linear-gradient(150deg, rgba(39, 174, 130, 0.12) 0%, var(--uv-surface-2) 72%);
+}
+
+.uvReportJourneyStep span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--uv-text-3);
+}
+
+.uvReportJourneyStep strong {
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--uv-text);
+  line-height: 1.15;
+}
+
+.uvReportJourneyStep small {
+  font-size: 11.5px;
+  color: var(--uv-text-2);
+}
+
+.uvReportNoteBox {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--uv-line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--uv-text-2);
+}
+
+.uvReportNoteBox strong {
+  color: var(--uv-text);
+}
+
 /* KPI Grid (Slide 1) */
 .uvReportKpiGrid {
   display: grid;
@@ -4224,7 +4281,8 @@ button.uvBarListRow:hover {
   }
 
   .uvReportRecentItems,
-  .uvReportChannelStats {
+  .uvReportChannelStats,
+  .uvReportJourneySteps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

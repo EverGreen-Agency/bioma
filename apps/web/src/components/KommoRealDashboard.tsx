@@ -545,14 +545,15 @@ export function KommoDashboardBody({
 
   const periodLabel = PERIODS.find((p) => p.id === data.period_days)?.label ?? "histórico";
   const cplReal = totalSpend > 0 && commercialLeads > 0 ? totalSpend / commercialLeads : null;
-  const leadToOrderRate =
-    totalLeads > 0
-      ? hasNomus && nomus?.triangulation
-        ? conciliatedOrders / totalLeads
-        : data.totals.won > 0
-          ? data.totals.won / totalLeads
-          : null
-      : null;
+  const primaryStages = data.pipelines?.[0]?.stages ?? [];
+  const inNegotiationCount = primaryStages
+    .filter((s) =>
+      s.kind === "won" ||
+      /primeiro atendimento|d[uú]vida|representante|visita/i.test(s.name),
+    )
+    .reduce((acc, s) => acc + s.count, 0);
+  const repescagemStageCount =
+    primaryStages.find((s) => /repescagem/i.test(s.name))?.count ?? 0;
 
   const mediaErrors = (media?.sources ?? []).filter((s) => s.status === "error" && s.last_error);
 
@@ -899,58 +900,37 @@ export function KommoDashboardBody({
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Conversões nas plataformas</div>
+          <div className="uvTileLabel">Demanda gerada (Anúncios)</div>
           <div className="uvTileValue">{media ? fmtInt(mediaLeads) : "n/d"}</div>
           <div className="uvTileFoot">
             <span>
               {mediaCpl != null
-                ? `CPL médio: ${fmtBRL(mediaCpl)} · ${fmtInt(media?.total_clicks ?? 0)} cliques`
+                ? `Custo/conversão: ${fmtBRL(mediaCpl)} · ${fmtInt(media?.total_clicks ?? 0)} cliques`
                 : `${fmtInt(media?.total_clicks ?? 0)} cliques em mídia`}
             </span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Oportunidades comerciais</div>
+          <div className="uvTileLabel">Oportunidades comerciais (CRM)</div>
           <div className="uvTileValue">{fmtInt(commercialLeads)}</div>
           <div className="uvTileFoot">
+            {fmtDelta(totalLeads, data.totals.leads_previous, "up")}
             <span>
               {postSaleContacts > 0
-                ? `${fmtInt(totalLeads)} contatos · ${fmtInt(postSaleContacts)} pós-venda/reparo`
-                : `${fmtInt(totalLeads)} contatos no CRM`}
+                ? `De ${fmtInt(totalLeads)} contatos (${fmtInt(postSaleContacts)} pós-venda separados)`
+                : `${fmtInt(totalLeads)} contatos comerciais no período`}
             </span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Contatos recebidos (CRM)</div>
-          <div className="uvTileValue">{fmtInt(totalLeads)}</div>
-          <div className="uvTileFoot">
-            {fmtDelta(totalLeads, data.totals.leads_previous, "up")}
-            <span>{cplReal != null ? `Custo/oportunidade: ${fmtBRL(cplReal)}` : `${fmtInt(data.totals.leads_all_time)} no histórico`}</span>
-          </div>
-        </div>
-
-        <div className="uvTile">
-          <div className="uvTileLabel">Conciliação CRM ⟷ ERP</div>
-          <div className="uvTileValue">{leadToOrderRate != null ? fmtPct(leadToOrderRate) : "n/d"}</div>
+          <div className="uvTileLabel">Em atendimento / negociação</div>
+          <div className="uvTileValue">{fmtInt(inNegotiationCount)}</div>
           <div className="uvTileFoot">
             <span>
-              {hasNomus && nomus?.triangulation
-                ? `${fmtInt(conciliatedOrders)} pedidos conciliados · CAC real em fev/27`
-                : data.totals.avg_cycle_days != null
-                  ? `Ciclo médio CRM: ${data.totals.avg_cycle_days.toLocaleString("pt-BR")} dias`
-                  : `${fmtInt(data.totals.with_visit)} com visita`}
-            </span>
-          </div>
-        </div>
-
-        <div className="uvTile">
-          <div className="uvTileLabel">{data.totals.open_value > 0 ? "Propostas em aberto" : "Leads ativos no CRM"}</div>
-          <div className="uvTileValue">{data.totals.open_value > 0 ? fmtCompactBRL(data.totals.open_value) : fmtInt(data.totals.open)}</div>
-          <div className="uvTileFoot">
-            <span>
-              {fmtInt(data.totals.open)} em aberto · {fmtInt(data.totals.with_visit)} c/ visita
+              {repescagemStageCount > 0 ? `${fmtInt(repescagemStageCount)} em repescagem · ` : ""}
+              {fmtInt(data.totals.with_visit)} c/ visita · CAC real em fev/27
             </span>
           </div>
         </div>
