@@ -60,7 +60,15 @@ const CREATIVE_SORTS: { id: CreativeSort; label: string }[] = [
   { id: "cpl", label: "Menor CPL" },
 ];
 
-const RANKED_DIMENSIONS = ["origem", "produto", "solicitacao", "tipo_atendimento", "tipo_comprador"] as const;
+const RANKED_DIMENSIONS = [
+  "origem",
+  "produto_venda_nova",
+  "produto",
+  "horario_atendimento",
+  "solicitacao",
+  "tipo_atendimento",
+  "tipo_comprador",
+] as const;
 const CREATIVES_COLLAPSED = 8;
 
 const PLATFORM_META: Record<string, { label: string; color: string }> = {
@@ -119,10 +127,6 @@ function fmtCompactBRL(value: number) {
 
 function fmtPct(value: number, digits = 1) {
   return `${(value * 100).toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
-}
-
-function fmtRoas(value: number) {
-  return `${value.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}x`;
 }
 
 function fmtDelta(current: number | null | undefined, previous: number | null | undefined, goodWhen: "up" | "down" = "up") {
@@ -530,15 +534,17 @@ export function KommoDashboardBody({
   const totalOrders = nomus?.pedidos_count ?? 0;
   const totalSpend = media?.total_spend ?? 0;
   const totalLeads = data.totals.leads;
+  const commercialLeads = data.totals.commercial_leads ?? totalLeads;
+  const postSaleContacts = data.totals.post_sale_contacts ?? 0;
+  const mediaLeads = media?.total_leads ?? 0;
+  const mediaCpl = totalSpend > 0 && mediaLeads > 0 ? totalSpend / mediaLeads : null;
 
   const conciliatedOrders = nomus?.triangulation?.conciliated_orders_count ?? 0;
   const directOrders = nomus?.triangulation?.direct_orders_count ?? Math.max(0, totalOrders - conciliatedOrders);
   const conciliatedPct = nomus?.triangulation?.conciliated_pct ?? null;
 
   const periodLabel = PERIODS.find((p) => p.id === data.period_days)?.label ?? "histórico";
-  const cacReal = totalSpend > 0 && totalOrders > 0 ? totalSpend / totalOrders : null;
-  const roasReal = totalSpend > 0 && totalRevenue > 0 ? totalRevenue / totalSpend : null;
-  const cplReal = totalSpend > 0 && totalLeads > 0 ? totalSpend / totalLeads : null;
+  const cplReal = totalSpend > 0 && commercialLeads > 0 ? totalSpend / commercialLeads : null;
   const leadToOrderRate =
     totalLeads > 0
       ? hasNomus && nomus?.triangulation
@@ -726,7 +732,7 @@ export function KommoDashboardBody({
 
     const qualifiedCount = inCommercialFlow > 0 ? inCommercialFlow : data.totals.open + data.totals.won;
     const rows = [
-      { id: "leads", label: "Leads captados", source: "Kommo CRM", count: totalLeads },
+      { id: "leads", label: "Contatos recebidos (CRM)", source: "Kommo CRM", count: totalLeads },
       { id: "qualified", label: "Em atendimento / qualificados", source: "Kommo CRM (excl. entrada e pós-venda)", count: qualifiedCount },
       { id: "visits", label: "Interesse em visita / demonstração", source: "Kommo CRM", count: data.totals.with_visit },
     ];
@@ -790,6 +796,22 @@ export function KommoDashboardBody({
   >[];
   const currentDim = rankedDimTabs.find((d) => d.key === activeDim) ?? rankedDimTabs[0];
 
+  const mediaGeo = media?.geo_breakdown ?? [];
+  const mediaGender = media?.demographics?.by_gender ?? [];
+  const mediaAge = media?.demographics?.by_age ?? [];
+  const hasMediaAudience = mediaGeo.length > 0 || mediaGender.length > 0 || mediaAge.length > 0;
+  const mediaGeoMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of mediaGeo) {
+      if (row.uf && row.spend > 0) map.set(row.uf.toUpperCase(), row.spend);
+    }
+    return map;
+  }, [mediaGeo]);
+  const mediaGeoByUf = useMemo(() => {
+    const map = new Map(mediaGeo.map((row) => [row.uf.toUpperCase(), row]));
+    return map;
+  }, [mediaGeo]);
+
   const railSections = useMemo<RailSection[]>(() => {
     const items: RailSection[] = [{ id: "sec-kpis", label: "Indicadores principais" }];
     if ((data.insights?.length ?? 0) > 0) items.push({ id: "sec-insights", label: "Leituras do período" });
@@ -799,6 +821,9 @@ export function KommoDashboardBody({
       { id: "sec-geo", label: "Geografia & Vendedores" },
       { id: "sec-channels", label: "Canais de aquisição" },
       { id: "sec-campaigns", label: "Campanhas" },
+    );
+    if (hasMediaAudience) items.push({ id: "sec-audience", label: "Estados & Público (Ads)" });
+    items.push(
       { id: "sec-creatives", label: "Criativos" },
       { id: "sec-products", label: "Produtos & Segmentos" },
       { id: "sec-instagram", label: "Perdas & Instagram" },
@@ -809,7 +834,7 @@ export function KommoDashboardBody({
       { id: "sec-quality", label: "Qualidade & Rankings" },
     );
     return items;
-  }, [data.insights?.length, data.pipelines.length, nomus?.triangulation, totalOrders]);
+  }, [data.insights?.length, data.pipelines.length, hasMediaAudience, nomus?.triangulation, totalOrders]);
 
   return (
     <div className="uvScope">
@@ -874,37 +899,45 @@ export function KommoDashboardBody({
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">CAC real</div>
-          <div className="uvTileValue">{cacReal != null ? fmtBRL(cacReal) : "n/d"}</div>
+          <div className="uvTileLabel">Conversões nas plataformas</div>
+          <div className="uvTileValue">{media ? fmtInt(mediaLeads) : "n/d"}</div>
           <div className="uvTileFoot">
-            <span>{totalOrders > 0 ? `Mídia ÷ ${fmtInt(totalOrders)} pedidos Nomus` : "Aguardando pedidos e mídia"}</span>
+            <span>
+              {mediaCpl != null
+                ? `CPL médio: ${fmtBRL(mediaCpl)} · ${fmtInt(media?.total_clicks ?? 0)} cliques`
+                : `${fmtInt(media?.total_clicks ?? 0)} cliques em mídia`}
+            </span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">ROAS real</div>
-          <div className="uvTileValue">{roasReal != null ? fmtRoas(roasReal) : "n/d"}</div>
+          <div className="uvTileLabel">Oportunidades comerciais</div>
+          <div className="uvTileValue">{fmtInt(commercialLeads)}</div>
           <div className="uvTileFoot">
-            <span>{totalSpend > 0 ? "Faturamento Nomus ÷ investimento" : "Sem investimento sincronizado"}</span>
+            <span>
+              {postSaleContacts > 0
+                ? `${fmtInt(totalLeads)} contatos · ${fmtInt(postSaleContacts)} pós-venda/reparo`
+                : `${fmtInt(totalLeads)} contatos no CRM`}
+            </span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Leads (Kommo CRM)</div>
+          <div className="uvTileLabel">Contatos recebidos (CRM)</div>
           <div className="uvTileValue">{fmtInt(totalLeads)}</div>
           <div className="uvTileFoot">
             {fmtDelta(totalLeads, data.totals.leads_previous, "up")}
-            <span>{cplReal != null ? `CPL real: ${fmtBRL(cplReal)}` : `${fmtInt(data.totals.leads_all_time)} no histórico`}</span>
+            <span>{cplReal != null ? `Custo/oportunidade: ${fmtBRL(cplReal)}` : `${fmtInt(data.totals.leads_all_time)} no histórico`}</span>
           </div>
         </div>
 
         <div className="uvTile">
-          <div className="uvTileLabel">Lead em pedido</div>
+          <div className="uvTileLabel">Conciliação CRM ⟷ ERP</div>
           <div className="uvTileValue">{leadToOrderRate != null ? fmtPct(leadToOrderRate) : "n/d"}</div>
           <div className="uvTileFoot">
             <span>
               {hasNomus && nomus?.triangulation
-                ? `${fmtInt(conciliatedOrders)} pedidos CRM ÷ ${fmtInt(totalLeads)} leads`
+                ? `${fmtInt(conciliatedOrders)} pedidos conciliados · CAC real em fev/27`
                 : data.totals.avg_cycle_days != null
                   ? `Ciclo médio CRM: ${data.totals.avg_cycle_days.toLocaleString("pt-BR")} dias`
                   : `${fmtInt(data.totals.with_visit)} com visita`}
@@ -1279,12 +1312,11 @@ export function KommoDashboardBody({
             <thead>
               <tr>
                 <th>Canal / Origem</th>
-                <th className="uvNum">Leads CRM</th>
+                <th className="uvNum">Contatos CRM</th>
                 <th className="uvNum">Pedidos Nomus</th>
                 <th>Receita Nomus</th>
                 <th className="uvNum">Participação</th>
                 <th className="uvNum">Investimento</th>
-                <th className="uvNum">ROAS</th>
               </tr>
             </thead>
             <tbody>
@@ -1306,12 +1338,11 @@ export function KommoDashboardBody({
                   </td>
                   <td className="uvNum">{totalRevenue > 0 ? fmtPct(ch.revenue / totalRevenue, 1) : "—"}</td>
                   <td className="uvNum">{ch.spend > 0 ? fmtBRL(ch.spend) : "—"}</td>
-                  <td className="uvNum">{ch.spend > 0 && ch.roas != null ? fmtRoas(ch.roas) : "—"}</td>
                 </tr>
               ))}
               {(data.channels?.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={7}>Sem dados de canais para este recorte.</td>
+                  <td colSpan={6}>Sem dados de canais para este recorte.</td>
                 </tr>
               )}
             </tbody>
@@ -1390,6 +1421,109 @@ export function KommoDashboardBody({
           </table>
         </div>
       </section>
+
+      {/* Estados e Perfil de Público das Campanhas (Meta + Google Ads) */}
+      {hasMediaAudience && (
+        <section id="sec-audience" className="uvCard">
+          <CardHeader
+            title="Onde investimos & perfil do público (Meta + Google Ads)"
+            subtitle="Distribuição real do investimento em mídia paga por estado (UF), gênero e faixa etária"
+          />
+          <div className="uvRow uvRow-7-5">
+            <div>
+              {mediaGeo.length > 0 ? (
+                <div className="uvReportMapGrid">
+                  <div className="uvReportMapBox">
+                    <BrazilMap
+                      values={mediaGeoMap}
+                      selected={selectedUf ?? null}
+                      onSelect={(uf) => onSelectUf?.(uf)}
+                      legendFormat={fmtCompactBRL}
+                      ariaLabel="Mapa de investimento em mídia paga por estado"
+                      renderTooltip={(uf) => {
+                        const row = mediaGeoByUf.get(uf);
+                        return (
+                          <div>
+                            <strong>{row?.label ?? uf}</strong>
+                            <div>
+                              {row
+                                ? `${fmtBRL(row.spend)} · ${fmtInt(row.clicks)} cliques · ${fmtInt(row.leads)} conv.`
+                                : "Sem entrega registrada no recorte"}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="uvReportRankCompact">
+                    {mediaGeo.slice(0, 8).map((row) => (
+                      <div key={row.uf} className="uvReportRankRow">
+                        <span>
+                          <strong>{row.uf}</strong> · {fmtInt(row.clicks)} cliques
+                        </span>
+                        <strong>
+                          {fmtCompactBRL(row.spend)}{" "}
+                          <small>({fmtInt(row.leads)} conv.)</small>
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="uvEmpty">Quebra por estado aparecerá após a próxima sincronização de Ads.</div>
+              )}
+            </div>
+
+            <div className="uvReportCrmDims">
+              {mediaGender.length > 0 && (
+                <div>
+                  <div className="uvSubChartTitle" style={{ marginTop: 0, marginBottom: 8 }}>
+                    Distribuição por gênero (por investimento)
+                  </div>
+                  <div className="uvReportBarList">
+                    {mediaGender.map((bucket) => (
+                      <div key={bucket.key} className="uvReportBarRow">
+                        <div className="uvReportBarMeta">
+                          <span>{bucket.label}</span>
+                          <span>
+                            <strong>{fmtPct(bucket.share, 0)}</strong> · {fmtCompactBRL(bucket.spend)}
+                          </span>
+                        </div>
+                        <div className="uvReportBarTrack">
+                          <div className="uvReportBarFill" style={{ width: `${Math.max(3, Math.round(bucket.share * 100))}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {mediaAge.length > 0 && (
+                <div>
+                  <div className="uvSubChartTitle" style={{ marginBottom: 8 }}>
+                    Distribuição por faixa etária (por investimento)
+                  </div>
+                  <div className="uvReportBarList">
+                    {mediaAge.map((bucket) => (
+                      <div key={bucket.key} className="uvReportBarRow">
+                        <div className="uvReportBarMeta">
+                          <span>{bucket.label}</span>
+                          <span>
+                            <strong>{fmtPct(bucket.share, 0)}</strong> · {fmtInt(bucket.clicks)} cliques
+                          </span>
+                        </div>
+                        <div className="uvReportBarTrack">
+                          <div className="uvReportBarFill" style={{ width: `${Math.max(3, Math.round(bucket.share * 100))}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Criativos em veiculação */}
       <section id="sec-creatives" className="uvCard">

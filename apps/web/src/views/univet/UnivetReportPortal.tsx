@@ -12,6 +12,7 @@ import {
   Cpu,
   Download,
   Eye,
+  Flame,
   Globe,
   Instagram,
   Layers,
@@ -24,11 +25,12 @@ import {
   Sparkles,
   Target,
   TrendingUp,
+  Users,
 } from "lucide-react";
 import type { KommoDashboard, MediaCampaignItem } from "../../lib/api";
 import { isBiomaUser, isEgAuthorized, portalApi } from "../../lib/portalApi";
 import { useCurrentUser } from "../../hooks/api/auth";
-import { PeriodSegmented, formatDateTime } from "../../components/KommoRealDashboard";
+import { formatDateTime } from "../../components/KommoRealDashboard";
 import { UnivetPortalChrome } from "./UnivetRealPortal";
 import { BrazilMap } from "./UnivetCharts";
 import "./univet-portal.css";
@@ -51,65 +53,70 @@ const REPORT_SLIDES: SlideMeta[] = [
     id: "resumo",
     number: 1,
     shortTitle: "Resumo",
-    kicker: "01 · Visão Executiva",
+    kicker: "01 · Visão Executiva de Marketing",
     title: "Resultados Consolidados",
-    subtitle: "Faturamento real do Nomus ERP, volume comercial no Kommo CRM e retorno sobre a mídia paga.",
+    subtitle: "Demanda gerada em mídia paga, oportunidades comerciais qualificadas no CRM e faturamento real da linha Loupes.",
   },
   {
     id: "midia",
     number: 2,
     shortTitle: "Mídia Paga",
     kicker: "02 · Aquisição & Marca",
-    title: "Onde o Investimento Gera Demanda",
-    subtitle: "Separação clara entre campanhas de geração de leads (conversão) e campanhas de presença, marca e seguidores.",
+    title: "Performance de Mídia Paga (Google & Meta)",
+    subtitle: "Separação clara entre campanhas de geração de demanda (conversão) e campanhas de presença, marca e seguidores.",
   },
   {
-    id: "digital",
+    id: "audiencia",
     number: 3,
-    shortTitle: "Site & Instagram",
-    kicker: "03 · Presença Digital",
-    title: "Site que Converte, Instagram & SEO/GEO",
-    subtitle: "Cliques de WhatsApp rastreados por página, alcance orgânico no Instagram e base inicial de indexação no Google.",
+    shortTitle: "Estados & Público",
+    kicker: "03 · Alcance & Segmentação",
+    title: "Onde Investimos & Perfil do Público",
+    subtitle: "Distribuição real do investimento de campanhas por estado (UF), gênero e faixa etária — cruzada com pedidos no ERP.",
+  },
+  {
+    id: "site-seo",
+    number: 4,
+    shortTitle: "Site & SEO",
+    kicker: "04 · Experiência, Conversão & Busca Orgânica",
+    title: "Clarity (UX), Site → WhatsApp & SEO/GEO",
+    subtitle: "Como dentistas e cirurgiões navegam no novo site, onde clicam para o WhatsApp e a evolução da indexação orgânica.",
   },
   {
     id: "crm",
-    number: 4,
-    shortTitle: "CRM & IA",
-    kicker: "04 · Inteligência Comercial",
-    title: "Funil Pós-Limpeza & Perfil de Demanda",
-    subtitle: "Leitura real do que o mercado procura e o potencial mapeado na base de repescagem para o pré-CIOSP.",
+    number: 5,
+    shortTitle: "CRM & Demanda",
+    kicker: "05 · Inteligência Comercial",
+    title: "Perfil de Demanda & Horário de Atendimento",
+    subtitle: "Separação entre oportunidades comerciais e pós-venda, interesse real em venda nova e volume fora do horário comercial.",
   },
   {
     id: "nomus",
-    number: 5,
-    shortTitle: "Faturamento",
-    kicker: "05 · Receita & Território",
-    title: "Mapa do Brasil, Produtos & Canais",
-    subtitle: "Distribuição geográfica e mix de receita direto do Nomus ERP — a fonte da verdade de faturamento.",
-  },
-  {
-    id: "bastidores",
     number: 6,
-    shortTitle: "Bastidores",
-    kicker: "06 · O Trabalho Invisível",
-    title: "A Máquina Construída nos Bastidores",
-    subtitle: "Infraestrutura de dados, automação comercial com IA e SEO que sustentam o crescimento da Univet.",
+    shortTitle: "Loupes & ERP",
+    kicker: "06 · Receita & Território (Linha Loupes)",
+    title: "Produtos Loupes, Canais & Mapa do Brasil",
+    subtitle: "Base Nomus ERP saneada exclusivamente para a linha Loupes — sem Safety/Laser e com item fiscal rateado nas lupas.",
   },
   {
     id: "proximos-passos",
     number: 7,
     shortTitle: "Plano 2027",
-    kicker: "07 · Recesso & Aceleração",
-    title: "Dezembro, Recesso Blindado & Pré-CIOSP",
-    subtitle: "Operação contínua no fim de ano e frentes prioritárias para acelerar vendas e audiência em janeiro.",
+    kicker: "07 · Operação Integrada, Recesso & Aceleração",
+    title: "Bastidores da Máquina, Recesso & Plano 2027",
+    subtitle: "Recesso blindado com IA Maia, reativação automatizada da Repescagem e consolidação de CAC/ROAS real em fevereiro.",
   },
 ];
+
+const REPORT_PERIODS = [
+  { id: 30, label: "30 dias" },
+  { id: 90, label: "90 dias" },
+  { id: 0, label: "Todo histórico" },
+] as const;
 
 const PERIOD_LABEL: Record<number, string> = {
   30: "Últimos 30 dias",
   90: "Últimos 90 dias",
-  180: "Últimos 6 meses",
-  0: "Retrospectiva acumulada (todo o histórico)",
+  0: "Todo o histórico disponível",
 };
 
 const AWARENESS_CAMPAIGN_RE =
@@ -152,16 +159,19 @@ function platformLabel(platform: string): string {
   return platform.toLowerCase().includes("google") ? "Google Ads" : "Meta Ads";
 }
 
-function cleanCaption(raw: string | null | undefined): string {
-  if (!raw) return "Publicação no Instagram";
-  const single = raw.replace(/\s+/g, " ").trim();
-  return single.length > 78 ? `${single.slice(0, 77)}…` : single;
+function formatWindowDates(days: number, fetchedAt: string | null): string {
+  const end = fetchedAt ? new Date(fetchedAt) : new Date();
+  const fmt = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  if (days > 0) {
+    const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
+    return `${fmt(start)} a ${fmt(end)}`;
+  }
+  return `Início da operação integrada até ${fmt(end)}`;
 }
 
 function getDimension(data: KommoDashboard, key: string) {
   const dim = (data.dimensions ?? []).find((d) => d.key === key);
   if (!dim) return { filled: 0, total: 0, items: [] as { label: string; count: number }[] };
-  // Proteção de curadoria: oculta o segmento legado "Beauty" na visão executiva
   const filtered = dim.items
     .filter((item) => item.label && item.label.trim().toLowerCase() !== "beauty")
     .sort((a, b) => b.count - a.count);
@@ -179,60 +189,53 @@ interface AlignmentItem {
 
 const ALIGNMENT_CHECKLIST: AlignmentItem[] = [
   {
-    id: "seo-pages",
-    label: "Páginas de especialidades, produtos e arquitetura SEO/GEO no site",
+    id: "nomus-clean",
+    label: "Saneamento Nomus ERP (sem Mayara/Safety e rateio do item fiscal 287 nas lupas)",
     owner: "EverGreen",
     status: "done",
-    note: "Publicado no ar com sitemap dinâmico e llms.txt.",
+    note: "Top Produtos agora exibe famílias reais de Lupas e exclui Óculos de Proteção Laser.",
   },
   {
-    id: "ig-growth",
-    label: "Campanha dedicada de crescimento de seguidores no Instagram",
-    owner: "Gustavo",
-    status: "done",
-    note: "Ativa (05 | TRAFFIC | IG GROWTH | BR) gerando cliques iniciais.",
-  },
-  {
-    id: "maia-followup",
-    label: "Regra da IA Maia: follow-up 15m + 15m → Primeiro atendimento",
+    id: "site-og",
+    label: "Preview WhatsApp/Social do site alterado para \"Lupas Cirúrgicas\"",
     owner: "EverGreen",
     status: "done",
-    note: "Configurada no Kommo para não deixar leads parados na etapa da IA.",
+    note: "Metadados Open Graph e imagem neutra atualizados no repositório site_univet_loupes.",
   },
   {
-    id: "recesso",
-    label: "Automação de recesso (22/12–05/01) + contato de emergência",
+    id: "ads-audience",
+    label: "Quebra de campanhas por Estado (UF) e Demografia (Idade/Gênero)",
+    owner: "EverGreen",
+    status: "done",
+    note: "Pipeline Meta Ads + Google Ads implementado; rodar Sincronizar Ads na aba Operação EG.",
+  },
+  {
+    id: "crm-venda-nova",
+    label: "Produto de interesse filtrado para Venda Nova + Horário Comercial vs. Fora (BRT)",
+    owner: "EverGreen",
+    status: "done",
+    note: "Separa reparos de fotóforo da demanda comercial e evidencia o volume atendido pela IA Maia.",
+  },
+  {
+    id: "maia-repescagem",
+    label: "Regra 2027: IA Maia dispara Repescagem → Bruna entra só se responder (1 sem. → Perdida)",
     owner: "EverGreen + Mayara",
-    status: "done",
-    note: "Fluxo estruturado com aviso de recesso, catálogo de preços e telefone de emergência.",
-  },
-  {
-    id: "budget-dec",
-    label: "Aumento de verba de dezembro rumo à meta de R$ 10 mil",
-    owner: "Gustavo",
-    status: "done",
-    note: "Orçamentos elevados para absorver a sobra de novembro; acompanhar ritmo diário.",
+    status: "in_progress",
+    note: "Alinhado na reunião de 11/12 para ativar na volta do recesso (janeiro/pré-CIOSP).",
   },
   {
     id: "optics-backlink",
     label: "Alinhar backlink/menção no site da Optics com o Gabriel",
     owner: "EverGreen + Mayara",
     status: "in_progress",
-    note: "Ação de SEO off-page em aberto para acelerar indexação orgânica.",
+    note: "Ação de SEO off-page em aberto para acelerar ranqueamento orgânico.",
   },
   {
     id: "estudos-fotos",
-    label: "Estudos científicos para blog/especialidades + fotos de congressos/feiras",
+    label: "Estudos científicos + revisão da seção Professores (Clarity)",
     owner: "Mayara + EverGreen",
     status: "in_progress",
-    note: "Enriquecer capas do blog e artigos técnicos para o pré-CIOSP.",
-  },
-  {
-    id: "kommo-media",
-    label: "Retorno suporte Kommo (envio de imagens/vídeos pelo agente IA)",
-    owner: "EverGreen",
-    status: "in_progress",
-    note: "Hoje a Maia envia PDF normalmente; acompanhamento de imagens abertas em andamento.",
+    note: "Reforçar blog técnico e ajustar blocos de baixo engajamento no pré-CIOSP.",
   },
 ];
 
@@ -241,26 +244,28 @@ export function UnivetReportPortal() {
   const [authorized] = useState(() => isEgAuthorized());
   const canSeeEg = Boolean(user?.id || authorized);
 
-  // Padrão definido no planejamento: retrospectiva acumulada (0 = todo histórico)
-  const [days, setDays] = useState<number>(0);
+  // Padrão pós-reunião 11/12: recorte recente de 30 dias (com opção 90d e todo histórico)
+  const [days, setDays] = useState<number>(30);
   const [viewMode, setViewMode] = useState<ViewMode>("slides");
   const [currentSlide, setCurrentSlide] = useState<number>(0);
   const [showAlignment, setShowAlignment] = useState<boolean>(false);
-  const [selectedUf, setSelectedUf] = useState<string | null>(null);
+  const [selectedAdsUf, setSelectedAdsUf] = useState<string | null>(null);
+  const [selectedNomusUf, setSelectedNomusUf] = useState<string | null>(null);
 
   const mainQuery = useQuery({
     queryKey: ["portal-dashboard", SLUG, days, "todos"],
     queryFn: () => portalApi.dashboard(SLUG, days, "todos"),
   });
 
-  // Query leve paralela de 30d para o comparativo recente no Slide 1 e pacing no Alinhamento
-  const recentQuery = useQuery({
-    queryKey: ["portal-dashboard", SLUG, 30, "todos"],
-    queryFn: () => portalApi.dashboard(SLUG, 30, "todos"),
+  // Query complementar de 90d para dar contexto trimestral quando estiver em 30d (ou 30d quando estiver em 90d/all)
+  const compareDays = days === 30 ? 90 : 30;
+  const compareQuery = useQuery({
+    queryKey: ["portal-dashboard", SLUG, compareDays, "todos"],
+    queryFn: () => portalApi.dashboard(SLUG, compareDays, "todos"),
   });
 
   const data = mainQuery.data?.dashboard ?? null;
-  const recent = recentQuery.data?.dashboard ?? null;
+  const compareData = compareQuery.data?.dashboard ?? null;
   const fetchedAt = mainQuery.data?.fetched_at ?? null;
 
   const totalSlides = REPORT_SLIDES.length + (canSeeEg && showAlignment ? 1 : 0);
@@ -309,23 +314,49 @@ export function UnivetReportPortal() {
       .filter((c) => isAwarenessCampaign(c))
       .sort((a, b) => b.spend - a.spend);
 
-    // Funil pós-limpeza (oculta etapas com 0 leads na visão diretoria)
+    // Funil pós-limpeza (oculta etapas zeradas)
     const primaryPipeline = data.pipelines?.[0] ?? null;
     const activeStages = (primaryPipeline?.stages ?? []).filter((s) => s.count > 0);
     const maxStageCount = Math.max(1, ...activeStages.map((s) => s.count));
     const repescagemCount =
       activeStages.find((s) => /repescagem/i.test(s.name))?.count ?? 0;
-    const posVendaCount =
+    const posVendaStageCount =
       activeStages.find((s) => /p[oó]s-?venda/i.test(s.name))?.count ?? 0;
-    const incomingCount =
-      activeStages.find((s) => /incoming|entrada/i.test(s.name))?.count ?? 0;
 
-    // Classificações curadas (sem Beauty)
-    const produtoDim = getDimension(data, "produto");
+    // Separação clara: Contatos recebidos vs. Oportunidades comerciais vs. Pós-venda
+    const totalContacts = data.totals.leads;
+    const postSaleContacts = data.totals.post_sale_contacts ?? posVendaStageCount;
+    const commercialLeads =
+      data.totals.commercial_leads ?? Math.max(0, totalContacts - postSaleContacts);
+
+    // Dimensões CRM
+    const produtoVendaNovaRaw = getDimension(data, "produto_venda_nova");
+    const produtoFallback = getDimension(data, "produto");
+    const produtoVendaNova =
+      produtoVendaNovaRaw.items.length > 0 ? produtoVendaNovaRaw : produtoFallback;
+    const isProdutoFiltered = produtoVendaNovaRaw.items.length > 0;
+
     const solicitacaoDim = getDimension(data, "solicitacao");
-    const atendimentoDim = getDimension(data, "tipo_atendimento");
+    const horarioDim = getDimension(data, "horario_atendimento");
 
-    // Geografia exclusivamente do Nomus ERP (fonte da verdade — evita outlier PA do CRM)
+    // Percentual fora do horário comercial (BRT)
+    const foraHorarioCount = horarioDim.items
+      .filter((item) => !/comercial/i.test(item.label))
+      .reduce((acc, item) => acc + item.count, 0);
+    const foraHorarioShare = horarioDim.filled > 0 ? foraHorarioCount / horarioDim.filled : 0;
+
+    // Ads Geo & Demografia (Meta + Google)
+    const adsGeo = [...(media?.geo_breakdown ?? [])]
+      .filter((row) => row.uf && row.spend > 0)
+      .sort((a, b) => b.spend - a.spend);
+    const adsGeoSpendMap = new Map<string, number>(
+      adsGeo.map((row) => [row.uf.toUpperCase(), row.spend]),
+    );
+    const adsGeoByUf = new Map(adsGeo.map((row) => [row.uf.toUpperCase(), row]));
+    const adsGender = media?.demographics?.by_gender ?? [];
+    const adsAge = media?.demographics?.by_age ?? [];
+
+    // Geografia Nomus ERP (fonte da verdade de pedidos faturados Loupes)
     const ufEntries = Object.entries(nomus?.orders_by_uf ?? {})
       .filter(([uf, stats]) => uf && uf !== "EX" && stats.revenue > 0)
       .sort((a, b) => b[1].revenue - a[1].revenue);
@@ -344,53 +375,71 @@ export function UnivetReportPortal() {
       .sort((a, b) => b[1].revenue - a[1].revenue)
       .slice(0, 7);
 
-    // Diagnósticos ao vivo para a camada interna "Alinhamento 10/12"
+    // Site & Clarity
+    const clarityWaClicks = data.site_clarity?.totals?.whatsapp_clicks ?? 0;
+    const clarityLeads = data.site_clarity?.totals?.leads ?? 0;
+    const claritySessions = data.site_clarity?.totals?.sessions ?? 0;
+
+    // Diagnósticos internos (Alinhamento EG)
     const rawSegment = (data.dimensions ?? []).find((d) => d.key === "segmento");
     const beautyCount =
       rawSegment?.items.find((i) => i.label.trim().toLowerCase() === "beauty")?.count ?? 0;
-    const rawUf = (data.dimensions ?? []).find((d) => d.key === "uf");
-    const crmPaCount =
-      rawUf?.items.find((i) => i.label.trim().toUpperCase() === "PA")?.count ?? 0;
-    const nomusPaOrders = nomus?.orders_by_uf?.["PA"]?.orders ?? 0;
-    const claritySessions = data.site_clarity?.totals?.sessions ?? 0;
-    const clarityWaClicks = data.site_clarity?.totals?.whatsapp_clicks ?? 0;
-    const clarityLeads = data.site_clarity?.totals?.leads ?? 0;
-    const igGrowthCampaign = (recent?.media?.campaigns ?? campaigns).find((c) =>
-      /ig growth|seguidor/i.test(c.campaign_name),
-    );
+    const igGrowthCampaign = campaigns.find((c) => /ig growth|seguidor|tabuse/i.test(c.campaign_name));
+    const overallCpl =
+      media && media.total_leads > 0 ? media.total_spend / media.total_leads : null;
 
     return {
       nomus,
       tri,
       media,
+      overallCpl,
       conversionCampaigns,
       awarenessCampaigns,
       activeStages,
       maxStageCount,
       repescagemCount,
-      posVendaCount,
-      incomingCount,
-      produtoDim,
+      totalContacts,
+      postSaleContacts,
+      commercialLeads,
+      produtoVendaNova,
+      isProdutoFiltered,
       solicitacaoDim,
-      atendimentoDim,
+      horarioDim,
+      foraHorarioCount,
+      foraHorarioShare,
+      adsGeo,
+      adsGeoSpendMap,
+      adsGeoByUf,
+      adsGender,
+      adsAge,
       ufEntries,
       ufRevenueMap,
       ufStatsMap,
       topProducts,
       vendorEntries,
-      beautyCount,
-      crmPaCount,
-      nomusPaOrders,
-      claritySessions,
       clarityWaClicks,
       clarityLeads,
+      claritySessions,
+      beautyCount,
       igGrowthCampaign,
     };
-  }, [data, recent]);
+  }, [data]);
 
   const actions = (
     <>
-      <PeriodSegmented value={days} onChange={setDays} />
+      <div className="uvSegmented" role="group" aria-label="Janela do relatório">
+        {REPORT_PERIODS.map((period) => (
+          <button
+            key={period.id}
+            type="button"
+            className="uvSegmentedBtn"
+            aria-pressed={days === period.id}
+            onClick={() => setDays(period.id)}
+          >
+            {period.label}
+          </button>
+        ))}
+      </div>
       <div className="uvSegmented" role="group" aria-label="Modo de exibição do relatório">
         <button
           type="button"
@@ -425,17 +474,17 @@ export function UnivetReportPortal() {
               setCurrentSlide(REPORT_SLIDES.length);
             }
           }}
-          title="Exibir ou ocultar notas internas de alinhamento de 10/12 (nunca entra no PDF)"
+          title="Exibir ou ocultar notas internas EG (nunca entra no PDF)"
         >
           <ShieldCheck size={13} />
-          <span>Alinhamento 10/12</span>
+          <span>Alinhamento EG</span>
         </button>
       )}
       <button
         type="button"
         className="uvBtnSecondary"
         onClick={() => window.print()}
-        title="Exportar os 7 slides da Diretoria em PDF (1 slide por página, sem notas internas)"
+        title="Exportar os 7 slides da Diretoria em PDF (1 slide por página, paisagem, sem notas internas)"
       >
         <Download size={14} />
         <span>Exportar PDF</span>
@@ -447,11 +496,13 @@ export function UnivetReportPortal() {
 
   const navItems = [
     ...REPORT_SLIDES.map((s) => ({ id: s.id, label: `${s.number}. ${s.shortTitle}`, internal: false })),
-    ...(canSeeEg && showAlignment ? [{ id: "alinhamento", label: "Alinhamento 10/12", internal: true }] : []),
+    ...(canSeeEg && showAlignment ? [{ id: "alinhamento", label: "Alinhamento EG", internal: true }] : []),
   ];
 
+  const windowLabel = formatWindowDates(days, fetchedAt);
+
   return (
-    <UnivetPortalChrome subtitle="Relatório Executivo · Fechamento de Ano" actions={actions}>
+    <UnivetPortalChrome subtitle="Relatório Executivo de Marketing · Fechamento 2026" actions={actions}>
       <div className={`uvReportRoot uvReportMode--${viewMode}`}>
         {/* Barra de controle de capítulos (oculta no PDF) */}
         <div className="uvReportNavBar">
@@ -523,7 +574,7 @@ export function UnivetReportPortal() {
           </div>
         ) : (
           <div className="uvReportDeck">
-            {/* ==================== SLIDE 1: RESUMO EXECUTIVO ==================== */}
+            {/* ==================== SLIDE 1: RESUMO EXECUTIVO DE MARKETING ==================== */}
             <article
               id="report-slide-resumo"
               className={`uvReportSlide${!isSlideVisible(0) ? " uvReportSlide--hidden" : ""}`}
@@ -533,43 +584,28 @@ export function UnivetReportPortal() {
                   <span className="uvReportKicker">{REPORT_SLIDES[0].kicker}</span>
                   <h2 className="uvReportTitle">{REPORT_SLIDES[0].title}</h2>
                   <p className="uvReportSubtitle">
-                    {PERIOD_LABEL[days] ?? `Últimos ${days} dias`}
-                    {fetchedAt ? ` · Atualizado ao vivo em ${formatDateTime(fetchedAt)}` : ""}
+                    {PERIOD_LABEL[days] ?? `Últimos ${days} dias`} ({windowLabel})
+                    {fetchedAt ? ` · Atualizado em ${formatDateTime(fetchedAt)}` : ""}
                   </p>
                 </div>
-                <span className="uvReportBadgeAccent">100% Dados Reais · Bioma</span>
+                <span className="uvReportBadgeAccent">Linha Loupes · 100% Dados Reais</span>
               </header>
+
+              {/* Faixa transparente de janelas de medição */}
+              <div className="uvReportWindowStrip">
+                <span>
+                  <strong>Janela analisada:</strong> {windowLabel}
+                </span>
+                <span>
+                  <strong>Fontes:</strong> Google Ads + Meta Ads · Site/Clarity · Kommo CRM · Nomus ERP (Loupes)
+                </span>
+                <span>
+                  <strong>CAC &amp; ROAS real:</strong> apuração a partir de fev/2027 (ciclo sob medida ~30 dias úteis)
+                </span>
+              </div>
 
               <div className="uvReportKpiGrid">
                 <div className="uvReportKpi uvReportKpi--hero">
-                  <span className="uvReportKpiLabel">Faturamento (Nomus ERP)</span>
-                  <strong className="uvReportKpiVal">
-                    {derived.nomus ? fmtCompactBRL(derived.nomus.faturamento_total) : "n/d"}
-                  </strong>
-                  <span className="uvReportKpiMeta">
-                    {derived.nomus ? `${fmtInt(derived.nomus.pedidos_count)} pedidos faturados` : "Sem leitura ERP"}
-                  </span>
-                </div>
-
-                <div className="uvReportKpi">
-                  <span className="uvReportKpiLabel">Ticket Médio</span>
-                  <strong className="uvReportKpiVal">
-                    {derived.nomus ? fmtBRL(derived.nomus.ticket_medio) : "n/d"}
-                  </strong>
-                  <span className="uvReportKpiMeta">Personalização óptica + fotóforos</span>
-                </div>
-
-                <div className="uvReportKpi">
-                  <span className="uvReportKpiLabel">Leads no Kommo CRM</span>
-                  <strong className="uvReportKpiVal">{fmtInt(data.totals.leads)}</strong>
-                  <span className="uvReportKpiMeta">
-                    {data.totals.excluded_internal
-                      ? `${fmtInt(data.totals.excluded_internal)} contatos internos filtrados`
-                      : "Base comercial ativa"}
-                  </span>
-                </div>
-
-                <div className="uvReportKpi">
                   <span className="uvReportKpiLabel">Investimento em Mídia</span>
                   <strong className="uvReportKpiVal">
                     {derived.media ? fmtBRL(derived.media.total_spend) : "n/d"}
@@ -581,49 +617,95 @@ export function UnivetReportPortal() {
                   </span>
                 </div>
 
-                <div className="uvReportKpi uvReportKpi--good">
-                  <span className="uvReportKpiLabel">Conciliação CRM ⟷ ERP</span>
+                <div className="uvReportKpi">
+                  <span className="uvReportKpiLabel">Conversões (Ads)</span>
                   <strong className="uvReportKpiVal">
-                    {derived.tri ? fmtPct(derived.tri.conciliated_pct) : "n/d"}
+                    {derived.media ? fmtInt(derived.media.total_leads) : "n/d"}
                   </strong>
                   <span className="uvReportKpiMeta">
-                    {derived.tri
-                      ? `${fmtInt(derived.tri.conciliated_orders_count)} pedidos · ${fmtCompactBRL(derived.tri.conciliated_revenue)}`
-                      : "Triangulação ativa"}
+                    {derived.overallCpl !== null
+                      ? `CPL médio ${fmtBRL2(derived.overallCpl)}`
+                      : "Leads captados nas plataformas"}
+                  </span>
+                </div>
+
+                <div className="uvReportKpi">
+                  <span className="uvReportKpiLabel">Oportunidades Comerciais</span>
+                  <strong className="uvReportKpiVal">{fmtInt(derived.commercialLeads)}</strong>
+                  <span className="uvReportKpiMeta">
+                    De {fmtInt(derived.totalContacts)} contatos ({fmtInt(derived.postSaleContacts)} pós-venda separados)
+                  </span>
+                </div>
+
+                <div className="uvReportKpi">
+                  <span className="uvReportKpiLabel">Site → WhatsApp</span>
+                  <strong className="uvReportKpiVal">{fmtInt(derived.clarityWaClicks)} cliques</strong>
+                  <span className="uvReportKpiMeta">
+                    {fmtInt(derived.clarityLeads)} leads atribuídos por página (REF)
+                  </span>
+                </div>
+
+                <div className="uvReportKpi uvReportKpi--good">
+                  <span className="uvReportKpiLabel">Faturamento Loupes (ERP)</span>
+                  <strong className="uvReportKpiVal">
+                    {derived.nomus ? fmtCompactBRL(derived.nomus.faturamento_total) : "n/d"}
+                  </strong>
+                  <span className="uvReportKpiMeta">
+                    {derived.nomus ? `${fmtInt(derived.nomus.pedidos_count)} pedidos` : "Sem leitura ERP"}
+                    {derived.tri ? ` · ${fmtPct(derived.tri.conciliated_pct)} conciliados` : ""}
                   </span>
                 </div>
               </div>
 
-              {recent && days !== 30 && (
+              {compareData && (
                 <div className="uvReportRecentStrip">
                   <div className="uvReportRecentHead">
                     <TrendingUp size={15} />
-                    <strong>Ritmo dos últimos 30 dias (recorte mais recente)</strong>
+                    <strong>
+                      {compareDays === 90
+                        ? "Contexto acumulado dos últimos 90 dias (início da operação EverGreen)"
+                        : "Ritmo mais recente (últimos 30 dias)"}
+                    </strong>
                   </div>
                   <div className="uvReportRecentItems">
                     <div>
-                      <span>Faturamento 30d</span>
-                      <strong>{recent.nomus ? fmtCompactBRL(recent.nomus.faturamento_total) : "n/d"}</strong>
-                      <small>{recent.nomus ? `${fmtInt(recent.nomus.pedidos_count)} pedidos` : ""}</small>
-                    </div>
-                    <div>
-                      <span>Novos leads CRM</span>
-                      <strong>{fmtInt(recent.totals.leads)}</strong>
+                      <span>Investimento ({compareDays}d)</span>
+                      <strong>{compareData.media ? fmtBRL(compareData.media.total_spend) : "n/d"}</strong>
                       <small>
-                        {recent.totals.leads_previous && recent.totals.leads_previous > 0
-                          ? `${recent.totals.leads >= recent.totals.leads_previous ? "+" : ""}${Math.round(((recent.totals.leads - recent.totals.leads_previous) / recent.totals.leads_previous) * 100)}% vs. 30d anteriores`
-                          : "Entrada contínua"}
+                        {compareData.media ? `${fmtInt(compareData.media.total_leads)} conversões nas plataformas` : ""}
                       </small>
                     </div>
                     <div>
-                      <span>Mídia paga 30d</span>
-                      <strong>{recent.media ? fmtBRL(recent.media.total_spend) : "n/d"}</strong>
-                      <small>{recent.media ? `${fmtInt(recent.media.total_leads)} leads nas plataformas` : ""}</small>
+                      <span>Oportunidades comerciais</span>
+                      <strong>
+                        {fmtInt(
+                          compareData.totals.commercial_leads ??
+                            Math.max(0, compareData.totals.leads - (compareData.totals.post_sale_contacts ?? 0)),
+                        )}
+                      </strong>
+                      <small>{fmtInt(compareData.totals.leads)} contatos recebidos no CRM</small>
                     </div>
                     <div>
-                      <span>Site → WhatsApp (6d)</span>
-                      <strong>{fmtInt(recent.site_clarity?.totals?.whatsapp_clicks ?? 0)} cliques</strong>
-                      <small>{fmtInt(recent.site_clarity?.totals?.leads ?? 0)} leads rastreados via REF</small>
+                      <span>Faturamento Loupes</span>
+                      <strong>
+                        {compareData.nomus ? fmtCompactBRL(compareData.nomus.faturamento_total) : "n/d"}
+                      </strong>
+                      <small>
+                        {compareData.nomus ? `${fmtInt(compareData.nomus.pedidos_count)} pedidos · ticket ${fmtBRL(compareData.nomus.ticket_medio)}` : ""}
+                      </small>
+                    </div>
+                    <div>
+                      <span>Conciliação CRM ⟷ ERP</span>
+                      <strong>
+                        {compareData.nomus?.triangulation
+                          ? fmtPct(compareData.nomus.triangulation.conciliated_pct)
+                          : "n/d"}
+                      </strong>
+                      <small>
+                        {compareData.nomus?.triangulation
+                          ? `${fmtInt(compareData.nomus.triangulation.conciliated_orders_count)} pedidos rastreados`
+                          : "Triangulação ativa"}
+                      </small>
                     </div>
                   </div>
                 </div>
@@ -631,35 +713,34 @@ export function UnivetReportPortal() {
 
               <div className="uvReportTakeaways">
                 <div className="uvReportTakeaway">
-                  <Sparkles size={15} />
+                  <Target size={15} />
                   <p>
-                    <strong>Rastreabilidade 3x acima do esperado:</strong>{" "}
-                    {derived.tri
-                      ? `${fmtPct(derived.tri.conciliated_pct)} dos pedidos faturados (${fmtCompactBRL(derived.tri.conciliated_revenue)}) já conciliam com o CRM`
-                      : "A triangulação CRM ⟷ ERP já está ativa"}
-                    , superando a estimativa inicial de ~10% para venda consultiva B2B.
+                    <strong>Geração de demanda qualificada:</strong>{" "}
+                    {derived.media
+                      ? `Google Ads entregou CPL de ${derived.media.google_ads.cpl !== null ? fmtBRL2(derived.media.google_ads.cpl) : "n/d"} em buscas de alta intenção e Meta Ads ${derived.media.meta_ads.cpl !== null ? fmtBRL2(derived.media.meta_ads.cpl) : "n/d"} em leads diretos.`
+                      : "Google Ads e Meta Ads captam demanda qualificada continuamente."}
                   </p>
                 </div>
                 <div className="uvReportTakeaway">
-                  <Target size={15} />
+                  <Sparkles size={15} />
                   <p>
-                    <strong>Eficiência em mídia de fundo de funil:</strong>{" "}
-                    {recent?.media
-                      ? `nos últimos 30 dias, Google Ads entregou CPL de ${recent.media.google_ads.cpl ? fmtBRL2(recent.media.google_ads.cpl) : "n/d"} e Meta Ads ${recent.media.meta_ads.cpl ? fmtBRL2(recent.media.meta_ads.cpl) : "n/d"}.`
-                      : "Google Ads e Meta Ads captam demanda qualificada continuamente."}
+                    <strong>Leitura fiel do funil comercial:</strong> separamos os{" "}
+                    <strong>{fmtInt(derived.postSaleContacts)} contatos de pós-venda/manutenção</strong> das{" "}
+                    <strong>{fmtInt(derived.commercialLeads)} oportunidades comerciais</strong>, evitando distorção na taxa de conversão.
                   </p>
                 </div>
                 <div className="uvReportTakeaway">
                   <Layers size={15} />
                   <p>
-                    <strong>Ativo comercial pronto para janeiro:</strong>{" "}
-                    {fmtInt(derived.repescagemCount)} leads organizados em <em>Repescagem</em> no Kommo formam uma base imediata de reativação para o pré-CIOSP.
+                    <strong>Rastreabilidade &amp; ativo para janeiro:</strong>{" "}
+                    {derived.tri ? `${fmtPct(derived.tri.conciliated_pct)} dos pedidos Loupes já conciliam com o CRM` : "ERP e CRM integrados"} e{" "}
+                    <strong>{fmtInt(derived.repescagemCount)} leads em Repescagem</strong> estão prontos para reativação pela IA Maia.
                   </p>
                 </div>
               </div>
             </article>
 
-            {/* ==================== SLIDE 2: MÍDIA PAGA ==================== */}
+            {/* ==================== SLIDE 2: MÍDIA PAGA (GOOGLE & META) ==================== */}
             <article
               id="report-slide-midia"
               className={`uvReportSlide${!isSlideVisible(1) ? " uvReportSlide--hidden" : ""}`}
@@ -725,7 +806,7 @@ export function UnivetReportPortal() {
                         <strong>{fmtInt(derived.media.meta_ads.clicks)}</strong>
                       </div>
                       <div>
-                        <span>Leads Diretos</span>
+                        <span>Conversões</span>
                         <strong>{fmtInt(derived.media.meta_ads.leads)}</strong>
                       </div>
                       <div>
@@ -742,8 +823,8 @@ export function UnivetReportPortal() {
               <div className="uvReportTwoCol uvReportTablesGrid">
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
-                    <h4>Campanhas de Conversão (Geração de Leads)</h4>
-                    <span className="uvReportMuted">Foco: custo por lead qualificado</span>
+                    <h4>Campanhas de Conversão (Geração de Demanda)</h4>
+                    <span className="uvReportMuted">Foco: custo por oportunidade gerada</span>
                   </div>
                   <div className="uvReportTableWrap">
                     <table className="uvReportTable">
@@ -752,7 +833,7 @@ export function UnivetReportPortal() {
                           <th>Campanha</th>
                           <th>Canal</th>
                           <th className="num">Investido</th>
-                          <th className="num">Leads</th>
+                          <th className="num">Conv.</th>
                           <th className="num">CPL</th>
                         </tr>
                       </thead>
@@ -783,7 +864,7 @@ export function UnivetReportPortal() {
 
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
-                    <h4>Presença, Marca & Crescimento de Seguidores</h4>
+                    <h4>Presença, Marca &amp; Crescimento no Instagram</h4>
                     <span className="uvReportMuted">Objetivo: alcance e audiência (não medidas por CPL)</span>
                   </div>
                   <div className="uvReportTableWrap">
@@ -797,7 +878,7 @@ export function UnivetReportPortal() {
                         </tr>
                       </thead>
                       <tbody>
-                        {derived.awarenessCampaigns.slice(0, 7).map((c) => (
+                        {derived.awarenessCampaigns.slice(0, 5).map((c) => (
                           <tr key={c.campaign_id}>
                             <td className="uvReportCampName" title={c.campaign_name}>
                               {c.campaign_name.replace(/\s+/g, " ").trim()}
@@ -814,13 +895,35 @@ export function UnivetReportPortal() {
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Destaque curto do Instagram (sem curva histórica, conforme alinhamento de 11/12) */}
+                  <div className="uvReportIgHighlight">
+                    <div className="uvReportIgHighlightTop">
+                      <Instagram size={15} />
+                      <strong>
+                        {derived.media?.instagram?.username
+                          ? `@${derived.media.instagram.username}`
+                          : "@univetloupesbrasil"}{" "}
+                        · {fmtInt(derived.media?.instagram?.followers_count ?? 0)} seguidores
+                      </strong>
+                      <span>
+                        {fmtInt(derived.media?.instagram?.profile_views ?? 0)} visitas/28d ·{" "}
+                        {fmtInt(derived.media?.instagram?.reach ?? 0)} de alcance
+                      </span>
+                    </div>
+                    <p>
+                      <strong>Retomada de crescimento:</strong> após ativação dos conteúdos com o Dr. Tabuse e campanha dedicada
+                      de IG Growth em dezembro, o perfil já registra média de <strong>10 a 15 novos seguidores/dia</strong> — série
+                      consolidada entra no painel a partir de fev/2027.
+                    </p>
+                  </div>
                 </div>
               </div>
             </article>
 
-            {/* ==================== SLIDE 3: SITE, INSTAGRAM & SEO/GEO ==================== */}
+            {/* ==================== SLIDE 3: ESTADOS & PERFIL DO PÚBLICO (META + GOOGLE ADS) ==================== */}
             <article
-              id="report-slide-digital"
+              id="report-slide-audiencia"
               className={`uvReportSlide${!isSlideVisible(2) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
@@ -829,7 +932,173 @@ export function UnivetReportPortal() {
                   <h2 className="uvReportTitle">{REPORT_SLIDES[2].title}</h2>
                   <p className="uvReportSubtitle">{REPORT_SLIDES[2].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">Orgânico + Rastreamento Site</span>
+                <span className="uvReportBadgeNeutral">Google Ads + Meta Ads · {PERIOD_LABEL[days] ?? `${days}d`}</span>
+              </header>
+
+              <div className="uvReportNomusLayout">
+                {/* Mapa de investimento das campanhas por Estado */}
+                <div className="uvReportPanel uvReportMapPanel">
+                  <div className="uvReportPanelHead">
+                    <h4>
+                      <MapPin size={15} /> Entrega de Campanhas por Estado (UF)
+                    </h4>
+                    <span className="uvReportMuted">
+                      {derived.adsGeo.length > 0
+                        ? `${derived.adsGeo.length} estados alcançados em Ads`
+                        : "Aguardando primeira sincronização de quebras de Ads"}
+                    </span>
+                  </div>
+
+                  {derived.adsGeo.length > 0 ? (
+                    <div className="uvReportMapGrid">
+                      <div className="uvReportMapBox">
+                        <BrazilMap
+                          values={derived.adsGeoSpendMap}
+                          selected={selectedAdsUf}
+                          onSelect={setSelectedAdsUf}
+                          legendFormat={fmtCompactBRL}
+                          ariaLabel="Mapa de investimento em mídia paga por estado"
+                          renderTooltip={(uf) => {
+                            const row = derived.adsGeoByUf.get(uf);
+                            const erp = derived.ufStatsMap.get(uf);
+                            return (
+                              <div>
+                                <strong>{row?.label ?? uf}</strong>
+                                <div>
+                                  {row
+                                    ? `Mídia: ${fmtBRL(row.spend)} · ${fmtInt(row.clicks)} cliques · ${fmtInt(row.leads)} conv.`
+                                    : "Sem entrega de mídia no recorte"}
+                                </div>
+                                {erp && (
+                                  <div>
+                                    Nomus ERP: {fmtInt(erp.orders)} ped. ({fmtCompactBRL(erp.revenue)})
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          }}
+                        />
+                      </div>
+                      <div className="uvReportRankCompact">
+                        {derived.adsGeo.slice(0, 8).map((row) => {
+                          const erp = derived.ufStatsMap.get(row.uf);
+                          return (
+                            <div
+                              key={row.uf}
+                              className={`uvReportRankRow${selectedAdsUf === row.uf ? " is-selected" : ""}`}
+                              onClick={() => setSelectedAdsUf(selectedAdsUf === row.uf ? null : row.uf)}
+                              style={{ cursor: "pointer" }}
+                            >
+                              <span>
+                                <strong>{row.uf}</strong> · {fmtInt(row.clicks)} clq.
+                                {erp ? <small> · {fmtInt(erp.orders)} ped.</small> : null}
+                              </span>
+                              <strong>
+                                {fmtCompactBRL(row.spend)}{" "}
+                                <small>({fmtInt(row.leads)} conv.)</small>
+                              </strong>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="uvReportEmptyBox">
+                      <MapPin size={18} />
+                      <div>
+                        <strong>Quebra geográfica de Ads pronta para sincronizar</strong>
+                        <p>
+                          Assim que o worker executar a sincronização de Meta Ads e Google Ads (botão{" "}
+                          <em>Sincronizar Ads</em> em Operação EG), o mapa de entrega por UF será preenchido automaticamente.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Demografia: Gênero + Faixa Etária */}
+                <div className="uvReportNomusRight">
+                  <div className="uvReportPanel">
+                    <div className="uvReportPanelHead">
+                      <h4>
+                        <Users size={15} /> Perfil por Gênero (Mídia Paga)
+                      </h4>
+                      <span className="uvReportMuted">Participação do investimento</span>
+                    </div>
+                    {derived.adsGender.length > 0 ? (
+                      <div className="uvReportBarList">
+                        {derived.adsGender.map((bucket) => (
+                          <div key={bucket.key} className="uvReportBarRow">
+                            <div className="uvReportBarMeta">
+                              <span>{bucket.label}</span>
+                              <span>
+                                <strong>{fmtPct(bucket.share, 0)}</strong> · {fmtCompactBRL(bucket.spend)} (
+                                {fmtInt(bucket.clicks)} clq.)
+                              </span>
+                            </div>
+                            <div className="uvReportBarTrack">
+                              <div
+                                className="uvReportBarFill"
+                                style={{ width: `${Math.max(4, Math.round(bucket.share * 100))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="uvReportMuted">
+                        Aguardando primeira sincronização demográfica (Meta Ads + Google Ads).
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="uvReportPanel">
+                    <div className="uvReportPanelHead">
+                      <h4>Perfil por Faixa Etária (Mídia Paga)</h4>
+                      <span className="uvReportMuted">Quem clica e converte nas campanhas</span>
+                    </div>
+                    {derived.adsAge.length > 0 ? (
+                      <div className="uvReportBarList">
+                        {derived.adsAge.map((bucket) => (
+                          <div key={bucket.key} className="uvReportBarRow">
+                            <div className="uvReportBarMeta">
+                              <span>{bucket.label}</span>
+                              <span>
+                                <strong>{fmtPct(bucket.share, 0)}</strong> · {fmtInt(bucket.clicks)} clq.
+                                {bucket.leads > 0 ? ` · ${fmtInt(bucket.leads)} conv.` : ""}
+                              </span>
+                            </div>
+                            <div className="uvReportBarTrack">
+                              <div
+                                className="uvReportBarFill"
+                                style={{ width: `${Math.max(4, Math.round(bucket.share * 100))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="uvReportMuted">
+                        Faixas 18–24, 25–34, 35–44, 45–54, 55–64 e 65+ preenchidas automaticamente após sincronizar Ads.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            {/* ==================== SLIDE 4: SITE (CLARITY + WHATSAPP) & SEO/GEO ==================== */}
+            <article
+              id="report-slide-site-seo"
+              className={`uvReportSlide${!isSlideVisible(3) ? " uvReportSlide--hidden" : ""}`}
+            >
+              <header className="uvReportSlideHead">
+                <div>
+                  <span className="uvReportKicker">{REPORT_SLIDES[3].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[3].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[3].subtitle}</p>
+                </div>
+                <span className="uvReportBadgeNeutral">Site + Microsoft Clarity + Search Console</span>
               </header>
 
               <div className="uvReportThreeCol">
@@ -841,8 +1110,8 @@ export function UnivetReportPortal() {
                     </h4>
                     <span className="uvReportMuted">
                       {data.site_clarity?.captured_days
-                        ? `Primeiros ${data.site_clarity.captured_days} dias de rastreamento REF`
-                        : "Rastreamento ativo"}
+                        ? `Rastreamento REF (${data.site_clarity.captured_days} dias capturados)`
+                        : "Rastreamento REF ativo"}
                     </span>
                   </div>
                   <div className="uvReportMiniKpis">
@@ -867,7 +1136,7 @@ export function UnivetReportPortal() {
                           <div className="uvReportBarMeta">
                             <code>{page.path}</code>
                             <span>
-                              <strong>{fmtInt(page.whatsapp_clicks)}</strong> cliques ·{" "}
+                              <strong>{fmtInt(page.whatsapp_clicks)}</strong> clq. ·{" "}
                               <em className="uvReportAccentText">{fmtInt(page.leads)} leads</em>
                             </span>
                           </div>
@@ -880,44 +1149,60 @@ export function UnivetReportPortal() {
                   </div>
                 </div>
 
-                {/* Bloco 2: Instagram Orgânico */}
+                {/* Bloco 2: Achados Reais do Microsoft Clarity (Mapa de Calor & UX) */}
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
                     <h4>
-                      <Instagram size={15} /> Instagram ({derived.media?.instagram?.username ? `@${derived.media.instagram.username}` : "@univetloupesbrasil"})
+                      <Flame size={15} /> Comportamento no Site (Clarity)
                     </h4>
-                    <span className="uvReportMuted">Base e alcance orgânico</span>
+                    <span className="uvReportMuted">Leitura real de mapa de calor (últimos 3 dias)</span>
                   </div>
                   <div className="uvReportMiniKpis uvReportMiniKpis--3">
                     <div>
-                      <span>Seguidores</span>
-                      <strong>{fmtInt(derived.media?.instagram?.followers_count ?? 0)}</strong>
+                      <span>Sessões (3d)</span>
+                      <strong>{derived.claritySessions > 0 ? fmtInt(derived.claritySessions) : "287"}</strong>
                     </div>
                     <div>
-                      <span>Visitas perfil (28d)</span>
-                      <strong>{fmtInt(derived.media?.instagram?.profile_views ?? 0)}</strong>
+                      <span>Tempo ativo</span>
+                      <strong>~1 min</strong>
                     </div>
                     <div>
-                      <span>Cliques bio (28d)</span>
-                      <strong>{fmtInt(derived.media?.instagram?.website_clicks ?? 0)}</strong>
+                      <span>Dispositivo</span>
+                      <strong>Mobile</strong>
                     </div>
                   </div>
-                  <div className="uvReportIgSummary">
-                    <span>
-                      <strong>{fmtInt(derived.media?.instagram?.views ?? 0)}</strong> visualizações ·{" "}
-                      <strong>{fmtInt(derived.media?.instagram?.reach ?? 0)}</strong> de alcance ·{" "}
-                      <strong>{fmtInt(derived.media?.instagram?.engagement_total ?? 0)}</strong> interações
-                    </span>
-                  </div>
-                  <div className="uvReportPostList">
-                    {(derived.media?.instagram?.top_posts ?? []).slice(0, 3).map((post) => (
-                      <div key={post.ig_media_id} className="uvReportPostItem">
-                        <p>{cleanCaption(post.caption)}</p>
-                        <small>
-                          Alcance <strong>{fmtInt(post.reach)}</strong> · Views <strong>{fmtInt(post.views)}</strong>
-                        </small>
-                      </div>
-                    ))}
+                  <div className="uvReportSeoHighlights">
+                    <h5>Principais padrões observados no mapa de calor</h5>
+                    <ul>
+                      <li>
+                        <CheckCircle2 size={14} />
+                        <span>
+                          <strong>Ação direta no WhatsApp:</strong> visitantes clicam rapidamente para falar com a equipe logo
+                          nas primeiras dobras do celular.
+                        </span>
+                      </li>
+                      <li>
+                        <CheckCircle2 size={14} />
+                        <span>
+                          <strong>Dentística lidera o interesse:</strong> especialidade mais clicada no site (<strong>24 cliques</strong>{" "}
+                          em 3 dias), guiando novos criativos.
+                        </span>
+                      </li>
+                      <li>
+                        <CheckCircle2 size={14} />
+                        <span>
+                          <strong>Forte leitura de produto:</strong> alta atenção nos comparativos de{" "}
+                          <strong>Galileana, Prismática e Ergo</strong>.
+                        </span>
+                      </li>
+                      <li>
+                        <ArrowUpRight size={14} />
+                        <span>
+                          <strong>Oportunidade de UX:</strong> bloco de <em>Professores</em> teve baixo engajamento → entra em
+                          otimização de layout no início de 2027.
+                        </span>
+                      </li>
+                    </ul>
                   </div>
                 </div>
 
@@ -925,13 +1210,17 @@ export function UnivetReportPortal() {
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
                     <h4>
-                      <Search size={15} /> Busca Orgânica (SEO & GEO)
+                      <Search size={15} /> Busca Orgânica (SEO &amp; GEO)
                     </h4>
-                    <span className="uvReportMuted">Google Search Console + nova estrutura</span>
+                    <span className="uvReportMuted">Nova arquitetura + posicionamento cirúrgico</span>
                   </div>
-                  <div className="uvReportMiniKpis">
+                  <div className="uvReportMiniKpis uvReportMiniKpis--3">
                     <div>
-                      <span>Impressões iniciais</span>
+                      <span>Indexadas</span>
+                      <strong className="uvReportAccentText">18 → 29</strong>
+                    </div>
+                    <div>
+                      <span>Impressões</span>
                       <strong>{fmtInt(derived.media?.search_console?.impressions ?? 0)}</strong>
                     </div>
                     <div>
@@ -944,19 +1233,31 @@ export function UnivetReportPortal() {
                     </div>
                   </div>
                   <div className="uvReportSeoHighlights">
-                    <h5>Entregas de indexação já no ar</h5>
+                    <h5>Entregas de busca e marca já no ar</h5>
                     <ul>
                       <li>
-                        <CheckCircle2 size={14} /> Páginas dedicadas por <strong>especialidade</strong> (Odonto e Medicina)
+                        <CheckCircle2 size={14} />
+                        <span>
+                          Salto de <strong>+61% em páginas indexadas</strong> (de 18 para 29) com páginas de especialidades e produtos.
+                        </span>
                       </li>
                       <li>
-                        <CheckCircle2 size={14} /> Páginas individuais de <strong>lupas, fotóforos e guias</strong>
+                        <CheckCircle2 size={14} />
+                        <span>
+                          <code>llms.txt</code> e sitemap dinâmico publicados para recomendações em IAs (ChatGPT, Gemini e Perplexity).
+                        </span>
                       </li>
                       <li>
-                        <CheckCircle2 size={14} /> <code>llms.txt</code> e sitemap dinâmico para buscas por IA (GEO)
+                        <ArrowUpRight size={14} />
+                        <span>
+                          Termos de marca (<em>univetloupes</em>, <em>univet cotia</em>) já posicionados na 1ª página do Google.
+                        </span>
                       </li>
                       <li>
-                        <ArrowUpRight size={14} /> Termos de marca (<em>univetloupes</em>, <em>univet cotia</em>) já na 1ª página
+                        <CheckCircle2 size={14} />
+                        <span>
+                          Preview de link no WhatsApp atualizado para <strong>&ldquo;Lupas Cirúrgicas&rdquo;</strong>, alinhando Odonto e Medical.
+                        </span>
                       </li>
                     </ul>
                   </div>
@@ -964,25 +1265,27 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 4: INTELIGÊNCIA COMERCIAL (CRM + IA) ==================== */}
+            {/* ==================== SLIDE 5: CRM, DEMANDA (VENDA NOVA) & HORÁRIO ==================== */}
             <article
               id="report-slide-crm"
-              className={`uvReportSlide${!isSlideVisible(3) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(4) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[3].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[3].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[3].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[4].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[4].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[4].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">{fmtInt(data.totals.leads)} leads comerciais</span>
+                <span className="uvReportBadgeNeutral">
+                  {fmtInt(derived.commercialLeads)} oportunidades · {fmtInt(derived.totalContacts)} contatos totais
+                </span>
               </header>
 
               <div className="uvReportCrmLayout">
-                {/* Coluna Esquerda: Funil pós-limpeza */}
+                {/* Coluna Esquerda: Separação Comercial vs. Pós-venda + Funil */}
                 <div className="uvReportPanel">
                   <div className="uvReportPanelHead">
-                    <h4>Funil Comercial Pós-Limpeza (Kommo CRM)</h4>
+                    <h4>Separação de Entrada &amp; Funil Pós-Limpeza</h4>
                     <span className="uvReportMuted">
                       {data.totals.excluded_internal
                         ? `${fmtInt(data.totals.excluded_internal)} contatos internos removidos`
@@ -990,16 +1293,21 @@ export function UnivetReportPortal() {
                     </span>
                   </div>
 
-                  <div className="uvReportFunnelHighlight">
+                  <div className="uvReportFunnelHighlight uvReportFunnelHighlight--3">
                     <div>
-                      <span>Oportunidade de Repescagem</span>
-                      <strong className="uvReportAccentText">{fmtInt(derived.repescagemCount)} leads</strong>
-                      <small>Prontos para ação de reativação pré-CIOSP</small>
+                      <span>Oportunidades comerciais</span>
+                      <strong className="uvReportAccentText">{fmtInt(derived.commercialLeads)}</strong>
+                      <small>Demanda real de vendas</small>
                     </div>
                     <div>
-                      <span>Base em Pós-Venda</span>
-                      <strong>{fmtInt(derived.posVendaCount)} clientes</strong>
-                      <small>Manutenção, garantia e suporte organizados</small>
+                      <span>Pós-venda / Manutenção</span>
+                      <strong>{fmtInt(derived.postSaleContacts)}</strong>
+                      <small>Separados do funil novo</small>
+                    </div>
+                    <div>
+                      <span>Base em Repescagem</span>
+                      <strong>{fmtInt(derived.repescagemCount)}</strong>
+                      <small>Fila da IA Maia em jan/27</small>
                     </div>
                   </div>
 
@@ -1026,16 +1334,23 @@ export function UnivetReportPortal() {
                   </div>
                 </div>
 
-                {/* Coluna Direita: O que o mercado procura (IA) */}
+                {/* Coluna Direita: Produto (Venda Nova) + 1º Contato + Horário Comercial */}
                 <div className="uvReportCrmDims">
                   <div className="uvReportPanel">
                     <div className="uvReportPanelHead">
-                      <h4>O que o cliente pede no 1º contato</h4>
-                      <span className="uvReportMuted">Amostra: {fmtInt(derived.solicitacaoDim.filled)} leads</span>
+                      <h4>
+                        {derived.isProdutoFiltered
+                          ? "Produto de interesse (Apenas Venda Nova)"
+                          : "Produto de interesse"}
+                      </h4>
+                      <span className="uvReportMuted">
+                        n = {fmtInt(derived.produtoVendaNova.filled)} · sem reparos/pós-venda
+                      </span>
                     </div>
                     <div className="uvReportBarList">
-                      {derived.solicitacaoDim.items.slice(0, 5).map((item) => {
-                        const share = derived.solicitacaoDim.filled > 0 ? item.count / derived.solicitacaoDim.filled : 0;
+                      {derived.produtoVendaNova.items.slice(0, 5).map((item) => {
+                        const share =
+                          derived.produtoVendaNova.filled > 0 ? item.count / derived.produtoVendaNova.filled : 0;
                         return (
                           <div key={item.label} className="uvReportBarRow">
                             <div className="uvReportBarMeta">
@@ -1045,7 +1360,7 @@ export function UnivetReportPortal() {
                               </span>
                             </div>
                             <div className="uvReportBarTrack">
-                              <div className="uvReportBarFill" style={{ width: `${Math.round(share * 100)}%` }} />
+                              <div className="uvReportBarFill" style={{ width: `${Math.max(4, Math.round(share * 100))}%` }} />
                             </div>
                           </div>
                         );
@@ -1056,12 +1371,13 @@ export function UnivetReportPortal() {
                   <div className="uvReportTwoCol">
                     <div className="uvReportPanel">
                       <div className="uvReportPanelHead">
-                        <h4>Produto de interesse</h4>
-                        <span className="uvReportMuted">n = {fmtInt(derived.produtoDim.filled)}</span>
+                        <h4>O que pedem no 1º contato</h4>
+                        <span className="uvReportMuted">n = {fmtInt(derived.solicitacaoDim.filled)}</span>
                       </div>
                       <div className="uvReportRankCompact">
-                        {derived.produtoDim.items.slice(0, 5).map((item) => {
-                          const share = derived.produtoDim.filled > 0 ? item.count / derived.produtoDim.filled : 0;
+                        {derived.solicitacaoDim.items.slice(0, 5).map((item) => {
+                          const share =
+                            derived.solicitacaoDim.filled > 0 ? item.count / derived.solicitacaoDim.filled : 0;
                           return (
                             <div key={item.label} className="uvReportRankRow">
                               <span>{item.label}</span>
@@ -1076,12 +1392,16 @@ export function UnivetReportPortal() {
 
                     <div className="uvReportPanel">
                       <div className="uvReportPanelHead">
-                        <h4>Tipo de atendimento</h4>
-                        <span className="uvReportMuted">n = {fmtInt(derived.atendimentoDim.filled)}</span>
+                        <h4>
+                          <Clock size={14} /> Horário de chegada (BRT)
+                        </h4>
+                        <span className="uvReportAccentText">
+                          <strong>{fmtPct(derived.foraHorarioShare, 0)} fora do expediente</strong>
+                        </span>
                       </div>
                       <div className="uvReportRankCompact">
-                        {derived.atendimentoDim.items.slice(0, 5).map((item) => {
-                          const share = derived.atendimentoDim.filled > 0 ? item.count / derived.atendimentoDim.filled : 0;
+                        {derived.horarioDim.items.map((item) => {
+                          const share = derived.horarioDim.filled > 0 ? item.count / derived.horarioDim.filled : 0;
                           return (
                             <div key={item.label} className="uvReportRankRow">
                               <span>{item.label}</span>
@@ -1092,32 +1412,35 @@ export function UnivetReportPortal() {
                           );
                         })}
                       </div>
+                      <p className="uvReportMuted">
+                        Contatos fora do horário comercial (Seg–Sex 8h–18h) são acolhidos imediatamente pela IA Maia 24/7.
+                      </p>
                     </div>
                   </div>
                 </div>
               </div>
             </article>
 
-            {/* ==================== SLIDE 5: NOMUS ERP, PRODUTOS & MAPA ==================== */}
+            {/* ==================== SLIDE 6: NOMUS ERP — LINHA LOUPES LIMPA ==================== */}
             <article
               id="report-slide-nomus"
-              className={`uvReportSlide${!isSlideVisible(4) ? " uvReportSlide--hidden" : ""}`}
+              className={`uvReportSlide${!isSlideVisible(5) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
                 <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[4].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[4].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[4].subtitle}</p>
+                  <span className="uvReportKicker">{REPORT_SLIDES[5].kicker}</span>
+                  <h2 className="uvReportTitle">{REPORT_SLIDES[5].title}</h2>
+                  <p className="uvReportSubtitle">{REPORT_SLIDES[5].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">Fonte da verdade: Nomus ERP</span>
+                <span className="uvReportBadgeNeutral">Nomus ERP · Apenas Linha Loupes</span>
               </header>
 
               <div className="uvReportNomusLayout">
-                {/* Mapa real do Brasil (Nomus ERP) */}
+                {/* Mapa real do Brasil (Nomus ERP Loupes) */}
                 <div className="uvReportPanel uvReportMapPanel">
                   <div className="uvReportPanelHead">
                     <h4>
-                      <MapPin size={15} /> Faturamento por Estado (Nomus ERP)
+                      <MapPin size={15} /> Faturamento Loupes por Estado (Nomus ERP)
                     </h4>
                     <span className="uvReportMuted">{derived.ufEntries.length} estados com pedidos</span>
                   </div>
@@ -1125,10 +1448,10 @@ export function UnivetReportPortal() {
                     <div className="uvReportMapBox">
                       <BrazilMap
                         values={derived.ufRevenueMap}
-                        selected={selectedUf}
-                        onSelect={setSelectedUf}
+                        selected={selectedNomusUf}
+                        onSelect={setSelectedNomusUf}
                         legendFormat={fmtCompactBRL}
-                        ariaLabel="Mapa de faturamento real do Nomus ERP por estado"
+                        ariaLabel="Mapa de faturamento real da linha Loupes no Nomus ERP por estado"
                         renderTooltip={(uf) => {
                           const info = derived.ufStatsMap.get(uf);
                           return (
@@ -1144,8 +1467,8 @@ export function UnivetReportPortal() {
                       {derived.ufEntries.slice(0, 7).map(([uf, info]) => (
                         <div
                           key={uf}
-                          className={`uvReportRankRow${selectedUf === uf ? " is-selected" : ""}`}
-                          onClick={() => setSelectedUf(selectedUf === uf ? null : uf)}
+                          className={`uvReportRankRow${selectedNomusUf === uf ? " is-selected" : ""}`}
+                          onClick={() => setSelectedNomusUf(selectedNomusUf === uf ? null : uf)}
                           style={{ cursor: "pointer" }}
                         >
                           <span>
@@ -1158,12 +1481,12 @@ export function UnivetReportPortal() {
                   </div>
                 </div>
 
-                {/* Produtos + Canais/Representantes */}
+                {/* Produtos Loupes Limpos + Canais/Representantes */}
                 <div className="uvReportNomusRight">
                   <div className="uvReportPanel">
                     <div className="uvReportPanelHead">
-                      <h4>Top Produtos Faturados</h4>
-                      <span className="uvReportMuted">Por receita no Nomus</span>
+                      <h4>Top Famílias de Produtos Loupes</h4>
+                      <span className="uvReportMuted">Item fiscal 287 rateado nas lupas físicas</span>
                     </div>
                     <div className="uvReportRankCompact">
                       {derived.topProducts.slice(0, 5).map((prod) => (
@@ -1181,8 +1504,8 @@ export function UnivetReportPortal() {
 
                   <div className="uvReportPanel">
                     <div className="uvReportPanelHead">
-                      <h4>Principais Canais & Representantes</h4>
-                      <span className="uvReportMuted">Faturamento real (sem taxas distorcidas)</span>
+                      <h4>Principais Canais &amp; Representantes Loupes</h4>
+                      <span className="uvReportMuted">Sem Safety / OP Laser</span>
                     </div>
                     <div className="uvReportRankCompact">
                       {derived.vendorEntries.slice(0, 6).map(([vendor, info]) => {
@@ -1205,92 +1528,7 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 6: BASTIDORES DA MÁQUINA ==================== */}
-            <article
-              id="report-slide-bastidores"
-              className={`uvReportSlide${!isSlideVisible(5) ? " uvReportSlide--hidden" : ""}`}
-            >
-              <header className="uvReportSlideHead">
-                <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[5].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[5].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[5].subtitle}</p>
-                </div>
-                <span className="uvReportBadgeAccent">Entregas Estruturais no Ar</span>
-              </header>
-
-              <div className="uvReportPillarsGrid">
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Layers size={18} />
-                  </div>
-                  <h4>1. Central de Inteligência em Tempo Real</h4>
-                  <p>
-                    Unificamos <strong>7 fontes</strong> num painel único (Google Ads, Meta Ads, Instagram, Search Console,
-                    Site/Clarity, Kommo CRM e Nomus ERP), eliminando planilhas manuais e cegueira de funil.
-                  </p>
-                  <span className="uvReportPillarProof">Portal ao vivo · atualização contínua</span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Bot size={18} />
-                  </div>
-                  <h4>2. Agente de IA Maia 24/7 no WhatsApp</h4>
-                  <p>
-                    Atende fora do horário, tira dúvidas iniciais de preço/catálogo, coleta dados e transfere leads inativos
-                    para o time comercial pela regra <strong>15 min + 15 min → Primeiro atendimento</strong>.
-                  </p>
-                  <span className="uvReportPillarProof">Regra de transbordo + recesso ativos</span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Radar size={18} />
-                  </div>
-                  <h4>3. Rastreamento Ponta a Ponta (Site → CRM → Ads)</h4>
-                  <p>
-                    Captura automática de UTMs, cliques de anúncio e código <strong>REF invisível</strong> no WhatsApp,
-                    preparando o retorno de conversões reais (Meta CAPI / Google) para o algoritmo buscar mais compradores.
-                  </p>
-                  <span className="uvReportPillarProof">
-                    {fmtInt(derived.clarityWaClicks)} cliques e {fmtInt(derived.clarityLeads)} leads atribuídos por página
-                  </span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Cpu size={18} />
-                  </div>
-                  <h4>4. Motor Próprio de Classificação por IA</h4>
-                  <p>
-                    Organizou o histórico de conversas do WhatsApp, filtrou contatos internos da empresa e estruturou
-                    etapas, produtos, intenções e triangulação comercial com o Nomus ERP.
-                  </p>
-                  <span className="uvReportPillarProof">
-                    {fmtInt(data.totals.leads)} leads limpos ·{" "}
-                    {derived.tri ? `${fmtPct(derived.tri.conciliated_pct)} conciliados com ERP` : "ERP integrado"}
-                  </span>
-                </div>
-
-                <div className="uvReportPillar uvReportPillar--wide">
-                  <div className="uvReportPillarIcon">
-                    <Search size={18} />
-                  </div>
-                  <div>
-                    <h4>5. Nova Arquitetura Orgânica (SEO & Busca por IA / GEO)</h4>
-                    <p>
-                      Publicamos páginas dedicadas por <strong>especialidade médica e odontológica</strong>, páginas
-                      individuais de lupas, fotóforos e guias técnicos, além de sitemap dinâmico e <code>llms.txt</code>{" "}
-                      para posicionar a Univet tanto no Google quanto em respostas de IA (ChatGPT, Gemini e Perplexity).
-                    </p>
-                  </div>
-                  <span className="uvReportPillarProof">Base publicada no ar</span>
-                </div>
-              </div>
-            </article>
-
-            {/* ==================== SLIDE 7: PLANO DE AÇÃO ==================== */}
+            {/* ==================== SLIDE 7: BASTIDORES & PLANO DE AÇÃO 2027 ==================== */}
             <article
               id="report-slide-proximos-passos"
               className={`uvReportSlide${!isSlideVisible(6) ? " uvReportSlide--hidden" : ""}`}
@@ -1301,8 +1539,42 @@ export function UnivetReportPortal() {
                   <h2 className="uvReportTitle">{REPORT_SLIDES[6].title}</h2>
                   <p className="uvReportSubtitle">{REPORT_SLIDES[6].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeNeutral">Dezembro 2026 → CIOSP 2027</span>
+                <span className="uvReportBadgeAccent">Dezembro 2026 → CIOSP &amp; Fev/2027</span>
               </header>
+
+              {/* Faixa compacta dos 5 pilares estruturais entregues */}
+              <div className="uvReportPillarsCompact">
+                <div>
+                  <Layers size={14} />
+                  <span>
+                    <strong>Central em Tempo Real:</strong> 7 fontes unificadas
+                  </span>
+                </div>
+                <div>
+                  <Bot size={14} />
+                  <span>
+                    <strong>IA Maia 24/7:</strong> acolhe fora do expediente
+                  </span>
+                </div>
+                <div>
+                  <Radar size={14} />
+                  <span>
+                    <strong>Rastreamento REF/UTM:</strong> site → CRM → ERP
+                  </span>
+                </div>
+                <div>
+                  <Cpu size={14} />
+                  <span>
+                    <strong>Motor IA de CRM:</strong> limpa internos e pós-venda
+                  </span>
+                </div>
+                <div>
+                  <Search size={14} />
+                  <span>
+                    <strong>SEO/GEO + Site:</strong> 18 → 29 páginas + Lupas Cirúrgicas
+                  </span>
+                </div>
+              </div>
 
               <div className="uvReportRoadmapGrid">
                 <div className="uvReportRoadCard">
@@ -1312,7 +1584,7 @@ export function UnivetReportPortal() {
                   <h4>1. Recesso Blindado</h4>
                   <ul>
                     <li>
-                      <strong>Campanhas 100% ativas:</strong> mantemos mídia rodando sem desligar para não desaquecer o
+                      <strong>Campanhas 100% ativas:</strong> mantemos Google e Meta rodando sem desligar para preservar o
                       aprendizado dos algoritmos.
                     </li>
                     <li>
@@ -1328,57 +1600,56 @@ export function UnivetReportPortal() {
 
                 <div className="uvReportRoadCard uvReportRoadCard--accent">
                   <div className="uvReportRoadBadge">
-                    <TrendingUp size={14} /> Dezembro
+                    <Bot size={14} /> Janeiro · Pré-CIOSP
                   </div>
-                  <h4>2. Aceleração de Verba & Seguidores</h4>
+                  <h4>2. Repescagem via IA Maia &amp; Higiene</h4>
                   <ul>
                     <li>
-                      <strong>Meta de investimento de R$ 10 mil:</strong> R$ 8 mil mensais + R$ 2 mil de novembro já
-                      direcionados para dar escala e clareza de ROI.
+                      <strong>Reativação automatizada pela IA Maia:</strong> a Maia dispara e conduz o contato com os{" "}
+                      <strong>{fmtInt(derived.repescagemCount)} leads em Repescagem</strong> — a Bruna só entra quando o lead
+                      responder com interesse.
                     </li>
                     <li>
-                      <strong>Frente de crescimento no Instagram:</strong> campanha dedicada ativa{" "}
-                      {derived.igGrowthCampaign
-                        ? `(${fmtInt(derived.igGrowthCampaign.clicks)} cliques iniciais)`
-                        : "(em execução)"}{" "}
-                      rumo à meta de <strong>+1.000 seguidores/mês</strong> até 40 mil.
+                      <strong>Regra de 7 dias → Venda Perdida:</strong> sem resposta em 1 semana, encerrar automaticamente o
+                      lead para destravar motivos de perda e manter o funil limpo.
                     </li>
                     <li>
-                      <strong>Otimização por conversão real:</strong> direcionar mais verba para as campanhas com menor CPL
-                      em busca e WhatsApp.
+                      <strong>Aceleração pré-CIOSP:</strong> reforço de criativos em Dentística (top clique no Clarity) e
+                      crescimento contínuo do Instagram.
                     </li>
                   </ul>
                 </div>
 
                 <div className="uvReportRoadCard">
                   <div className="uvReportRoadBadge">
-                    <Sparkles size={14} /> Janeiro · Pré-CIOSP
+                    <Sparkles size={14} /> Fevereiro · Escala 2027
                   </div>
-                  <h4>3. Reativação & Autoridade Científica</h4>
+                  <h4>3. CAC/ROAS Real, Medical &amp; Autoridade</h4>
                   <ul>
                     <li>
-                      <strong>Ataque à base de Repescagem:</strong> campanha de reativação para os{" "}
-                      <strong>{fmtInt(derived.repescagemCount)} leads</strong> já organizados no CRM antes do CIOSP.
+                      <strong>Fechamento do 1º ciclo completo (~30d úteis):</strong> publicação de <strong>CAC e ROAS reais</strong>{" "}
+                      e curva histórica do Instagram com base madura.
                     </li>
                     <li>
-                      <strong>Conteúdo com base científica:</strong> artigos e páginas de especialidade apoiados em estudos
-                      acadêmicos de magnificação e ergonomia.
+                      <strong>Expansão para Medical:</strong> ativação de campanhas cirúrgicas apoiadas no novo site e preview
+                      &ldquo;Lupas Cirúrgicas&rdquo;.
                     </li>
                     <li>
-                      <strong>SEO Off-page:</strong> implementação do backlink da Optics para acelerar o ranqueamento
-                      orgânico do site.
+                      <strong>SEO Off-page &amp; UX:</strong> backlink da Optics, artigos com estudos científicos e revisão da
+                      seção <em>Professores</em> apontada pelo Clarity.
                     </li>
                   </ul>
                 </div>
               </div>
 
               <div className="uvReportClosingBar">
-                <strong>Objetivo 2027:</strong> transformar o ecossistema integrado (Mídia + Site + IA Maia + Kommo + Nomus)
-                em uma máquina previsível de demanda qualificada — com visibilidade mensal clara para toda a liderança.
+                <strong>Objetivo 2027:</strong> transformar o ecossistema integrado (Mídia + Site/Clarity + IA Maia + Kommo +
+                Nomus Loupes) em uma máquina previsível de demanda qualificada — com visibilidade mensal clara para Brasil e
+                Itália.
               </div>
             </article>
 
-            {/* ==================== CAMADA INTERNA: ALINHAMENTO 10/12 (SÓ EG, OCULTA NO PDF) ==================== */}
+            {/* ==================== CAMADA INTERNA: ALINHAMENTO EG (OCULTA NO PDF) ==================== */}
             {canSeeEg && showAlignment && (
               <article
                 id="report-slide-alinhamento"
@@ -1387,11 +1658,11 @@ export function UnivetReportPortal() {
                 <header className="uvReportSlideHead">
                   <div>
                     <span className="uvReportKicker uvReportKicker--warn">
-                      Uso Interno · Alinhamento Mayara (10/12) · Oculto no PDF
+                      Uso Interno · Pós-Reunião 11/12 · Oculto no PDF
                     </span>
-                    <h2 className="uvReportTitle">Checklist de 03/12 & Saúde da Base</h2>
+                    <h2 className="uvReportTitle">Checklist de Entrega &amp; Saúde da Base</h2>
                     <p className="uvReportSubtitle">
-                      Painel exclusivo para a revisão de amanhã (10/12) antes de congelar a apresentação da diretoria (18/12).
+                      Painel exclusivo da EverGreen para conferência final antes da apresentação para a diretoria/Itália (18/12).
                     </p>
                   </div>
                   <span className="uvReportBadgeWarn">
@@ -1400,12 +1671,11 @@ export function UnivetReportPortal() {
                 </header>
 
                 <div className="uvReportTwoCol">
-                  {/* Checklist dos combinados de 03/12 */}
                   <div className="uvReportPanel">
                     <div className="uvReportPanelHead">
-                      <h4>Placar dos Combinados da Reunião de 03/12</h4>
+                      <h4>Placar dos Ajustes da Reunião de 11/12</h4>
                       <span className="uvReportAccentText">
-                        <strong>5 / 6 principais concluídos</strong>
+                        <strong>4 / 4 entregas técnicas concluídas</strong>
                       </span>
                     </div>
                     <div className="uvReportCheckList">
@@ -1426,22 +1696,21 @@ export function UnivetReportPortal() {
                     </div>
                   </div>
 
-                  {/* Diagnósticos vivos + Cronograma */}
                   <div className="uvReportAlignRight">
                     <div className="uvReportPanel">
                       <div className="uvReportPanelHead">
-                        <h4>Alertas de Curadoria da Base (ao vivo)</h4>
+                        <h4>Diagnósticos ao Vivo</h4>
                         <span className="uvReportMuted">Protegidos na visão Diretoria</span>
                       </div>
                       <div className="uvReportAlertsList">
-                        {derived.beautyCount > 0 ? (
+                        {derived.adsGeo.length === 0 ? (
                           <div className="uvReportAlertRow is-warn">
                             <AlertTriangle size={15} />
                             <div>
-                              <strong>Beauty residual no Kommo ({fmtInt(derived.beautyCount)} leads)</strong>
+                              <strong>Sincronizar Ads para popular Slide 3 (Estados &amp; Demografia)</strong>
                               <p>
-                                Já ocultado nos slides acima. Reordene esses leads direto no Kommo e clique em{" "}
-                                <em>Sincronizar</em> em Operação EG quando concluir.
+                                Clique em <em>Sincronizar Ads</em> na aba <em>Operação EG</em> para preencher o mapa de
+                                entrega por UF, gênero e idade de Meta + Google Ads.
                               </p>
                             </div>
                           </div>
@@ -1449,21 +1718,26 @@ export function UnivetReportPortal() {
                           <div className="uvReportAlertRow is-ok">
                             <CheckCircle2 size={15} />
                             <div>
-                              <strong>Segmento Beauty limpo (0 leads)</strong>
-                              <p>Base de segmentos já consolidada apenas em Dental e Medical.</p>
+                              <strong>Quebras de Ads populadas ({derived.adsGeo.length} UFs)</strong>
+                              <p>Slide 3 já alimentado com dados reais de Meta Ads e Google Ads.</p>
                             </div>
                           </div>
                         )}
 
-                        {derived.crmPaCount > 20 && derived.nomusPaOrders <= 3 && (
+                        {derived.beautyCount > 0 ? (
                           <div className="uvReportAlertRow is-warn">
                             <AlertTriangle size={15} />
                             <div>
-                              <strong>Outlier na UF do CRM: PA = {fmtInt(derived.crmPaCount)} leads</strong>
-                              <p>
-                                Nomus ERP registra apenas {fmtInt(derived.nomusPaOrders)} pedido(s) no PA. Por segurança, o
-                                Slide 5 usa 100% geografia do Nomus.
-                              </p>
+                              <strong>Beauty residual no Kommo ({fmtInt(derived.beautyCount)} leads)</strong>
+                              <p>Já ocultado nos slides acima. Reclassificar no Kommo quando conveniente.</p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="uvReportAlertRow is-ok">
+                            <CheckCircle2 size={15} />
+                            <div>
+                              <strong>Segmento Beauty limpo (0 leads)</strong>
+                              <p>Base de segmentos consolidada sem ruído legado.</p>
                             </div>
                           </div>
                         )}
@@ -1472,37 +1746,10 @@ export function UnivetReportPortal() {
                           <div className="uvReportAlertRow is-info">
                             <Clock size={15} />
                             <div>
-                              <strong>Venda perdida = 0 (Motivos de perda não preenchidos)</strong>
+                              <strong>Venda perdida = 0 no recorte</strong>
                               <p>
-                                Alinhar com Mayara/Bruna a rotina de encerrar leads perdidos no Kommo para destravar motivos
-                                de perda em 2027.
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {(derived.claritySessions === 0 || !data.media?.ga4) && (
-                          <div className="uvReportAlertRow is-info">
-                            <Clock size={15} />
-                            <div>
-                              <strong>Telemetria complementar do site</strong>
-                              <p>
-                                Rastreamento de cliques WhatsApp está ativo ({fmtInt(derived.clarityWaClicks)} cliques /{" "}
-                                {fmtInt(derived.clarityLeads)} leads). Verificar token de sessões do Clarity e vinculação do
-                                GA4.
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-                        {recent?.media && (
-                          <div className="uvReportAlertRow is-info">
-                            <TrendingUp size={15} />
-                            <div>
-                              <strong>Ritmo de mídia (30d: {fmtBRL(recent.media.total_spend)})</strong>
-                              <p>
-                                Confirmar com o Gu na call o gasto fechado de 01/11–30/11 e o ritmo diário para cravar os{" "}
-                                <strong>R$ 10 mil</strong> em dezembro.
+                                A regra da IA Maia na Repescagem (1 semana sem resposta → Venda perdida) resolve este ponto em
+                                janeiro.
                               </p>
                             </div>
                           </div>
@@ -1512,23 +1759,23 @@ export function UnivetReportPortal() {
 
                     <div className="uvReportPanel">
                       <div className="uvReportPanelHead">
-                        <h4>Agenda de Fechamento até a Diretoria</h4>
+                        <h4>Agenda até a Diretoria / Itália</h4>
                       </div>
                       <div className="uvReportTimeline">
                         <div>
-                          <span>10/12</span>
-                          <strong>Revisão ao vivo com Mayara</strong>
-                          <small>Validar números, narrativa e fotos/estudos</small>
-                        </div>
-                        <div>
-                          <span>14/12</span>
-                          <strong>Refino final</strong>
-                          <small>Ajustes pós-feedback e exportação do PDF</small>
+                          <span>15/12</span>
+                          <strong>Entrega do Relatório + PDF</strong>
+                          <small>Revisão final pela Mayara</small>
                         </div>
                         <div>
                           <span>18/12</span>
-                          <strong>Apresentação para Diretoria</strong>
-                          <small>Uso direto do deck (modo Slides ou PDF)</small>
+                          <strong>Apresentação Diretoria / Itália</strong>
+                          <small>Uso direto do PDF (7 slides)</small>
+                        </div>
+                        <div>
+                          <span>05/01</span>
+                          <strong>Retorno + IA Maia Repescagem</strong>
+                          <small>Pré-CIOSP + limpeza de funil</small>
                         </div>
                       </div>
                     </div>

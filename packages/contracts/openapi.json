@@ -384,6 +384,130 @@
         "title": "AdsDailyPoint",
         "type": "object"
       },
+      "AdsDemographicBucket": {
+        "properties": {
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "share": {
+            "default": 0.0,
+            "title": "Share",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AdsDemographicBucket",
+        "type": "object"
+      },
+      "AdsDemographicsSummary": {
+        "properties": {
+          "by_age": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdsDemographicBucket"
+            },
+            "title": "By Age",
+            "type": "array"
+          },
+          "by_gender": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdsDemographicBucket"
+            },
+            "title": "By Gender",
+            "type": "array"
+          }
+        },
+        "title": "AdsDemographicsSummary",
+        "type": "object"
+      },
+      "AdsGeoBreakdownItem": {
+        "properties": {
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "google_spend": {
+            "default": 0.0,
+            "title": "Google Spend",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "leads": {
+            "default": 0,
+            "title": "Leads",
+            "type": "integer"
+          },
+          "meta_spend": {
+            "default": 0.0,
+            "title": "Meta Spend",
+            "type": "number"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          },
+          "uf": {
+            "title": "Uf",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uf",
+          "label"
+        ],
+        "title": "AdsGeoBreakdownItem",
+        "type": "object"
+      },
       "AgentMemory": {
         "properties": {
           "authored_by": {
@@ -12926,6 +13050,11 @@
             ],
             "title": "Avg Cycle Days"
           },
+          "commercial_leads": {
+            "default": 0,
+            "title": "Commercial Leads",
+            "type": "integer"
+          },
           "excluded_internal": {
             "default": 0,
             "title": "Excluded Internal",
@@ -12983,6 +13112,11 @@
           "open_value": {
             "title": "Open Value",
             "type": "number"
+          },
+          "post_sale_contacts": {
+            "default": 0,
+            "title": "Post Sale Contacts",
+            "type": "integer"
           },
           "stale_open": {
             "default": 0,
@@ -15311,6 +15445,9 @@
             "title": "Creatives",
             "type": "array"
           },
+          "demographics": {
+            "$ref": "#/components/schemas/AdsDemographicsSummary"
+          },
           "ga4": {
             "anyOf": [
               {
@@ -15320,6 +15457,14 @@
                 "type": "null"
               }
             ]
+          },
+          "geo_breakdown": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdsGeoBreakdownItem"
+            },
+            "title": "Geo Breakdown",
+            "type": "array"
           },
           "google_ads": {
             "$ref": "#/components/schemas/MediaChannelTotals"

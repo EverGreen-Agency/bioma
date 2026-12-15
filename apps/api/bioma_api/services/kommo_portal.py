@@ -4279,6 +4279,7 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
 
     ga4_summary = _query_ga4_summary(conn, client_ids, date_from)
     gsc_summary = _query_gsc_summary(conn, client_ids, date_from)
+    geo_breakdown, demographics = _query_ads_audience_breakdowns(conn, workspace_ids, days)
 
     return {
         "sources": sources,
@@ -4291,11 +4292,155 @@ def _build_portal_media_analytics(conn, organization_id: UUID, days: int) -> dic
         "total_leads": g_conv + m_leads,
         "campaigns": campaigns[:20],
         "creatives": creatives,
+        "geo_breakdown": geo_breakdown,
+        "demographics": demographics,
         "instagram": ig_summary,
         "ga4": ga4_summary,
         "search_console": gsc_summary,
         "_daily_spend": [{"date": dt, **vals} for dt, vals in sorted(daily_spend_by_date.items())],
     }
+
+
+def _query_ads_audience_breakdowns(
+    conn,
+    workspace_ids: list[UUID],
+    days: int,
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Lê breakdowns de estado (UF) e demografia (gênero/idade) de Meta Ads + Google Ads."""
+    empty_demo: dict[str, list[dict[str, Any]]] = {"by_gender": [], "by_age": []}
+    if not workspace_ids:
+        return [], empty_demo
+
+    preferred_window = 30 if days == 30 else 90
+    try:
+        with conn.transaction():
+            rows = conn.execute(
+                """
+                select platform, window_days, breakdown_type, dimension_key, dimension_label,
+                       impressions, clicks, spend_cents, conversions, leads
+                  from workspace_ads_audience_breakdowns
+                 where workspace_id = any(%s)
+                   and window_days = %s
+                """,
+                (workspace_ids, preferred_window),
+            ).fetchall()
+            if not rows:
+                rows = conn.execute(
+                    """
+                    select platform, window_days, breakdown_type, dimension_key, dimension_label,
+                           impressions, clicks, spend_cents, conversions, leads
+                      from workspace_ads_audience_breakdowns
+                     where workspace_id = any(%s)
+                       and window_days = (
+                           select max(window_days)
+                             from workspace_ads_audience_breakdowns
+                            where workspace_id = any(%s)
+                       )
+                    """,
+                    (workspace_ids, workspace_ids),
+                ).fetchall()
+    except Exception:  # noqa: BLE001 - migração ainda não aplicada
+        return [], empty_demo
+
+    if not rows:
+        return [], empty_demo
+
+    geo_map: dict[str, dict[str, Any]] = {}
+    gender_map: dict[str, dict[str, Any]] = {}
+    age_map: dict[str, dict[str, Any]] = {}
+
+    for r in rows:
+        btype = str(r["breakdown_type"])
+        key = str(r["dimension_key"])
+        label = str(r["dimension_label"])
+        platform = str(r["platform"])
+        spend = float(r["spend_cents"] or 0) / 100.0
+        impr = int(r["impressions"] or 0)
+        clicks = int(r["clicks"] or 0)
+        leads = int(r["leads"] or 0)
+
+        if btype == "region":
+            item = geo_map.setdefault(
+                key,
+                {
+                    "uf": key,
+                    "label": label,
+                    "spend": 0.0,
+                    "google_spend": 0.0,
+                    "meta_spend": 0.0,
+                    "impressions": 0,
+                    "clicks": 0,
+                    "leads": 0,
+                },
+            )
+            item["spend"] += spend
+            if "google" in platform:
+                item["google_spend"] += spend
+            else:
+                item["meta_spend"] += spend
+            item["impressions"] += impr
+            item["clicks"] += clicks
+            item["leads"] += leads
+        elif btype == "gender":
+            item = gender_map.setdefault(
+                key,
+                {"key": key, "label": label, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0},
+            )
+            item["spend"] += spend
+            item["impressions"] += impr
+            item["clicks"] += clicks
+            item["leads"] += leads
+        elif btype == "age":
+            item = age_map.setdefault(
+                key,
+                {"key": key, "label": label, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0},
+            )
+            item["spend"] += spend
+            item["impressions"] += impr
+            item["clicks"] += clicks
+            item["leads"] += leads
+
+    geo_list = []
+    for item in sorted(geo_map.values(), key=lambda x: (-x["spend"], -x["clicks"])):
+        spend_r = round(item["spend"], 2)
+        leads_c = item["leads"]
+        geo_list.append(
+            {
+                **item,
+                "spend": spend_r,
+                "google_spend": round(item["google_spend"], 2),
+                "meta_spend": round(item["meta_spend"], 2),
+                "cpl": round(spend_r / leads_c, 2) if leads_c > 0 and spend_r > 0 else None,
+            }
+        )
+
+    def _finalize_demo(bucket_map: dict[str, dict[str, Any]], *, order_keys: list[str] | None = None) -> list[dict[str, Any]]:
+        values = list(bucket_map.values())
+        total_weight = sum(v["clicks"] for v in values) or sum(v["impressions"] for v in values) or sum(v["spend"] for v in values) or 1
+        use_clicks = sum(v["clicks"] for v in values) > 0
+        use_impr = not use_clicks and sum(v["impressions"] for v in values) > 0
+        if order_keys:
+            rank = {k: i for i, k in enumerate(order_keys)}
+            values.sort(key=lambda x: (rank.get(x["key"], 99), -x["spend"]))
+        else:
+            values.sort(key=lambda x: (-x["clicks"], -x["spend"]))
+        result = []
+        for v in values:
+            weight = v["clicks"] if use_clicks else (v["impressions"] if use_impr else v["spend"])
+            result.append(
+                {
+                    **v,
+                    "spend": round(v["spend"], 2),
+                    "share": round(weight / total_weight, 4) if total_weight > 0 else 0.0,
+                }
+            )
+        return result
+
+    demographics = {
+        "by_gender": _finalize_demo(gender_map, order_keys=["female", "male", "unknown"]),
+        "by_age": _finalize_demo(age_map, order_keys=["18-24", "25-34", "35-44", "45-54", "55-64", "65+", "unknown"]),
+    }
+    return geo_list, demographics
 
 
 def _empty_ads_config() -> dict[str, Any]:

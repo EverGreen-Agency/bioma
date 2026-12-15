@@ -110,33 +110,38 @@ def _refresh_nomus_cache_sync() -> dict[str, Any]:
                 if isinstance(v, dict) and v.get("id") and v.get("id") not in reps_map:
                     reps_map[v["id"]] = v.get("nome")
 
-            # Prioriza os produtos de maior quantidade e faturamento da linha Loupes (excluindo Safety)
+            # Prioriza os produtos de maior quantidade e faturamento da linha Loupes (excluindo Safety e o item fiscal 287)
             # para não estourar o rate limit (429) da API do Nomus (~25-30 req/janela).
             pid_counts: Counter[int] = Counter()
             pid_revenue: Counter[int] = Counter()
+            loupe_order_pids: Counter[int] = Counter()
             for p in pedidos:
                 vid = p.get("idPessoaVendedor")
                 if is_safety_representative(vid, reps_map.get(vid, "")):
                     continue
-                for it in p.get("itensPedido") or []:
+                itens = p.get("itensPedido") or []
+                has_fiscal_service = any(int(it.get("idProduto") or 0) == FISCAL_SERVICE_PRODUCT_ID for it in itens)
+                for it in itens:
                     raw_pid = it.get("idProduto")
                     if not raw_pid or (it.get("observacoes") or "").strip():
                         continue
                     pid = int(raw_pid)
-                    if pid in products_cache:
+                    if pid == FISCAL_SERVICE_PRODUCT_ID or pid in products_cache:
                         continue
                     qty = float(it.get("quantidade") or 1)
                     pid_counts[pid] += max(int(qty), 1)
                     pid_revenue[pid] += parse_ptbr_float(it.get("valorUnitario")) * qty
+                    if has_fiscal_service:
+                        loupe_order_pids[pid] += max(int(qty), 1)
 
             prioritized_pids: list[int] = []
             seen_pids: set[int] = set()
-            for pid, _ in pid_counts.most_common(10) + pid_revenue.most_common(15):
+            for pid, _ in loupe_order_pids.most_common(14) + pid_counts.most_common(10) + pid_revenue.most_common(12):
                 if pid not in seen_pids:
                     seen_pids.add(pid)
                     prioritized_pids.append(pid)
 
-            batch_limit = 10 if clients_just_loaded else 16
+            batch_limit = 14 if clients_just_loaded else 20
             for pid in prioritized_pids[:batch_limit]:
                 try:
                     prod = client.get_produto(pid)
@@ -248,14 +253,16 @@ _REPRESENTANTE_TERRITORIOS: dict[str, str] = {
 }
 
 
-# Representantes da linha Univet Safety (EPIs / Óculos industriais) que não
+# Representantes da linha Univet Safety (EPIs / Óculos industriais) e OP Laser (Mayara) que não
 # devem constar nas operações, territórios e relatórios da linha Loupes.
 SAFETY_REPRESENTATIVE_IDS: set[int] = {140, 142}
-SAFETY_REPRESENTATIVE_KEYWORDS: tuple[str, ...] = ("ariel", "victor de souza", "victor pereira")
+SAFETY_REPRESENTATIVE_KEYWORDS: tuple[str, ...] = ("ariel", "victor de souza", "victor pereira", "mayara")
+# Item fiscal "SERVIÇO DE PERSONALIZAÇÃO ÓPTICA" usado para dividir a NF (serviço vs. produto)
+FISCAL_SERVICE_PRODUCT_ID = 287
 
 
 def is_safety_representative(rep_id: int | None = None, rep_name: str | None = None) -> bool:
-    """Retorna True se o representante pertencer à linha Safety (Ariel, Victor).
+    """Retorna True se o representante pertencer à linha Safety (Ariel, Victor) ou OP Laser (Mayara).
 
     Atenção à distinção: 'victor' (Safety) é diferente de 'vitor' (Loupes / DVDENT em SP).
     """
@@ -268,7 +275,69 @@ def is_safety_representative(rep_id: int | None = None, rep_name: str | None = N
         # Verifica 'victor' com 'c', preservando 'vitor' (DVDENT)
         if "victor" in norm:
             return True
+        # Reunião 11/12: vendas no nome da Mayara Galhardo no Nomus pertencem à vertente OP Laser/Safety
+        if "mayara" in norm:
+            return True
     return False
+
+
+def _plain_product_text(text: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch)
+    ).strip()
+
+
+def _is_fiscal_service_item(pid: Any, label: str) -> bool:
+    if pid is not None:
+        try:
+            if int(pid) == FISCAL_SERVICE_PRODUCT_ID:
+                return True
+        except (TypeError, ValueError):
+            pass
+    norm = _plain_product_text(label)
+    return "personalizacao optica" in norm or "servico de personalizacao" in norm
+
+
+def _is_safety_or_laser_product(label: str) -> bool:
+    norm = _plain_product_text(label)
+    if any(
+        tok in norm
+        for tok in (
+            "oculos protecao laser",
+            "protecao laser",
+            "op laser",
+            "oculos seg",
+            "armacao de seg",
+            "vedacao em termoplastico",
+            "sala limpa",
+        )
+    ):
+        return True
+    return bool(re.search(r"\bca\s+\d{4,6}\b", norm))
+
+
+def _canonical_loupes_product_label(raw_label: str) -> str:
+    """Agrupa variações de cor/grau das lupas físicas em famílias legíveis no relatório."""
+    norm = _plain_product_text(raw_label)
+    if "lupa" in norm or "headgear" in norm or "ttl" in norm:
+        if "ergo" in norm:
+            return "Lupa Ergonômica (Ergo)"
+        if "prismat" in norm or "headgear" in norm:
+            return "Lupa Prismática"
+        if "galilean" in norm:
+            return "Lupa Galileana"
+        return "Lupa Cirúrgica (Outros modelos)"
+    if "fotoforo" in norm or "lynx" in norm:
+        if "adaptador" in norm:
+            return "Adaptador para Fotóforo"
+        if "bateria" in norm or "cabo" in norm or "fonte" in norm or "carregador" in norm:
+            return "Acessórios / Peças de Fotóforo"
+        return "Fotóforo Lynx / LED"
+    if "adaptador" in norm:
+        return "Adaptador para Fotóforo"
+    if any(tok in norm for tok in ("haste", "spray", "plaqueta", "estojo", "suporte", "lente")):
+        return "Acessórios & Peças de Reposição"
+    return raw_label.strip()
 
 
 def clean_document_digits(doc: Any) -> str | None:
@@ -654,10 +723,41 @@ def compute_nomus_analytics(
         vend_entry["orders"] += 1
         vend_entry["revenue"] += valor
 
+        # Separa itens físicos Loupes do item fiscal 287 (Serviço de Personalização Óptica)
+        # e expurga itens de Safety/OP Laser. O valor fiscal do serviço é rateado sobre os itens físicos
+        # do mesmo pedido para que as lupas reais apareçam com receita fiel no ranking.
+        physical_items: list[tuple[str, int, float]] = []
+        fiscal_service_total = 0.0
+        fiscal_service_qty = 0
         for it in p.get("itensPedido") or []:
-            item_desc = _item_label(it)
-            product_counts[item_desc] += int(float(it.get("quantidade") or 1))
-            product_values[item_desc] += parse_ptbr_float(it.get("valorUnitario")) * float(it.get("quantidade") or 1)
+            raw_label = _item_label(it)
+            qty = max(int(float(it.get("quantidade") or 1)), 1)
+            line_val = parse_ptbr_float(it.get("valorUnitario")) * float(it.get("quantidade") or 1)
+            if _is_fiscal_service_item(it.get("idProduto"), raw_label):
+                fiscal_service_total += line_val
+                fiscal_service_qty += qty
+                continue
+            if exclude_safety and _is_safety_or_laser_product(raw_label):
+                continue
+            canonical = _canonical_loupes_product_label(raw_label)
+            physical_items.append((canonical, qty, line_val))
+
+        if physical_items:
+            # Preferência de rateio fiscal para lupas; se não houver lupa identificada no pedido, rateia entre os físicos
+            loupe_indices = [i for i, (lbl, _q, _v) in enumerate(physical_items) if lbl.startswith("Lupa")]
+            target_indices = loupe_indices if loupe_indices else list(range(len(physical_items)))
+            target_weight_sum = sum(physical_items[i][2] for i in target_indices)
+            target_qty_sum = sum(physical_items[i][1] for i in target_indices) or 1
+            for i, (canonical, qty, line_val) in enumerate(physical_items):
+                allocated = 0.0
+                if fiscal_service_total > 0 and i in target_indices:
+                    share = (line_val / target_weight_sum) if target_weight_sum > 0 else (qty / target_qty_sum)
+                    allocated = fiscal_service_total * share
+                product_counts[canonical] += qty
+                product_values[canonical] += line_val + allocated
+        elif fiscal_service_total > 0:
+            product_counts["Lupa Cirúrgica Personalizada"] += max(fiscal_service_qty, 1)
+            product_values["Lupa Cirúrgica Personalizada"] += fiscal_service_total
 
         if status_tri == "conciliado":
             conciliated_orders_count += 1
@@ -673,9 +773,9 @@ def compute_nomus_analytics(
 
         order_points.append({"ts": emissao_ts, "valor": valor, "conciliated": status_tri == "conciliado", "lead_id": matched_lead_id, "origem": origem})
 
-        produtos_list = [_item_label(it) for it in (p.get("itensPedido") or [])]
+        produtos_list = [lbl for lbl, _q, _v in physical_items]
         if not produtos_list:
-            produtos_list = ["Lupa Univet Personalizada"]
+            produtos_list = ["Lupa Cirúrgica Personalizada"]
 
         emissao_str = p.get("dataEmissao") or p.get("dataCriacao") or ""
         if " " in emissao_str:

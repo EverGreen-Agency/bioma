@@ -14,7 +14,7 @@ import hashlib
 import re
 import unicodedata
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from bioma_api.univet_internal_contacts import is_internal_lead
@@ -292,6 +292,12 @@ def build_dashboard(
         for status in pipeline["statuses"]
         if "visita" in normalize(status.get("name"))
     }
+    post_sale_stage_ids = {
+        status["id"]
+        for pipeline in pipelines
+        for status in pipeline["statuses"]
+        if any(tok in normalize(status.get("name")) for tok in ("pos-venda", "pos venda", "posvenda", "manutencao", "reparo"))
+    }
     pipeline_rows = []
     for pipeline in pipelines:
         stages = [
@@ -341,6 +347,66 @@ def build_dashboard(
                 counter.update(values)
         dimensions.append({"key": key, "label": label, "filled": filled, "total": total, "items": _ranked(counter, filled)})
         quality.append({"key": key, "label": label, "filled": filled, "total": total})
+
+    # Reunião 11/12: separa demanda de Venda Nova (sem distorção de reparo/pós-venda em fotóforos)
+    # e classifica entrada de contatos em horário comercial vs. fora do expediente (BRT UTC-3).
+    post_sale_tokens = ("pos-venda", "pos venda", "reparo", "manutencao", "garantia", "pecas", "acessorio")
+    brt_tz = timezone(timedelta(hours=-3))
+    new_sale_product_counter: Counter = Counter()
+    new_sale_product_filled = 0
+    schedule_counter: Counter = Counter()
+    schedule_filled = 0
+    post_sale_contacts_count = 0
+
+    for lead in scoped:
+        atendimento_vals = [normalize(v) for v in (lead["dims"].get("tipo_atendimento") or [])]
+        solicitacao_vals = [normalize(v) for v in (lead["dims"].get("solicitacao") or [])]
+        is_post_sale = (
+            lead["status_id"] in post_sale_stage_ids
+            or any(any(tok in val for tok in post_sale_tokens) for val in atendimento_vals)
+            or any(any(tok in val for tok in ("pos-venda", "pos venda", "reparo", "manutencao", "garantia")) for val in solicitacao_vals)
+        )
+        if is_post_sale:
+            post_sale_contacts_count += 1
+        else:
+            prod_vals = [
+                v
+                for v in (lead["dims"].get("produto") or [])
+                if not any(tok in normalize(v) for tok in ("reparo", "manutencao", "garantia"))
+            ]
+            if prod_vals:
+                new_sale_product_filled += 1
+                new_sale_product_counter.update(prod_vals)
+
+        ts = lead.get("created_at")
+        if ts:
+            dt_brt = datetime.fromtimestamp(float(ts), tz=brt_tz)
+            schedule_filled += 1
+            if dt_brt.weekday() >= 5:
+                schedule_counter["Fim de semana"] += 1
+            elif 8 <= dt_brt.hour < 18:
+                schedule_counter["Horário comercial (Seg–Sex 8h–18h)"] += 1
+            else:
+                schedule_counter["Fora do expediente (Noite/Madrugada)"] += 1
+
+    dimensions.append(
+        {
+            "key": "produto_venda_nova",
+            "label": "Produto de interesse (Venda nova)",
+            "filled": new_sale_product_filled,
+            "total": max(0, total - post_sale_contacts_count),
+            "items": _ranked(new_sale_product_counter, new_sale_product_filled),
+        }
+    )
+    dimensions.append(
+        {
+            "key": "horario_atendimento",
+            "label": "Horário de entrada do contato (BRT)",
+            "filled": schedule_filled,
+            "total": total,
+            "items": _ranked(schedule_counter, schedule_filled),
+        }
+    )
 
     extra_quality = [
         ("valor", "Valor do negócio", sum(1 for lead in scoped if lead["price"] > 0)),
@@ -415,6 +481,8 @@ def build_dashboard(
             "without_rep": sum(1 for lead in scoped if not lead["dims"].get("representante")),
             "excluded_internal": excluded_internal_count,
             "avg_cycle_days": avg_cycle_days,
+            "post_sale_contacts": post_sale_contacts_count,
+            "commercial_leads": max(0, total - post_sale_contacts_count),
         },
         "stale_after_days": STALE_AFTER_DAYS,
         "reps": reps,

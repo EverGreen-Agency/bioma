@@ -1,4 +1,5 @@
 import logging
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 from uuid import UUID
@@ -56,6 +57,7 @@ def sync(
         [_row(workspace_id, client_id, account_id, account_name, item) for item in rows],
     )
     _sync_creatives(conn, client, settings, access_token, account_id, workspace_id, client_id, date_from, date_to)
+    _sync_audience_breakdowns(conn, client, settings, access_token, account_id, workspace_id, client_id, date_to)
     return count
 
 
@@ -242,6 +244,230 @@ def _sync_creatives(
         ("workspace_id", "platform", "ad_id"),
         rows,
     )
+
+
+_BR_STATE_BY_NAME: dict[str, tuple[str, str]] = {
+    "acre": ("AC", "Acre"),
+    "alagoas": ("AL", "Alagoas"),
+    "amapa": ("AP", "Amapá"),
+    "amazonas": ("AM", "Amazonas"),
+    "bahia": ("BA", "Bahia"),
+    "ceara": ("CE", "Ceará"),
+    "distrito federal": ("DF", "Distrito Federal"),
+    "federal district": ("DF", "Distrito Federal"),
+    "espirito santo": ("ES", "Espírito Santo"),
+    "goias": ("GO", "Goiás"),
+    "maranhao": ("MA", "Maranhão"),
+    "mato grosso": ("MT", "Mato Grosso"),
+    "mato grosso do sul": ("MS", "Mato Grosso do Sul"),
+    "minas gerais": ("MG", "Minas Gerais"),
+    "para": ("PA", "Pará"),
+    "paraiba": ("PB", "Paraíba"),
+    "parana": ("PR", "Paraná"),
+    "pernambuco": ("PE", "Pernambuco"),
+    "piaui": ("PI", "Piauí"),
+    "rio de janeiro": ("RJ", "Rio de Janeiro"),
+    "rio grande do norte": ("RN", "Rio Grande do Norte"),
+    "rio grande do sul": ("RS", "Rio Grande do Sul"),
+    "rondonia": ("RO", "Rondônia"),
+    "roraima": ("RR", "Roraima"),
+    "santa catarina": ("SC", "Santa Catarina"),
+    "sao paulo": ("SP", "São Paulo"),
+    "sergipe": ("SE", "Sergipe"),
+    "tocantins": ("TO", "Tocantins"),
+}
+
+_GENDER_LABEL = {
+    "female": ("female", "Feminino"),
+    "male": ("male", "Masculino"),
+    "unknown": ("unknown", "Não informado"),
+}
+
+
+def _plain_meta_text(text: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(ch)
+    ).strip()
+
+
+def _normalize_br_region(raw: str | None) -> tuple[str, str] | None:
+    if not raw:
+        return None
+    norm = _plain_meta_text(raw)
+    if norm.startswith("state of "):
+        norm = norm[9:].strip()
+    if norm in _BR_STATE_BY_NAME:
+        return _BR_STATE_BY_NAME[norm]
+    for name, pair in _BR_STATE_BY_NAME.items():
+        if norm == pair[0].lower() or norm.startswith(f"{name},") or f" {name}" in norm:
+            return pair
+    return None
+
+
+def _sync_audience_breakdowns(
+    conn,
+    client: httpx.Client,
+    settings,
+    access_token: str,
+    account_id: str,
+    workspace_id: UUID,
+    client_id: UUID,
+    date_to: date,
+) -> None:
+    """Sincroniza desempenho por estado (UF) e demografia (idade/gênero) no Meta Ads para 30d e 90d."""
+    endpoint = f"https://graph.facebook.com/{settings.meta_ads_api_version}/act_{account_id}/insights"
+    rows_to_upsert: list[dict[str, Any]] = []
+
+    for window_days in (30, 90):
+        since = date_to - timedelta(days=window_days)
+        time_range = f'{{"since":"{since.isoformat()}","until":"{date_to.isoformat()}"}}'
+
+        # 1. Breakdown por região (estados brasileiros)
+        try:
+            region_items = _fetch_insights(
+                client,
+                endpoint,
+                {
+                    "access_token": access_token,
+                    "level": "account",
+                    "breakdowns": "region",
+                    "time_range": time_range,
+                    "fields": "impressions,clicks,spend,actions",
+                    "limit": "500",
+                },
+            )
+            by_uf: dict[str, dict[str, Any]] = {}
+            for item in region_items:
+                resolved = _normalize_br_region(item.get("region"))
+                if not resolved:
+                    continue
+                uf, label = resolved
+                actions = item.get("actions") or []
+                leads = int(sum(_number(a.get("value")) for a in actions if _matches(a.get("action_type"), LEAD_ACTION_TOKENS)))
+                conversions = int(sum(_number(a.get("value")) for a in actions if _matches(a.get("action_type"), CONVERSION_ACTION_TOKENS)))
+                bucket = by_uf.setdefault(
+                    uf,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "meta_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "region",
+                        "dimension_key": uf,
+                        "dimension_label": label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                bucket["impressions"] += int(_number(item.get("impressions")))
+                bucket["clicks"] += int(_number(item.get("clicks")))
+                bucket["spend_cents"] += round(_number(item.get("spend")) * 100)
+                bucket["conversions"] += conversions
+                bucket["leads"] += leads
+            rows_to_upsert.extend(by_uf.values())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao sincronizar breakdown regional Meta Ads (%dd): %s", window_days, exc)
+
+        # 2. Breakdown por idade e gênero
+        try:
+            demo_items = _fetch_insights(
+                client,
+                endpoint,
+                {
+                    "access_token": access_token,
+                    "level": "account",
+                    "breakdowns": "age,gender",
+                    "time_range": time_range,
+                    "fields": "impressions,clicks,spend,actions",
+                    "limit": "500",
+                },
+            )
+            by_age: dict[str, dict[str, Any]] = {}
+            by_gender: dict[str, dict[str, Any]] = {}
+            for item in demo_items:
+                impr = int(_number(item.get("impressions")))
+                clicks = int(_number(item.get("clicks")))
+                spend_cents = round(_number(item.get("spend")) * 100)
+                actions = item.get("actions") or []
+                leads = int(sum(_number(a.get("value")) for a in actions if _matches(a.get("action_type"), LEAD_ACTION_TOKENS)))
+                conversions = int(sum(_number(a.get("value")) for a in actions if _matches(a.get("action_type"), CONVERSION_ACTION_TOKENS)))
+
+                age_key = str(item.get("age") or "unknown").strip() or "unknown"
+                age_label = "Não informado" if age_key.lower() == "unknown" else f"{age_key} anos"
+                ab = by_age.setdefault(
+                    age_key,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "meta_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "age",
+                        "dimension_key": age_key,
+                        "dimension_label": age_label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                ab["impressions"] += impr
+                ab["clicks"] += clicks
+                ab["spend_cents"] += spend_cents
+                ab["conversions"] += conversions
+                ab["leads"] += leads
+
+                raw_gender = str(item.get("gender") or "unknown").strip().lower()
+                g_key, g_label = _GENDER_LABEL.get(raw_gender, ("unknown", "Não informado"))
+                gb = by_gender.setdefault(
+                    g_key,
+                    {
+                        "workspace_id": workspace_id,
+                        "client_id": client_id,
+                        "platform": "meta_ads",
+                        "window_days": window_days,
+                        "breakdown_type": "gender",
+                        "dimension_key": g_key,
+                        "dimension_label": g_label,
+                        "impressions": 0,
+                        "clicks": 0,
+                        "spend_cents": 0,
+                        "conversions": 0,
+                        "leads": 0,
+                        "date_from": since,
+                        "date_to": date_to,
+                    },
+                )
+                gb["impressions"] += impr
+                gb["clicks"] += clicks
+                gb["spend_cents"] += spend_cents
+                gb["conversions"] += conversions
+                gb["leads"] += leads
+
+            rows_to_upsert.extend(by_age.values())
+            rows_to_upsert.extend(by_gender.values())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao sincronizar breakdown demográfico Meta Ads (%dd): %s", window_days, exc)
+
+    if rows_to_upsert:
+        upsert_rows(
+            conn,
+            "workspace_ads_audience_breakdowns",
+            (
+                "workspace_id", "client_id", "platform", "window_days", "breakdown_type",
+                "dimension_key", "dimension_label", "impressions", "clicks", "spend_cents",
+                "conversions", "leads", "date_from", "date_to",
+            ),
+            ("workspace_id", "platform", "window_days", "breakdown_type", "dimension_key"),
+            rows_to_upsert,
+        )
 
 
 def _fetch_insights(client: httpx.Client, endpoint: str, params: dict[str, str]) -> list[dict[str, Any]]:

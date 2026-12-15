@@ -957,6 +957,33 @@ export type SearchConsoleSummary = {
   top_pages: GscPageItem[];
 };
 
+export type AdsGeoBreakdownItem = {
+  uf: string;
+  label: string;
+  spend: number;
+  google_spend: number;
+  meta_spend: number;
+  impressions: number;
+  clicks: number;
+  leads: number;
+  cpl: number | null;
+};
+
+export type AdsDemographicBucket = {
+  key: string;
+  label: string;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  leads: number;
+  share: number;
+};
+
+export type AdsDemographicsSummary = {
+  by_gender: AdsDemographicBucket[];
+  by_age: AdsDemographicBucket[];
+};
+
 export type MediaAnalyticsSummary = {
   sources: MediaSourceStatus[];
   google_ads: MediaChannelTotals;
@@ -968,6 +995,8 @@ export type MediaAnalyticsSummary = {
   total_leads: number;
   campaigns: MediaCampaignItem[];
   creatives?: MediaCreativeItem[];
+  geo_breakdown?: AdsGeoBreakdownItem[];
+  demographics?: AdsDemographicsSummary;
   instagram: InstagramOrganicSummary;
   ga4?: Ga4Summary | null;
   search_console?: SearchConsoleSummary | null;
@@ -1028,6 +1057,8 @@ export type KommoDashboard = {
     without_rep: number;
     excluded_internal?: number;
     avg_cycle_days?: number | null;
+    post_sale_contacts?: number;
+    commercial_leads?: number;
   };
   stale_after_days: number;
   reps: KommoRepSummary[];

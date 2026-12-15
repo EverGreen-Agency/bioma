@@ -8231,6 +8231,90 @@ export interface components {
             /** Impressions */
             impressions: number;
         };
+        /** AdsDemographicBucket */
+        AdsDemographicBucket: {
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /**
+             * Share
+             * @default 0
+             */
+            share: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+        };
+        /** AdsDemographicsSummary */
+        AdsDemographicsSummary: {
+            /**
+             * By Age
+             * @default []
+             */
+            by_age: components["schemas"]["AdsDemographicBucket"][];
+            /**
+             * By Gender
+             * @default []
+             */
+            by_gender: components["schemas"]["AdsDemographicBucket"][];
+        };
+        /** AdsGeoBreakdownItem */
+        AdsGeoBreakdownItem: {
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Google Spend
+             * @default 0
+             */
+            google_spend: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /** Label */
+            label: string;
+            /**
+             * Leads
+             * @default 0
+             */
+            leads: number;
+            /**
+             * Meta Spend
+             * @default 0
+             */
+            meta_spend: number;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
+            /** Uf */
+            uf: string;
+        };
         /** AgentMemory */
         AgentMemory: {
             /** Authored By */
@@ -12860,6 +12944,11 @@ export interface components {
             /** Avg Cycle Days */
             avg_cycle_days?: number | null;
             /**
+             * Commercial Leads
+             * @default 0
+             */
+            commercial_leads: number;
+            /**
              * Excluded Internal
              * @default 0
              */
@@ -12880,6 +12969,11 @@ export interface components {
             open: number;
             /** Open Value */
             open_value: number;
+            /**
+             * Post Sale Contacts
+             * @default 0
+             */
+            post_sale_contacts: number;
             /**
              * Stale Open
              * @default 0
@@ -13708,7 +13802,13 @@ export interface components {
              * @default []
              */
             creatives: components["schemas"]["MediaCreativeItem"][];
+            demographics?: components["schemas"]["AdsDemographicsSummary"];
             ga4?: components["schemas"]["Ga4Summary"] | null;
+            /**
+             * Geo Breakdown
+             * @default []
+             */
+            geo_breakdown: components["schemas"]["AdsGeoBreakdownItem"][];
             google_ads?: components["schemas"]["MediaChannelTotals"];
             instagram?: components["schemas"]["InstagramOrganicSummary"];
             meta_ads?: components["schemas"]["MediaChannelTotals"];

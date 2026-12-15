@@ -4,8 +4,6 @@ import { Download, MapPin, X } from "lucide-react";
 import {
   KommoDashboardBody,
   PeriodSegmented,
-  SegmentId,
-  SegmentSegmented,
   formatDateTime,
 } from "../../components/KommoRealDashboard";
 import { isBiomaUser, isEgAuthorized, portalApi } from "../../lib/portalApi";
@@ -116,12 +114,6 @@ export function UnivetPortalChrome({ subtitle, children, actions }: { subtitle: 
   );
 }
 
-const SEGMENT_LABEL: Record<SegmentId, string> = {
-  todos: "Brasil",
-  odonto: "Brasil · Odontologia",
-  medicina: "Brasil · Medicina",
-};
-
 const PERIOD_LABEL: Record<number, string> = {
   30: "últimos 30 dias",
   90: "últimos 90 dias",
@@ -131,11 +123,10 @@ const PERIOD_LABEL: Record<number, string> = {
 
 export function UnivetRealPortal() {
   const [days, setDays] = useState(0);
-  const [segment, setSegment] = useState<SegmentId>("todos");
   const [selectedUf, setSelectedUf] = useState<string | null>(null);
   const query = useQuery({
-    queryKey: ["portal-dashboard", SLUG, days, segment],
-    queryFn: () => portalApi.dashboard(SLUG, days, segment),
+    queryKey: ["portal-dashboard", SLUG, days, "todos"],
+    queryFn: () => portalApi.dashboard(SLUG, days, "todos"),
   });
   const response = query.data;
 
@@ -153,7 +144,6 @@ export function UnivetRealPortal() {
           <X size={13} />
         </button>
       )}
-      <SegmentSegmented value={segment} onChange={setSegment} />
       <PeriodSegmented value={days} onChange={setDays} />
       <button type="button" className="uvBtnSecondary" onClick={() => window.print()} title="Exportar o painel em PDF">
         <Download size={14} />
@@ -167,9 +157,9 @@ export function UnivetRealPortal() {
       <section className="uvHero">
         <h2 className="uvHeroHeadline">Da campanha ao pedido faturado</h2>
         <p className="uvHeroSubtitle">
-          {SEGMENT_LABEL[segment]}, {PERIOD_LABEL[days] ?? "recorte selecionado"}.{" "}
+          Brasil, {PERIOD_LABEL[days] ?? "recorte selecionado"}.{" "}
           {response?.fetched_at
-            ? `Lido em ${formatDateTime(response.fetched_at)}. Dados 100% reais de Mídia (Google Ads e Meta Ads), Kommo CRM e Nomus ERP — métricas sem origem aparecem como n/d.`
+            ? `Lido em ${formatDateTime(response.fetched_at)}. Dados 100% reais de Mídia (Google Ads e Meta Ads), Kommo CRM e Nomus ERP — linha Loupes.`
             : "Números reais lidos diretamente de Mídia, Kommo CRM e Nomus ERP, sem dados simulados."}
         </p>
       </section>
