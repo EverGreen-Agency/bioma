@@ -334,5 +334,75 @@ def test_compute_nomus_analytics_retorna_todos_pedidos_sem_limite_60():
         assert len(res["audited_orders"]) == 65
 
 
+def test_nomus_loupes_exclui_mayara_safety_laser_e_rateia_servico_fiscal_287():
+    mock_data = {
+        "pedidos": [
+            # Pedido de Mayara Galhardo (Safety) -> deve ser excluído
+            {
+                "id": 100,
+                "codigoPedido": "PD 0100",
+                "valorTotal": "3.500,00",
+                "idPessoaCliente": 1,
+                "idPessoaVendedor": 500,
+                "dataEmissao": "10/11/2026 10:00:00",
+                "itensPedido": [{"idProduto": 900, "quantidade": 2, "valorUnitario": "1.750,00"}],
+            },
+            # Pedido Loupes com item fiscal 287 (90%) + lupa física 3177 (10%) + item laser (ignorado)
+            {
+                "id": 101,
+                "codigoPedido": "PD 0101",
+                "valorTotal": "16.000,00",
+                "idPessoaCliente": 2,
+                "idPessoaVendedor": 161,
+                "dataEmissao": "10/11/2026 11:00:00",
+                "itensPedido": [
+                    {"idProduto": 3177, "quantidade": 1, "valorUnitario": "1.600,00"},
+                    {"idProduto": 287, "quantidade": 1, "valorUnitario": "14.400,00"},
+                ],
+            },
+            # Pedido apenas com óculos de proteção laser (Safety) sob vendedor comum -> produto excluído
+            {
+                "id": 102,
+                "codigoPedido": "PD 0102",
+                "valorTotal": "1.200,00",
+                "idPessoaCliente": 3,
+                "idPessoaVendedor": 161,
+                "dataEmissao": "10/11/2026 12:00:00",
+                "itensPedido": [
+                    {"idProduto": 901, "quantidade": 1, "valorUnitario": "1.200,00"},
+                ],
+            },
+        ],
+        "representantes": [
+            {"id": 500, "nome": "Mayara Galhardo"},
+            {"id": 161, "nome": "Bruno Loupes"},
+        ],
+        "vendedores": [],
+        "clients_cache": {
+            1: {"id": 1, "nome": "Cliente Safety", "uf": "SP"},
+            2: {"id": 2, "nome": "Dra. Clara", "uf": "SP"},
+            3: {"id": 3, "nome": "Clinica Laser", "uf": "RJ"},
+        },
+        "products_cache": {
+            287: "SERVIÇO DE PERSONALIZAÇÃO ÓPTICA",
+            3177: "LUPA PRISMATICA FLIP-UP MODELO HEADGEAR GREEN 6.0X400",
+            900: "OCULOS SEG UNIVET CA 41234",
+            901: "OCULOS PROTECAO LASER DIODO 810NM",
+        },
+    }
+    with patch("bioma_api.services.nomus_service.get_cached_nomus_data", return_value=mock_data):
+        res = compute_nomus_analytics(days=0, leads=[], exclude_safety=True)
+        # Mayara excluída; PD 0101 e PD 0102 ficam nos pedidos ou apenas Loupes (PD 0101)
+        assert "Mayara Galhardo" not in res["orders_by_vendor"]
+        labels = [p["label"] for p in res["top_products"]]
+        assert "SERVIÇO DE PERSONALIZAÇÃO ÓPTICA" not in labels
+        assert not any("LASER" in lbl.upper() or "SEG" in lbl.upper() for lbl in labels)
+        prism = next((p for p in res["top_products"] if "Prismática" in p["label"]), None)
+        assert prism is not None
+        assert prism["valor_estimado"] == 16000.0
+        assert prism["quantidade"] == 1
+
+
+
 
 
