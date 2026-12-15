@@ -170,12 +170,13 @@ interface StackedColumnsProps {
   onHover: (index: number | null) => void;
   showXAxis?: boolean;
   milestone?: { position: number; label: string };
+  highlightRange?: { from: number; to: number; label: string };
   ariaLabel: string;
 }
 
-export function StackedColumns({ data, series, height, format, axisFormat, hoverIndex, onHover, showXAxis = true, milestone, ariaLabel }: StackedColumnsProps) {
+export function StackedColumns({ data, series, height, format, axisFormat, hoverIndex, onHover, showXAxis = true, milestone, highlightRange, ariaLabel }: StackedColumnsProps) {
   const [ref, width] = useMeasure<HTMLDivElement>();
-  const margin = { top: milestone ? 22 : 10, right: 4, bottom: showXAxis ? 24 : 6, left: 72 };
+  const margin = { top: milestone || highlightRange ? 24 : 10, right: 4, bottom: showXAxis ? 24 : 6, left: 72 };
   const innerW = Math.max(0, width - margin.left - margin.right);
   const innerH = height - margin.top - margin.bottom;
   const totals = data.map((d) => d.values.reduce((sum, v) => sum + v, 0));
@@ -190,6 +191,41 @@ export function StackedColumns({ data, series, height, format, axisFormat, hover
     <div className="uvChart" ref={ref} style={{ height }}>
       {width > 0 && (
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={ariaLabel}>
+          {highlightRange && data.length > 0 && (() => {
+            const fromClamped = Math.max(0, Math.min(data.length - 1, highlightRange.from));
+            const toClamped = Math.max(fromClamped, Math.min(data.length - 1, highlightRange.to));
+            const hx = margin.left + fromClamped * band;
+            const hw = (toClamped - fromClamped + 1) * band;
+            const centerX = hx + hw / 2;
+            const boxW = Math.min(hw - 4, 185);
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={hx}
+                  y={margin.top}
+                  width={hw}
+                  height={innerH}
+                  rx={6}
+                  fill="rgba(217, 119, 6, 0.08)"
+                  stroke="rgba(217, 119, 6, 0.35)"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+                {boxW > 70 && (
+                  <text
+                    x={centerX}
+                    y={14}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fontWeight="700"
+                    fill="#d97706"
+                  >
+                    {highlightRange.label}
+                  </text>
+                )}
+              </g>
+            );
+          })()}
           {scale.ticks.map((tick) => (
             <g key={tick}>
               <line x1={margin.left} x2={width - margin.right} y1={y(tick)} y2={y(tick)} className={tick === 0 ? 'uvAxisBase' : 'uvGridLine'} />

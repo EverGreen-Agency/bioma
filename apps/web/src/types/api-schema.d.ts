@@ -13910,6 +13910,8 @@ export interface components {
              * @default 0
              */
             leads: number;
+            /** Phase Tag */
+            phase_tag?: string | null;
             /** Platform */
             platform: string;
             /**
@@ -13922,8 +13924,15 @@ export interface components {
              * @default 0
              */
             spend: number;
+            /** Started At */
+            started_at?: string | null;
             /** Status */
             status?: string | null;
+            /**
+             * Strategy Group
+             * @default leads
+             */
+            strategy_group: string;
         };
         /** MediaChannelTotals */
         MediaChannelTotals: {
@@ -20941,10 +20950,25 @@ export interface components {
              * @default false
              */
             is_eg_start_week: boolean;
+            /**
+             * Is Learning Phase
+             * @default false
+             */
+            is_learning_phase: boolean;
             /** Key */
             key: string;
             /** Label */
             label: string;
+            /**
+             * Leads Gen Spend
+             * @default 0
+             */
+            leads_gen_spend: number;
+            /**
+             * Legacy Spend
+             * @default 0
+             */
+            legacy_spend: number;
             /**
              * Meta Spend
              * @default 0
@@ -20962,6 +20986,11 @@ export interface components {
             nomus_revenue: number;
             /** Range Label */
             range_label: string;
+            /**
+             * Reach Eg Spend
+             * @default 0
+             */
+            reach_eg_spend: number;
             /**
              * Spend
              * @default 0

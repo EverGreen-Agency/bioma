@@ -3715,11 +3715,15 @@ button.uvBarListRow:hover {
 
 .uvReportCampName {
   max-width: 240px;
+  color: var(--uv-text);
+  font-weight: 500;
+}
+
+.uvReportCampName > span:first-child {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--uv-text);
-  font-weight: 500;
 }
 
 .uvReportTag {
@@ -3744,6 +3748,36 @@ button.uvBarListRow:hover {
 .uvReportTag.is-brand {
   background: rgba(255, 255, 255, 0.07);
   color: var(--uv-text-2);
+}
+
+.uvReportPhasePill {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.uvReportPhasePill.is-learning {
+  background: rgba(217, 119, 6, 0.18);
+  color: #f59e0b;
+}
+
+.uvReportPhasePill.is-leads-tag {
+  background: rgba(39, 174, 130, 0.14);
+  color: var(--uv-accent-ink);
+}
+
+.uvReportPhasePill.is-reach {
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+}
+
+.uvReportPhasePill.is-legacy {
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
 }
 
 /* Site, Instagram & SEO (Slide 3) */
@@ -4383,6 +4417,26 @@ button.uvBarListRow:hover {
   .uvReportTag.is-meta {
     background: rgba(217, 89, 38, 0.12);
     color: #a63d14;
+  }
+
+  .uvReportPhasePill.is-learning {
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+  }
+
+  .uvReportPhasePill.is-leads-tag {
+    background: rgba(15, 122, 90, 0.12);
+    color: #0b664a;
+  }
+
+  .uvReportPhasePill.is-reach {
+    background: rgba(124, 58, 237, 0.12);
+    color: #6d28d9;
+  }
+
+  .uvReportPhasePill.is-legacy {
+    background: rgba(100, 116, 139, 0.12);
+    color: #475569;
   }
 
   .uvReportClosingBar,
