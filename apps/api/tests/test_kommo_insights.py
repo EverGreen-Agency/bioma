@@ -343,8 +343,55 @@ def test_since_ts_e_serie_mensal_e_semanal_com_marco_eg():
     assert len(start_weeks) == 1
     assert start_weeks[0]["key"] == "2026-09-28"
     assert weekly[0]["is_eg_operation"] is False
+    assert weekly[0]["is_learning_phase"] is False
     assert weekly[0]["spend"] == 0.0
     assert any((not w["is_eg_operation"]) and w["spend"] == 500.0 for w in weekly)
+    assert start_weeks[0]["is_learning_phase"] is True
+    assert start_weeks[0]["leads_gen_spend"] == 300.0
+    assert weekly[-1]["is_learning_phase"] is False
+
+
+def test_classify_campaign_strategy_e_etiquetas():
+    from datetime import date
+
+    from bioma_api.services.kommo_portal import _classify_campaign_strategy
+
+    s_learn, tag_learn = _classify_campaign_strategy(
+        "[29/09] LEADS | COLD | EXPLORATION | BR",
+        platform="meta_ads",
+        leads=23,
+        first_date=date(2026, 9, 29),
+    )
+    assert s_learn == "leads"
+    assert "Curva inicial" in tag_learn
+
+    s_leads, tag_leads = _classify_campaign_strategy(
+        "02 | LEADS | COLD | WEBSITE | ICP DENTAL",
+        platform="meta_ads",
+        leads=230,
+        first_date=date(2026, 10, 19),
+    )
+    assert s_leads == "leads"
+    assert "19/10" in tag_leads
+
+    s_reach_dez, tag_dez = _classify_campaign_strategy(
+        "05 | TRAFFIC | IG GROWTH | BR |",
+        platform="meta_ads",
+        leads=0,
+        first_date=date(2026, 11, 30),
+    )
+    assert s_reach_dez == "reach_eg"
+    assert "Entrou em Nov" in tag_dez or "30/11" in tag_dez
+
+    s_leg, tag_leg = _classify_campaign_strategy(
+        "TABUSE",
+        platform="meta_ads",
+        leads=0,
+        first_date=date(2026, 8, 15),
+        last_date=date(2026, 12, 15),
+    )
+    assert s_leg == "legacy"
+    assert "redução" in tag_leg
 
 
 

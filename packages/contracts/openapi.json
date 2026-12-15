@@ -15643,6 +15643,17 @@
             "title": "Leads",
             "type": "integer"
           },
+          "phase_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase Tag"
+          },
           "platform": {
             "title": "Platform",
             "type": "string"
@@ -15657,6 +15668,17 @@
             "title": "Spend",
             "type": "number"
           },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
           "status": {
             "anyOf": [
               {
@@ -15667,6 +15689,11 @@
               }
             ],
             "title": "Status"
+          },
+          "strategy_group": {
+            "default": "leads",
+            "title": "Strategy Group",
+            "type": "string"
           }
         },
         "required": [
@@ -34519,6 +34546,11 @@
             "title": "Is Eg Start Week",
             "type": "boolean"
           },
+          "is_learning_phase": {
+            "default": false,
+            "title": "Is Learning Phase",
+            "type": "boolean"
+          },
           "key": {
             "title": "Key",
             "type": "string"
@@ -34526,6 +34558,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "leads_gen_spend": {
+            "default": 0.0,
+            "title": "Leads Gen Spend",
+            "type": "number"
+          },
+          "legacy_spend": {
+            "default": 0.0,
+            "title": "Legacy Spend",
+            "type": "number"
           },
           "meta_spend": {
             "default": 0.0,
@@ -34545,6 +34587,11 @@
           "range_label": {
             "title": "Range Label",
             "type": "string"
+          },
+          "reach_eg_spend": {
+            "default": 0.0,
+            "title": "Reach Eg Spend",
+            "type": "number"
           },
           "spend": {
             "default": 0.0,
