@@ -3232,6 +3232,122 @@ button.uvBarListRow:hover {
   color: var(--uv-warning);
 }
 
+/* Janela temporal transparente (Slide 1) */
+.uvReportWindowStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--uv-line);
+  font-size: 12px;
+  color: var(--uv-text-2);
+}
+
+.uvReportWindowStrip strong {
+  color: var(--uv-text);
+}
+
+/* Destaque curto Instagram (Slide 2 — sem gráfico de curva) */
+.uvReportIgHighlight {
+  margin-top: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--uv-accent-wash);
+  border: 1px solid rgba(39, 174, 130, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.uvReportIgHighlightTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--uv-text);
+}
+
+.uvReportIgHighlightTop svg {
+  color: var(--uv-accent-ink);
+  flex-shrink: 0;
+}
+
+.uvReportIgHighlightTop span {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--uv-text-2);
+}
+
+.uvReportIgHighlight p {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--uv-text-2);
+}
+
+.uvReportIgHighlight strong {
+  color: var(--uv-text);
+}
+
+/* Estado vazio elegante (aguardando sync de Ads) */
+.uvReportEmptyBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed var(--uv-line-strong);
+  color: var(--uv-text-2);
+  font-size: 13px;
+}
+
+.uvReportEmptyBox svg {
+  color: var(--uv-accent-ink);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.uvReportEmptyBox strong {
+  display: block;
+  color: var(--uv-text);
+  margin-bottom: 4px;
+}
+
+/* Faixa compacta dos 5 pilares no Slide 7 */
+.uvReportPillarsCompact {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uvReportPillarsCompact > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--uv-surface-2);
+  border: 1px solid var(--uv-line);
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--uv-text-2);
+}
+
+.uvReportPillarsCompact svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--uv-accent-ink);
+}
+
+.uvReportPillarsCompact strong {
+  color: var(--uv-text);
+}
+
 /* KPI Grid (Slide 1) */
 .uvReportKpiGrid {
   display: grid;
@@ -3671,7 +3787,13 @@ button.uvBarListRow:hover {
   align-items: flex-start;
   gap: 8px;
   font-size: 12.5px;
+  line-height: 1.45;
   color: var(--uv-text-2);
+}
+
+.uvReportSeoHighlights li > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .uvReportSeoHighlights li svg {
@@ -3701,6 +3823,10 @@ button.uvBarListRow:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.uvReportFunnelHighlight--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .uvReportFunnelHighlight > div {
@@ -4083,7 +4209,9 @@ button.uvBarListRow:hover {
 
   .uvReportThreeCol,
   .uvReportRoadmapGrid,
-  .uvReportTakeaways {
+  .uvReportTakeaways,
+  .uvReportPillarsCompact,
+  .uvReportFunnelHighlight--3 {
     grid-template-columns: 1fr;
   }
 
@@ -4163,7 +4291,18 @@ button.uvBarListRow:hover {
     color: #a63d14;
   }
 
-  .uvReportClosingBar {
+  .uvReportClosingBar,
+  .uvReportIgHighlight {
     background: rgba(18, 119, 90, 0.08) !important;
+  }
+
+  .uvReportWindowStrip {
+    background: #f5f7fa !important;
+    border-color: rgba(10, 13, 18, 0.14) !important;
+  }
+
+  .uvReportPillarsCompact > div {
+    background: #f8fafc !important;
+    border-color: rgba(10, 13, 18, 0.12) !important;
   }
 }
