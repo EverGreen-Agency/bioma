@@ -797,6 +797,9 @@ export type MediaCampaignItem = {
   campaign_id: string;
   campaign_name: string;
   status: string | null;
+  started_at?: string | null;
+  strategy_group?: string;
+  phase_tag?: string | null;
   spend: number;
   impressions: number;
   clicks: number;
@@ -1068,9 +1071,13 @@ export type WeeklyMediaTimelineBucket = {
   range_label: string;
   is_eg_operation: boolean;
   is_eg_start_week: boolean;
+  is_learning_phase?: boolean;
   spend: number;
   google_spend: number;
   meta_spend: number;
+  leads_gen_spend?: number;
+  reach_eg_spend?: number;
+  legacy_spend?: number;
   clicks: number;
   impressions: number;
   ads_leads: number;

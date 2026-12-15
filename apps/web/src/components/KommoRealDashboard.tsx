@@ -440,6 +440,8 @@ function CreativeCard({ creative }: { creative: MediaCreativeItem }) {
 }
 
 function isVisibilityCampaign(c: MediaCampaignItem): boolean {
+  if (c.strategy_group === "reach_eg" || c.strategy_group === "legacy") return true;
+  if (c.strategy_group === "leads") return false;
   const name = c.campaign_name
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -1386,7 +1388,7 @@ export function KommoDashboardBody({
                       <span className="uvCellSub">
                         <span className="uvSwatch uvSwatchDot" style={{ background: pMeta.color }} />
                         {pMeta.label}
-                        {visibility ? " · Topo / Visibilidade" : ""}
+                        {c.phase_tag ? ` · ${c.phase_tag}` : visibility ? " · Topo / Visibilidade" : ""}
                         {(c.crm_leads ?? 0) > 0 ? ` · ${c.crm_leads} no CRM` : ""}
                       </span>
                     </td>

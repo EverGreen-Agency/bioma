@@ -106,9 +106,13 @@ class WeeklyMediaTimelineBucket(BaseModel):
     range_label: str
     is_eg_operation: bool = True
     is_eg_start_week: bool = False
+    is_learning_phase: bool = False
     spend: float = 0.0
     google_spend: float = 0.0
     meta_spend: float = 0.0
+    leads_gen_spend: float = 0.0
+    reach_eg_spend: float = 0.0
+    legacy_spend: float = 0.0
     clicks: int = 0
     impressions: int = 0
     ads_leads: int = 0
@@ -227,6 +231,9 @@ class MediaCampaignItem(BaseModel):
     campaign_id: str
     campaign_name: str
     status: str | None = None
+    started_at: str | None = None
+    strategy_group: str = "leads"
+    phase_tag: str | None = None
     spend: float = 0.0
     impressions: int = 0
     clicks: int = 0

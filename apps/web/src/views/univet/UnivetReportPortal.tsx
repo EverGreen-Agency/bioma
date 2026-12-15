@@ -127,8 +127,18 @@ const AWARENESS_CAMPAIGN_RE =
   /tabuse|hirata|cercamento|renato|visita no perfil|ig growth|seguidor|awareness|alcance|post do instagram|traffic/i;
 
 function isAwarenessCampaign(c: MediaCampaignItem): boolean {
+  if (c.strategy_group === "reach_eg" || c.strategy_group === "legacy") return true;
+  if (c.strategy_group === "leads") return false;
   if (AWARENESS_CAMPAIGN_RE.test(c.campaign_name)) return true;
   return c.leads === 0 && c.spend > 0;
+}
+
+function campaignPhaseTagTone(c: MediaCampaignItem): string {
+  const tag = (c.phase_tag ?? "").toLowerCase();
+  if (tag.includes("curva inicial")) return "is-learning";
+  if (c.strategy_group === "reach_eg" || tag.includes("entrou") || tag.includes("alcance eg")) return "is-reach";
+  if (c.strategy_group === "legacy" || tag.includes("legado")) return "is-legacy";
+  return "is-leads-tag";
 }
 
 function awarenessObjectiveLabel(name: string): string {
@@ -394,6 +404,20 @@ export function UnivetReportPortal() {
     const monthlyEvolution = data.monthly_evolution ?? [];
     const weeklyMedia = data.media_weekly_timeline ?? [];
     const egStartWeekIdx = weeklyMedia.findIndex((w) => w.is_eg_start_week);
+    const learnIndices = weeklyMedia
+      .map((w, idx) => (w.is_learning_phase ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const learningRange =
+      learnIndices.length > 0
+        ? {
+            from: learnIndices[0],
+            to: learnIndices[learnIndices.length - 1],
+            label: "Curva inicial (Foco Leads)",
+          }
+        : undefined;
+    const hasStrategyBreakdown = weeklyMedia.some(
+      (w) => (w.leads_gen_spend ?? 0) > 0 || (w.reach_eg_spend ?? 0) > 0 || (w.legacy_spend ?? 0) > 0,
+    );
 
     return {
       nomus,
@@ -432,6 +456,8 @@ export function UnivetReportPortal() {
       monthlyEvolution,
       weeklyMedia,
       egStartWeekIdx,
+      learningRange,
+      hasStrategyBreakdown,
     };
   }, [data]);
 
@@ -758,17 +784,33 @@ export function UnivetReportPortal() {
                 <span className="uvReportBadgeAccent">Marco EG: 28/09/2026</span>
               </header>
 
-              {/* Timeline semanal com linha vertical demarcando a Entrada da EverGreen */}
+              {/* Timeline semanal com marco Entrada EG, curva inicial de aprendizado e entrada posterior de Alcance */}
               <div className="uvReportPanel">
                 <div className="uvReportPanelHead">
-                  <h4>Linha do Tempo Semanal de Mídia Paga (Antes vs. Após Entrada EG em 28/09)</h4>
+                  <h4>Linha do Tempo por Estratégia (Foco em Leads → Alcance depois)</h4>
                   <div className="uvReportLegendInline">
-                    <span>
-                      <i style={{ background: "var(--uv-series-1)" }} /> Google Ads
-                    </span>
-                    <span>
-                      <i style={{ background: "var(--uv-series-2)" }} /> Meta Ads
-                    </span>
+                    {derived.hasStrategyBreakdown ? (
+                      <>
+                        <span>
+                          <i style={{ background: "var(--uv-accent-ink, #0f7a5a)" }} /> Geração de Leads
+                        </span>
+                        <span>
+                          <i style={{ background: "#8b5cf6" }} /> Alcance / IG Growth EG (depois)
+                        </span>
+                        <span>
+                          <i style={{ background: "#64748b" }} /> Legado pré-EG
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          <i style={{ background: "var(--uv-series-1)" }} /> Google Ads
+                        </span>
+                        <span>
+                          <i style={{ background: "var(--uv-series-2)" }} /> Meta Ads
+                        </span>
+                      </>
+                    )}
                     <span className="uvReportAccentText">
                       <strong>┃ Entrada EG · 28/09</strong>
                     </span>
@@ -779,14 +821,24 @@ export function UnivetReportPortal() {
                     <StackedColumns
                       data={derived.weeklyMedia.map((w) => ({
                         label: w.label,
-                        rangeLabel: `${w.is_eg_operation ? "Operação EG" : "Pré-EG"} · ${w.range_label} (${fmtInt(w.ads_leads)} conv.)`,
-                        values: [w.google_spend, w.meta_spend],
+                        rangeLabel: `${w.is_learning_phase ? "Curva inicial · " : w.is_eg_operation ? "Operação EG · " : "Pré-EG · "}${w.range_label} (${fmtInt(w.ads_leads)} conv.)`,
+                        values: derived.hasStrategyBreakdown
+                          ? [w.leads_gen_spend ?? 0, w.reach_eg_spend ?? 0, w.legacy_spend ?? 0]
+                          : [w.google_spend, w.meta_spend],
                       }))}
-                      series={[
-                        { label: "Google Ads", color: "var(--uv-series-1)" },
-                        { label: "Meta Ads", color: "var(--uv-series-2)" },
-                      ]}
-                      height={168}
+                      series={
+                        derived.hasStrategyBreakdown
+                          ? [
+                              { label: "Geração de Leads", color: "var(--uv-accent-ink, #0f7a5a)" },
+                              { label: "Alcance / IG Growth (EG)", color: "#8b5cf6" },
+                              { label: "Legado pré-EG", color: "#64748b" },
+                            ]
+                          : [
+                              { label: "Google Ads", color: "var(--uv-series-1)" },
+                              { label: "Meta Ads", color: "var(--uv-series-2)" },
+                            ]
+                      }
+                      height={176}
                       format={fmtBRL}
                       axisFormat={fmtCompactBRL}
                       hoverIndex={hoverWeek}
@@ -796,11 +848,14 @@ export function UnivetReportPortal() {
                           ? { position: derived.egStartWeekIdx, label: "Entrada EG · 28/09" }
                           : undefined
                       }
-                      ariaLabel="Investimento semanal em Google e Meta Ads com marco de entrada EG em 28/09"
+                      highlightRange={derived.learningRange}
+                      ariaLabel="Investimento semanal por estratégia mostrando foco inicial em geração de leads e entrada posterior de alcance"
                     />
                     <p className="uvReportMuted">
-                      Antes de 28/09, a verba rodava apenas em alcance no Meta (0 Google Ads). Após a entrada da EverGreen em
-                      28/09, estruturamos buscas no Google e captação direta no WhatsApp, derrubando o custo por conversão.
+                      Antes de 28/09 rodava apenas impulsionamento legado (0 Leads). Na{" "}
+                      <strong>curva de aprendizado inicial (28/09–25/10)</strong> concentramos a verba em{" "}
+                      <strong>geração de leads</strong> (Google Search + testes no Meta), reduzindo o legado e baixando o CPL; só
+                      após a base de leads consolidada entrou a estratégia de <strong>Alcance &amp; IG Growth</strong> (nov/dez).
                     </p>
                   </>
                 ) : (
@@ -1010,7 +1065,12 @@ export function UnivetReportPortal() {
                         {derived.conversionCampaigns.slice(0, 8).map((c) => (
                           <tr key={c.campaign_id}>
                             <td className="uvReportCampName" title={c.campaign_name}>
-                              {c.campaign_name}
+                              <span>{c.campaign_name}</span>
+                              {c.phase_tag && (
+                                <span className={`uvReportPhasePill ${campaignPhaseTagTone(c)}`}>
+                                  {c.phase_tag}
+                                </span>
+                              )}
                             </td>
                             <td>
                               <span className={`uvReportTag ${c.platform.includes("google") ? "is-google" : "is-meta"}`}>
@@ -1050,7 +1110,12 @@ export function UnivetReportPortal() {
                         {derived.awarenessCampaigns.slice(0, 5).map((c) => (
                           <tr key={c.campaign_id}>
                             <td className="uvReportCampName" title={c.campaign_name}>
-                              {c.campaign_name.replace(/\s+/g, " ").trim()}
+                              <span>{c.campaign_name.replace(/\s+/g, " ").trim()}</span>
+                              {c.phase_tag && (
+                                <span className={`uvReportPhasePill ${campaignPhaseTagTone(c)}`}>
+                                  {c.phase_tag}
+                                </span>
+                              )}
                             </td>
                             <td>
                               <span className="uvReportTag is-brand">{awarenessObjectiveLabel(c.campaign_name)}</span>

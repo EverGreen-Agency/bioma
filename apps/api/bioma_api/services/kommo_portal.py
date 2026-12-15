@@ -421,21 +421,68 @@ def _bucket_index_for_ts(ts: float, start: float, size: float, buckets: int) -> 
     return max(0, min(buckets - 1, int((ts - start) / size)))
 
 
+def _classify_campaign_strategy(
+    campaign_name: str,
+    *,
+    platform: str = "",
+    leads: int = 0,
+    crm_leads: int = 0,
+    first_date: date | None = None,
+    last_date: date | None = None,
+) -> tuple[str, str]:
+    """Classifica o papel estratégico real da campanha (`leads` | `reach_eg` | `legacy`) e gera etiqueta de fase."""
+    name = kommo_insights.normalize(campaign_name or "")
+    plat = (platform or "").lower()
+
+    is_legacy_token = any(
+        tok in name
+        for tok in ("tabuse", "hirata", "renato", "visita no perfil", "post do instagram", "[001]", "[008]", "trfego")
+    )
+    is_eg_reach_token = any(
+        tok in name
+        for tok in ("cercamento", "awareness", "ig growth", "traffic")
+    )
+    is_learning_token = any(tok in name for tok in ("[29/09]", "29/09", "exploration", "exploracao"))
+
+    if "google" in plat or any(tok in name for tok in ("search |", "leads", "whapp", "whatsapp", "website", "convers")):
+        if not is_eg_reach_token and not is_legacy_token:
+            if is_learning_token:
+                tag = f"Curva inicial · {first_date.strftime('%d/%m')}" if first_date else "Curva inicial"
+                return ("leads", tag)
+            tag = f"Foco Leads · desde {first_date.strftime('%d/%m')}" if first_date else "Foco Leads"
+            return ("leads", tag)
+
+    if is_eg_reach_token and not is_legacy_token:
+        if first_date and first_date >= date(2026, 11, 20):
+            return ("reach_eg", f"Entrou em {_MONTH_PT_SHORT[first_date.month]} · {first_date.strftime('%d/%m')}")
+        if first_date:
+            return ("reach_eg", f"Alcance EG · desde {first_date.strftime('%d/%m')}")
+        return ("reach_eg", "Alcance EG (entrou depois)")
+
+    if (leads > 0 or crm_leads > 0) and not is_legacy_token and not is_eg_reach_token:
+        tag = f"Foco Leads · desde {first_date.strftime('%d/%m')}" if first_date else "Foco Leads"
+        return ("leads", tag)
+
+    # Demais campanhas de visibilidade/impulsionamento pré-EG
+    if last_date and last_date < date(2026, 11, 1):
+        return ("legacy", "Legado · encerrado")
+    return ("legacy", "Legado · em redução")
+
+
 def _is_visibility_campaign(campaign: dict[str, Any]) -> bool:
     """Identifica campanhas de topo de funil/visibilidade que não visam captação direta de leads."""
-    name = kommo_insights.normalize(campaign.get("campaign_name") or "")
-    if any(
-        tok in name
-        for tok in ("visita no perfil", "seguidores", "awareness", "traffic", "ig growth", "post do instagram", "alcance", "trfego", "trafego")
-    ):
+    strategy = campaign.get("strategy_group")
+    if strategy in ("reach_eg", "legacy"):
         return True
-    leads = int(campaign.get("leads") or 0)
-    crm_leads = int(campaign.get("crm_leads") or 0)
-    if leads == 0 and crm_leads == 0 and not any(
-        tok in name for tok in ("leads", "search", "whapp", "whatsapp", "website", "convers", "cercamento")
-    ):
-        return True
-    return False
+    if strategy == "leads":
+        return False
+    inferred, _tag = _classify_campaign_strategy(
+        str(campaign.get("campaign_name") or ""),
+        platform=str(campaign.get("platform") or ""),
+        leads=int(campaign.get("leads") or 0),
+        crm_leads=int(campaign.get("crm_leads") or 0),
+    )
+    return inferred != "leads"
 
 
 def _build_executive_insights(
@@ -760,6 +807,23 @@ def _build_monthly_and_weekly_series(
                     nomus_orders += 1
                     nomus_rev += float(pt.get("valor") or 0.0)
 
+        # Soma também a quebra por estratégia na semana
+        lg_sp = re_sp = leg_sp = 0.0
+        d_iter = w_start
+        while d_iter <= w_end:
+            dm = media_by_date.get(d_iter)
+            if dm:
+                lg_sp += float(dm.get("leads_gen_spend") or 0.0)
+                re_sp += float(dm.get("reach_eg_spend") or 0.0)
+                leg_sp += float(dm.get("legacy_spend") or 0.0)
+            d_iter += timedelta(days=1)
+        if lg_sp == 0.0 and re_sp == 0.0 and leg_sp == 0.0 and spend > 0:
+            # Fallback para fixtures sintéticas sem quebra explícita de estratégia
+            if w_idx >= 0:
+                lg_sp = spend
+            else:
+                leg_sp = spend
+
         weekly_rows.append(
             {
                 "key": w_start.isoformat(),
@@ -767,9 +831,13 @@ def _build_monthly_and_weekly_series(
                 "range_label": f"{w_start.strftime('%d/%m')} a {w_end.strftime('%d/%m')}",
                 "is_eg_operation": w_idx >= 0,
                 "is_eg_start_week": w_idx == 0,
+                "is_learning_phase": 0 <= w_idx < 4,
                 "spend": spend,
                 "google_spend": round(g_sp, 2),
                 "meta_spend": round(m_sp, 2),
+                "leads_gen_spend": round(lg_sp, 2),
+                "reach_eg_spend": round(re_sp, 2),
+                "legacy_spend": round(leg_sp, 2),
                 "clicks": clk,
                 "impressions": imp,
                 "ads_leads": ads_leads,
@@ -4248,9 +4316,22 @@ def _build_portal_media_analytics(
         if date_from is not None:
             g_date_clause = " and date >= %s"
             g_params.append(date_from)
+        g_bounds = {
+            row["campaign_id"]: (row["first_date"], row["last_date"])
+            for row in conn.execute(
+                """
+                select campaign_id, min(date) as first_date, max(date) as last_date
+                from ads_campaign_daily
+                where client_id = any(%s) and cost_micros > 0
+                group by campaign_id
+                """,
+                (client_ids,),
+            ).fetchall()
+        }
         g_rows = conn.execute(
             f"""
             select campaign_id, max(campaign_name) as campaign_name, max(campaign_status) as status,
+                   min(date) as period_first_date, max(date) as period_last_date,
                    coalesce(sum(cost_micros), 0)::bigint as cost_micros,
                    coalesce(sum(impressions), 0)::bigint as impressions,
                    coalesce(sum(clicks), 0)::bigint as clicks,
@@ -4275,12 +4356,23 @@ def _build_portal_media_analytics(
             g_clicks += clicks
             g_conv += conv
             g_rev += rev
+            c_first, c_last = g_bounds.get(row["campaign_id"], (row.get("period_first_date"), row.get("period_last_date")))
+            strat, ptag = _classify_campaign_strategy(
+                str(row["campaign_name"] or ""),
+                platform="google_ads",
+                leads=conv,
+                first_date=c_first,
+                last_date=c_last,
+            )
             campaigns.append(
                 {
                     "platform": "google_ads",
                     "campaign_id": row["campaign_id"],
                     "campaign_name": row["campaign_name"],
                     "status": row["status"],
+                    "started_at": c_first.isoformat() if c_first else None,
+                    "strategy_group": strat,
+                    "phase_tag": ptag,
                     "spend": round(spend, 2),
                     "impressions": imp,
                     "clicks": clicks,
@@ -4293,14 +4385,14 @@ def _build_portal_media_analytics(
             )
         g_daily = conn.execute(
             """
-            select date,
+            select date, campaign_id, max(campaign_name) as campaign_name,
                    coalesce(sum(cost_micros), 0)::bigint as cost_micros,
                    coalesce(sum(impressions), 0)::bigint as impressions,
                    coalesce(sum(clicks), 0)::bigint as clicks,
                    coalesce(sum(conversions), 0)::numeric as conversions
             from ads_campaign_daily
             where client_id = any(%s) and date >= %s
-            group by date
+            group by date, campaign_id
             order by date asc
             """,
             (client_ids, daily_history_from),
@@ -4313,9 +4405,21 @@ def _build_portal_media_analytics(
                 slot["google_spend"] += g_sp
             mslot = daily_media_all_by_date.setdefault(
                 dt,
-                {"date": dt, "google_spend": 0.0, "meta_spend": 0.0, "impressions": 0, "clicks": 0, "google_conv": 0.0, "meta_leads": 0},
+                {
+                    "date": dt,
+                    "google_spend": 0.0,
+                    "meta_spend": 0.0,
+                    "leads_gen_spend": 0.0,
+                    "reach_eg_spend": 0.0,
+                    "legacy_spend": 0.0,
+                    "impressions": 0,
+                    "clicks": 0,
+                    "google_conv": 0.0,
+                    "meta_leads": 0,
+                },
             )
             mslot["google_spend"] += g_sp
+            mslot["leads_gen_spend"] += g_sp
             mslot["impressions"] += int(drow["impressions"] or 0)
             mslot["clicks"] += int(drow["clicks"] or 0)
             mslot["google_conv"] += float(drow["conversions"] or 0.0)
@@ -4338,9 +4442,22 @@ def _build_portal_media_analytics(
         if date_from is not None:
             m_date_clause = " and date >= %s"
             m_params.append(date_from)
+        m_bounds = {
+            row["campaign_id"]: (row["first_date"], row["last_date"])
+            for row in conn.execute(
+                """
+                select campaign_id, min(date) as first_date, max(date) as last_date
+                from workspace_meta_ads_daily_metrics
+                where workspace_id = any(%s) and spend_cents > 0
+                group by campaign_id
+                """,
+                (workspace_ids,),
+            ).fetchall()
+        }
         m_rows = conn.execute(
             f"""
             select campaign_id, max(campaign_name) as campaign_name,
+                   min(date) as period_first_date, max(date) as period_last_date,
                    coalesce(sum(spend_cents), 0)::bigint as spend_cents,
                    coalesce(sum(impressions), 0)::bigint as impressions,
                    coalesce(sum(clicks), 0)::bigint as clicks,
@@ -4368,12 +4485,23 @@ def _build_portal_media_analytics(
             m_leads += leads
             m_conv += conv
             m_rev += rev
+            c_first, c_last = m_bounds.get(row["campaign_id"], (row.get("period_first_date"), row.get("period_last_date")))
+            strat, ptag = _classify_campaign_strategy(
+                str(row["campaign_name"] or ""),
+                platform="meta_ads",
+                leads=leads,
+                first_date=c_first,
+                last_date=c_last,
+            )
             campaigns.append(
                 {
                     "platform": "meta_ads",
                     "campaign_id": row["campaign_id"] or row["campaign_name"] or "meta",
                     "campaign_name": row["campaign_name"] or "Meta Ads",
                     "status": "ACTIVE",
+                    "started_at": c_first.isoformat() if c_first else None,
+                    "strategy_group": strat,
+                    "phase_tag": ptag,
                     "spend": round(spend, 2),
                     "impressions": imp,
                     "clicks": clicks,
@@ -4386,14 +4514,14 @@ def _build_portal_media_analytics(
             )
         m_daily = conn.execute(
             """
-            select date,
+            select date, campaign_id, max(campaign_name) as campaign_name,
                    coalesce(sum(spend_cents), 0)::bigint as spend_cents,
                    coalesce(sum(impressions), 0)::bigint as impressions,
                    coalesce(sum(clicks), 0)::bigint as clicks,
                    coalesce(sum(leads), 0)::bigint as leads
             from workspace_meta_ads_daily_metrics
             where workspace_id = any(%s) and date >= %s
-            group by date
+            group by date, campaign_id
             order by date asc
             """,
             (workspace_ids, daily_history_from),
@@ -4401,17 +4529,43 @@ def _build_portal_media_analytics(
         for drow in m_daily:
             dt = drow["date"]
             m_sp = float(drow["spend_cents"] or 0) / 100.0
+            m_ld_row = int(drow["leads"] or 0)
             if date_from is None or dt >= date_from:
                 slot = daily_spend_by_date.setdefault(dt, {"google_spend": 0.0, "meta_spend": 0.0})
                 slot["meta_spend"] += m_sp
             mslot = daily_media_all_by_date.setdefault(
                 dt,
-                {"date": dt, "google_spend": 0.0, "meta_spend": 0.0, "impressions": 0, "clicks": 0, "google_conv": 0.0, "meta_leads": 0},
+                {
+                    "date": dt,
+                    "google_spend": 0.0,
+                    "meta_spend": 0.0,
+                    "leads_gen_spend": 0.0,
+                    "reach_eg_spend": 0.0,
+                    "legacy_spend": 0.0,
+                    "impressions": 0,
+                    "clicks": 0,
+                    "google_conv": 0.0,
+                    "meta_leads": 0,
+                },
             )
             mslot["meta_spend"] += m_sp
             mslot["impressions"] += int(drow["impressions"] or 0)
             mslot["clicks"] += int(drow["clicks"] or 0)
-            mslot["meta_leads"] += int(drow["leads"] or 0)
+            mslot["meta_leads"] += m_ld_row
+            c_first, c_last = m_bounds.get(drow["campaign_id"], (None, None))
+            strat, _ptag = _classify_campaign_strategy(
+                str(drow["campaign_name"] or ""),
+                platform="meta_ads",
+                leads=m_ld_row,
+                first_date=c_first,
+                last_date=c_last,
+            )
+            if strat == "leads":
+                mslot["leads_gen_spend"] += m_sp
+            elif strat == "reach_eg":
+                mslot["reach_eg_spend"] += m_sp
+            else:
+                mslot["legacy_spend"] += m_sp
         if prev_from is not None and date_from is not None:
             m_prev = conn.execute(
                 """
