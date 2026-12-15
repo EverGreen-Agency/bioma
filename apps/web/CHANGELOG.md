@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.21.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.20.0...bioma-web-v1.21.0) (2026-12-15)
+
+
+### Features
+
+* **univet:** add monthly evolution, EG milestone and clean copy ([a8425be](https://github.com/EverGreen-Agency/bioma/commit/a8425be006b8ef581a9061fb13c0ca838d2bd8a1))
+* **univet:** limpa KPIs redundantes do BI e expande relatório para 9 slides ([b2ab96f](https://github.com/EverGreen-Agency/bioma/commit/b2ab96f857b01256163716007286c920948e172a))
+* **univet:** recorte oficial 28/09, evolução mês a mês e marco Entrada EG ([39d9594](https://github.com/EverGreen-Agency/bioma/commit/39d9594f0970f1f55d28ca55f16d324a094d7300))
+* **univet:** reestrutura relatorio de marketing (7 slides) e limpa BI ([52e8e9e](https://github.com/EverGreen-Agency/bioma/commit/52e8e9e4a508437261a1084a974eafe15da2a88f))
+* **univet:** relatório executivo de marketing, saneamento Loupes e audiência Ads ([abc5bcb](https://github.com/EverGreen-Agency/bioma/commit/abc5bcb63364601799a482858103ac976e01b63c))
+* **univet:** simplifica KPIs do BI e expande relatorio para 9 slides ([05dd1d6](https://github.com/EverGreen-Agency/bioma/commit/05dd1d6912e37a0fd5ee1d64c3bb59adda53ca9a))
+
+
+### Bug Fixes
+
+* **univet:** compacta Bastidores em 8 slides e acelera cache de produtos Nomus ([90d7337](https://github.com/EverGreen-Agency/bioma/commit/90d7337e42ec988603fee6921ba6401682f1ae40))
+* **univet:** compacta Bastidores em Plano 2027 e completa cache Nomus ([398d702](https://github.com/EverGreen-Agency/bioma/commit/398d7029a0425824bd8bacc990b65e417a17c326))
+
 ## [1.20.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.19.0...bioma-web-v1.20.0) (2026-12-11)
 
 
