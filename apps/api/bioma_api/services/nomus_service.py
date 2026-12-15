@@ -141,21 +141,29 @@ def _refresh_nomus_cache_sync() -> dict[str, Any]:
                     seen_pids.add(pid)
                     prioritized_pids.append(pid)
 
-            batch_limit = 14 if clients_just_loaded else 20
+            batch_limit = 14 if clients_just_loaded else 25
+            fetched_this_round = 0
+            hit_rate_limit = False
             for pid in prioritized_pids[:batch_limit]:
                 try:
                     prod = client.get_produto(pid)
                     label = (prod.get("descricao") or "").strip() or (prod.get("nome") or "").strip()
                     if label:
                         products_cache[pid] = label
+                        fetched_this_round += 1
                 except NomusError as exc:
                     if exc.status_code == 429:
+                        hit_rate_limit = True
                         logger.warning("Nomus 429 ao buscar produto #%s; mantendo cache parcial (%d itens).", pid, len(products_cache))
                         break
                     continue
                 except Exception:
                     continue
             _CACHE["products_cache"] = products_cache
+            # Se ainda restam produtos Loupes sem nome após cold-start, antecipa o próximo refresh em segundo plano
+            remaining_unresolved = len(prioritized_pids) - fetched_this_round
+            if clients_cache and (remaining_unresolved > 0 or hit_rate_limit):
+                _CACHE["fetched_at"] = max(0.0, now - _CACHE_TTL_SECONDS + 25.0)
         except Exception as exc:
             logger.warning("Falha ao atualizar dados do Nomus ERP: %s", exc)
             if not _CACHE["pedidos"]:
@@ -743,7 +751,13 @@ def compute_nomus_analytics(
             physical_items.append((canonical, qty, line_val))
 
         if physical_items:
-            # Preferência de rateio fiscal para lupas; se não houver lupa identificada no pedido, rateia entre os físicos
+            # Preferência de rateio fiscal para lupas; se houver item ainda sem descrição no pedido com 287,
+            # trata como Lupa Cirúrgica Personalizada para não exibir "Produto #XXXX" no ranking executivo.
+            if fiscal_service_total > 0:
+                physical_items = [
+                    ("Lupa Cirúrgica (Outros modelos)" if lbl.startswith("Produto #") else lbl, q, v)
+                    for lbl, q, v in physical_items
+                ]
             loupe_indices = [i for i, (lbl, _q, _v) in enumerate(physical_items) if lbl.startswith("Lupa")]
             target_indices = loupe_indices if loupe_indices else list(range(len(physical_items)))
             target_weight_sum = sum(physical_items[i][2] for i in target_indices)
