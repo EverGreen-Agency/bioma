@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.22.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.21.0...bioma-web-v1.22.0) (2026-12-15)
+
+
+### Features
+
+* **univet:** flag de curva de aprendizado inicial, foco em leads e entrada de alcance ([faa8101](https://github.com/EverGreen-Agency/bioma/commit/faa81016704f21735928e5806c6d3dbb980475b9))
+* **univet:** show learning phase band, strategy mix and campaign tags ([9801840](https://github.com/EverGreen-Agency/bioma/commit/9801840c04d8f79d7f38e6ae6227ddac4458d70d))
+
 ## [1.21.0](https://github.com/EverGreen-Agency/bioma/compare/bioma-web-v1.20.0...bioma-web-v1.21.0) (2026-12-15)
 
 
