@@ -281,4 +281,71 @@ def test_has_excluded_tag_aceita_variantes_de_teste():
     assert not has_excluded_tag(["VIP", "Recompra"])
 
 
+def test_since_ts_e_serie_mensal_e_semanal_com_marco_eg():
+    from datetime import date, datetime, timedelta, timezone
+
+    from bioma_api.services.kommo_portal import _build_monthly_and_weekly_series
+
+    brt = timezone(timedelta(hours=-3))
+    dec15 = datetime(2026, 12, 15, 15, 0, tzinfo=brt).timestamp()
+    since_sep28 = datetime(2026, 9, 28, 0, 0, tzinfo=brt).timestamp()
+
+    lead_oct = compact_lead(
+        {
+            "id": 301,
+            "created_at": int(datetime(2026, 10, 20, 12, 0, tzinfo=brt).timestamp()),
+            "updated_at": int(datetime(2026, 10, 20, 12, 0, tzinfo=brt).timestamp()),
+            "pipeline_id": 1,
+            "status_id": 10,
+        }
+    )
+    lead_pre = compact_lead(
+        {
+            "id": 300,
+            "created_at": int(datetime(2026, 9, 10, 12, 0, tzinfo=brt).timestamp()),
+            "updated_at": int(datetime(2026, 9, 10, 12, 0, tzinfo=brt).timestamp()),
+            "pipeline_id": 1,
+            "status_id": 10,
+        }
+    )
+    dash = build_dashboard([lead_pre, lead_oct], PIPELINES, 0, dec15, since_ts=since_sep28)
+    assert dash["totals"]["leads"] == 1
+    assert dash["timeline"][0]["start_ts"] == int(since_sep28)
+
+    daily_media = [
+        {"date": date(2026, 9, 20), "google_spend": 0.0, "meta_spend": 500.0, "impressions": 1000, "clicks": 50, "google_conv": 0.0, "meta_leads": 0},
+        {"date": date(2026, 9, 29), "google_spend": 100.0, "meta_spend": 200.0, "impressions": 2000, "clicks": 100, "google_conv": 5.0, "meta_leads": 10},
+        {"date": date(2026, 11, 10), "google_spend": 300.0, "meta_spend": 400.0, "impressions": 4000, "clicks": 200, "google_conv": 15.0, "meta_leads": 20},
+        {"date": date(2026, 12, 10), "google_spend": 250.0, "meta_spend": 350.0, "impressions": 3000, "clicks": 180, "google_conv": 12.0, "meta_leads": 25},
+    ]
+    orders = [
+        {"ts": datetime(2026, 10, 22, 10, 0, tzinfo=brt).timestamp(), "valor": 15000.0, "conciliated": True},
+        {"ts": datetime(2026, 11, 15, 10, 0, tzinfo=brt).timestamp(), "valor": 22000.0, "conciliated": False},
+    ]
+    monthly, weekly = _build_monthly_and_weekly_series(
+        [lead_pre, lead_oct],
+        set(),
+        orders,
+        daily_media,
+        since_date=date(2026, 9, 28),
+        now_ts=dec15,
+    )
+    assert len(monthly) == 3
+    assert monthly[0]["short_label"] == "Set/Out"
+    assert monthly[0]["spend"] == 300.0
+    assert monthly[0]["nomus_orders"] == 1
+    assert monthly[1]["short_label"] == "Nov"
+    assert monthly[1]["spend"] == 700.0
+    assert monthly[2]["is_partial"] is True
+    assert monthly[2]["ads_leads"] == 37
+
+    start_weeks = [w for w in weekly if w["is_eg_start_week"]]
+    assert len(start_weeks) == 1
+    assert start_weeks[0]["key"] == "2026-09-28"
+    assert weekly[0]["is_eg_operation"] is False
+    assert weekly[0]["spend"] == 0.0
+    assert any((not w["is_eg_operation"]) and w["spend"] == 500.0 for w in weekly)
+
+
+
 

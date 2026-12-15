@@ -176,6 +176,7 @@ def _dashboard_response(
     days: int,
     extra_contacts: list[dict[str, str]] | None = None,
     segment: str = "todos",
+    since_ts: float | None = None,
 ) -> dict:
     if not snapshot:
         return {"configured": configured, "subdomain": subdomain, "fetched_at": None, "dashboard": None}
@@ -186,6 +187,7 @@ def _dashboard_response(
         time.time(),
         extra_contacts=extra_contacts,
         segment=segment,
+        since_ts=since_ts,
     )
     return {
         "configured": configured,

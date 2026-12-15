@@ -12882,6 +12882,11 @@
             "title": "Dimensions",
             "type": "array"
           },
+          "eg_milestone_date": {
+            "default": "2026-09-28",
+            "title": "Eg Milestone Date",
+            "type": "string"
+          },
           "insights": {
             "default": [],
             "items": {
@@ -12906,6 +12911,22 @@
                 "type": "null"
               }
             ]
+          },
+          "media_weekly_timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WeeklyMediaTimelineBucket"
+            },
+            "title": "Media Weekly Timeline",
+            "type": "array"
+          },
+          "monthly_evolution": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MonthlyEvolutionBucket"
+            },
+            "title": "Monthly Evolution",
+            "type": "array"
           },
           "nomus": {
             "anyOf": [
@@ -12947,6 +12968,17 @@
             "default": "todos",
             "title": "Segment",
             "type": "string"
+          },
+          "since_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Date"
           },
           "site_clarity": {
             "anyOf": [
@@ -13569,6 +13601,17 @@
             "title": "Direct Revenue",
             "type": "number"
           },
+          "end_ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ts"
+          },
           "google_spend": {
             "default": 0.0,
             "title": "Google Spend",
@@ -13605,6 +13648,17 @@
             "default": 0.0,
             "title": "Spend",
             "type": "number"
+          },
+          "start_ts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Ts"
           }
         },
         "required": [
@@ -16277,6 +16331,121 @@
           "display_name"
         ],
         "title": "ModelCatalogUpsert",
+        "type": "object"
+      },
+      "MonthlyEvolutionBucket": {
+        "properties": {
+          "ads_leads": {
+            "default": 0,
+            "title": "Ads Leads",
+            "type": "integer"
+          },
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "conciliated_orders": {
+            "default": 0,
+            "title": "Conciliated Orders",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "crm_commercial_leads": {
+            "default": 0,
+            "title": "Crm Commercial Leads",
+            "type": "integer"
+          },
+          "crm_contacts": {
+            "default": 0,
+            "title": "Crm Contacts",
+            "type": "integer"
+          },
+          "crm_post_sale": {
+            "default": 0,
+            "title": "Crm Post Sale",
+            "type": "integer"
+          },
+          "days_count": {
+            "default": 0,
+            "title": "Days Count",
+            "type": "integer"
+          },
+          "google_spend": {
+            "default": 0.0,
+            "title": "Google Spend",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "is_partial": {
+            "default": false,
+            "title": "Is Partial",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "meta_spend": {
+            "default": 0.0,
+            "title": "Meta Spend",
+            "type": "number"
+          },
+          "nomus_orders": {
+            "default": 0,
+            "title": "Nomus Orders",
+            "type": "integer"
+          },
+          "nomus_revenue": {
+            "default": 0.0,
+            "title": "Nomus Revenue",
+            "type": "number"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "short_label": {
+            "title": "Short Label",
+            "type": "string"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "short_label"
+        ],
+        "title": "MonthlyEvolutionBucket",
         "type": "object"
       },
       "MonthlyTargetRequest": {
@@ -34300,6 +34469,95 @@
           "status"
         ],
         "title": "VaultStatusUpdate",
+        "type": "object"
+      },
+      "WeeklyMediaTimelineBucket": {
+        "properties": {
+          "ads_leads": {
+            "default": 0,
+            "title": "Ads Leads",
+            "type": "integer"
+          },
+          "clicks": {
+            "default": 0,
+            "title": "Clicks",
+            "type": "integer"
+          },
+          "cpl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpl"
+          },
+          "crm_commercial_leads": {
+            "default": 0,
+            "title": "Crm Commercial Leads",
+            "type": "integer"
+          },
+          "google_spend": {
+            "default": 0.0,
+            "title": "Google Spend",
+            "type": "number"
+          },
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "is_eg_operation": {
+            "default": true,
+            "title": "Is Eg Operation",
+            "type": "boolean"
+          },
+          "is_eg_start_week": {
+            "default": false,
+            "title": "Is Eg Start Week",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "meta_spend": {
+            "default": 0.0,
+            "title": "Meta Spend",
+            "type": "number"
+          },
+          "nomus_orders": {
+            "default": 0,
+            "title": "Nomus Orders",
+            "type": "integer"
+          },
+          "nomus_revenue": {
+            "default": 0.0,
+            "title": "Nomus Revenue",
+            "type": "number"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "spend": {
+            "default": 0.0,
+            "title": "Spend",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "range_label"
+        ],
+        "title": "WeeklyMediaTimelineBucket",
         "type": "object"
       },
       "WhatsAppMessageLogSummary": {
@@ -53864,6 +54122,23 @@
               "default": "todos",
               "title": "Segment",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           }
         ],
