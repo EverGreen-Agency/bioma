@@ -557,10 +557,25 @@ export function KommoDashboardBody({
 
   const mediaErrors = (media?.sources ?? []).filter((s) => s.status === "error" && s.last_error);
 
-  // Série temporal cruzando Nomus ERP + Mídia Paga
+  // Série temporal cruzando Nomus ERP + Mídia Paga (com marco literal de entrada EG em 28/09)
   const timeline = data.timeline ?? [];
   const hasAnyRevenueSeries = timeline.some((b) => (b.revenue ?? 0) > 0);
   const hasAnySpendSeries = timeline.some((b) => (b.spend ?? 0) > 0);
+  const egMilestone = useMemo(() => {
+    if (timeline.length === 0) return undefined;
+    const iso = data.eg_milestone_date ?? "2026-09-28";
+    const egTs = Math.floor(Date.parse(`${iso}T03:00:00Z`) / 1000);
+    if (!Number.isFinite(egTs)) return undefined;
+    const idx = timeline.findIndex(
+      (b) => b.start_ts != null && b.end_ts != null && egTs >= b.start_ts && egTs <= b.end_ts,
+    );
+    if (idx >= 0) {
+      const b = timeline[idx];
+      const frac = b.end_ts! > b.start_ts! ? (egTs - b.start_ts!) / (b.end_ts! - b.start_ts!) : 0;
+      return { position: idx + frac, label: "Entrada EG · 28/09" };
+    }
+    return undefined;
+  }, [data.eg_milestone_date, timeline]);
 
   // Mapa por estado (Kommo UF + Nomus orders_by_uf)
   const ufStateRows = useMemo(() => {
@@ -991,6 +1006,7 @@ export function KommoDashboardBody({
                   axisFormat={fmtCompactBRL}
                   hoverIndex={hoverBucket}
                   onHover={setHoverBucket}
+                  milestone={egMilestone}
                   showXAxis={!hasAnySpendSeries}
                   ariaLabel="Faturamento total Nomus por período"
                 />
@@ -1007,6 +1023,7 @@ export function KommoDashboardBody({
                   axisFormat={fmtInt}
                   hoverIndex={hoverBucket}
                   onHover={setHoverBucket}
+                  milestone={egMilestone}
                   showXAxis={!hasAnySpendSeries}
                   ariaLabel="Leads captados por período"
                 />
@@ -1030,6 +1047,7 @@ export function KommoDashboardBody({
                     axisFormat={fmtCompactBRL}
                     hoverIndex={hoverBucket}
                     onHover={setHoverBucket}
+                    milestone={egMilestone}
                     ariaLabel="Investimento em mídia por período"
                   />
                 </>

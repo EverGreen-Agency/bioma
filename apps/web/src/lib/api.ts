@@ -1029,6 +1029,8 @@ export type KommoTimelineBucket = {
   label: string;
   range_label: string;
   leads: number;
+  start_ts?: number | null;
+  end_ts?: number | null;
   orders?: number;
   revenue?: number;
   conciliated_revenue?: number;
@@ -1038,8 +1040,50 @@ export type KommoTimelineBucket = {
   meta_spend?: number;
 };
 
+export type MonthlyEvolutionBucket = {
+  key: string;
+  label: string;
+  short_label: string;
+  days_count: number;
+  is_partial: boolean;
+  spend: number;
+  google_spend: number;
+  meta_spend: number;
+  impressions: number;
+  clicks: number;
+  ads_leads: number;
+  cpl: number | null;
+  crm_contacts: number;
+  crm_commercial_leads: number;
+  crm_post_sale: number;
+  nomus_orders: number;
+  nomus_revenue: number;
+  conciliated_orders: number;
+  note?: string | null;
+};
+
+export type WeeklyMediaTimelineBucket = {
+  key: string;
+  label: string;
+  range_label: string;
+  is_eg_operation: boolean;
+  is_eg_start_week: boolean;
+  spend: number;
+  google_spend: number;
+  meta_spend: number;
+  clicks: number;
+  impressions: number;
+  ads_leads: number;
+  cpl: number | null;
+  crm_commercial_leads: number;
+  nomus_orders: number;
+  nomus_revenue: number;
+};
+
 export type KommoDashboard = {
   period_days: number;
+  since_date?: string | null;
+  eg_milestone_date?: string;
   segment?: string;
   totals: {
     leads_all_time: number;
@@ -1072,6 +1116,8 @@ export type KommoDashboard = {
     stages: { id: number; name: string; kind: "open" | "won" | "lost"; count: number }[];
   }[];
   timeline: KommoTimelineBucket[];
+  monthly_evolution?: MonthlyEvolutionBucket[];
+  media_weekly_timeline?: WeeklyMediaTimelineBucket[];
   dimensions: { key: string; label: string; filled: number; total: number; items: KommoRankedItem[] }[];
   quality: { key: string; label: string; filled: number; total: number }[];
   loss_reasons: KommoRankedItem[];

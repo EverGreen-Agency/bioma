@@ -169,12 +169,13 @@ interface StackedColumnsProps {
   hoverIndex: number | null;
   onHover: (index: number | null) => void;
   showXAxis?: boolean;
+  milestone?: { position: number; label: string };
   ariaLabel: string;
 }
 
-export function StackedColumns({ data, series, height, format, axisFormat, hoverIndex, onHover, showXAxis = true, ariaLabel }: StackedColumnsProps) {
+export function StackedColumns({ data, series, height, format, axisFormat, hoverIndex, onHover, showXAxis = true, milestone, ariaLabel }: StackedColumnsProps) {
   const [ref, width] = useMeasure<HTMLDivElement>();
-  const margin = { top: 10, right: 4, bottom: showXAxis ? 24 : 6, left: 72 };
+  const margin = { top: milestone ? 22 : 10, right: 4, bottom: showXAxis ? 24 : 6, left: 72 };
   const innerW = Math.max(0, width - margin.left - margin.right);
   const innerH = height - margin.top - margin.bottom;
   const totals = data.map((d) => d.values.reduce((sum, v) => sum + v, 0));
@@ -240,6 +241,36 @@ export function StackedColumns({ data, series, height, format, axisFormat, hover
               </g>
             );
           })}
+          {milestone && data.length > 0 && (() => {
+            const clamped = Math.max(0, Math.min(data.length, milestone.position));
+            const mx = margin.left + clamped * band;
+            const anchor = clamped < 1.2 ? 'start' : clamped > data.length - 1.2 ? 'end' : 'middle';
+            const tx = anchor === 'start' ? mx + 5 : anchor === 'end' ? mx - 5 : mx;
+            return (
+              <g pointerEvents="none">
+                <line
+                  x1={mx}
+                  x2={mx}
+                  y1={margin.top - 4}
+                  y2={margin.top + innerH}
+                  stroke="var(--uv-accent-ink, #27ae82)"
+                  strokeWidth={1.75}
+                  strokeDasharray="4 3"
+                />
+                <circle cx={mx} cy={margin.top - 4} r={3} fill="var(--uv-accent-ink, #27ae82)" />
+                <text
+                  x={tx}
+                  y={12}
+                  textAnchor={anchor}
+                  fontSize="10.5"
+                  fontWeight="700"
+                  fill="var(--uv-accent-ink, #27ae82)"
+                >
+                  {milestone.label}
+                </text>
+              </g>
+            );
+          })()}
         </svg>
       )}
       <ChartTooltip

@@ -464,10 +464,14 @@ export type EgClassifyTestResult = {
 };
 
 export const portalApi = {
-  dashboard: (slug: string, days: number, segment = "todos") =>
-    portalRequest<KommoDashboardResponse>(
-      `/portal-api/${slug}/kommo/dashboard?days=${days}&segment=${encodeURIComponent(segment)}`,
-    ),
+  dashboard: (slug: string, days: number, segment = "todos", since?: string | null) => {
+    const params = new URLSearchParams({
+      days: String(days),
+      segment,
+    });
+    if (since) params.set("since", since);
+    return portalRequest<KommoDashboardResponse>(`/portal-api/${slug}/kommo/dashboard?${params.toString()}`);
+  },
 
   status: (slug: string, key: string) => portalRequest<EgStatus>(`/portal-api/${slug}/eg/status`, { key }),
   connect: (slug: string, key: string, subdomain: string, accessToken: string) =>

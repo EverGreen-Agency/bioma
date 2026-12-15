@@ -12892,6 +12892,11 @@ export interface components {
             /** Dimensions */
             dimensions: components["schemas"]["KommoDimension"][];
             /**
+             * Eg Milestone Date
+             * @default 2026-09-28
+             */
+            eg_milestone_date: string;
+            /**
              * Insights
              * @default []
              */
@@ -12899,6 +12904,16 @@ export interface components {
             /** Loss Reasons */
             loss_reasons: components["schemas"]["KommoRankedItem"][];
             media?: components["schemas"]["MediaAnalyticsSummary"] | null;
+            /**
+             * Media Weekly Timeline
+             * @default []
+             */
+            media_weekly_timeline: components["schemas"]["WeeklyMediaTimelineBucket"][];
+            /**
+             * Monthly Evolution
+             * @default []
+             */
+            monthly_evolution: components["schemas"]["MonthlyEvolutionBucket"][];
             nomus?: components["schemas"]["NomusAnalyticsSummary"] | null;
             /** Period Days */
             period_days: number;
@@ -12916,6 +12931,8 @@ export interface components {
              * @default todos
              */
             segment: string;
+            /** Since Date */
+            since_date?: string | null;
             site_clarity?: components["schemas"]["SiteClaritySummary"] | null;
             /**
              * Stale After Days
@@ -13149,6 +13166,8 @@ export interface components {
              * @default 0
              */
             direct_revenue: number;
+            /** End Ts */
+            end_ts?: number | null;
             /**
              * Google Spend
              * @default 0
@@ -13180,6 +13199,8 @@ export interface components {
              * @default 0
              */
             spend: number;
+            /** Start Ts */
+            start_ts?: number | null;
         };
         /** KommoUfCount */
         KommoUfCount: {
@@ -14194,6 +14215,89 @@ export interface components {
              * @default 50
              */
             quality_score: number;
+        };
+        /** MonthlyEvolutionBucket */
+        MonthlyEvolutionBucket: {
+            /**
+             * Ads Leads
+             * @default 0
+             */
+            ads_leads: number;
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /**
+             * Conciliated Orders
+             * @default 0
+             */
+            conciliated_orders: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Crm Commercial Leads
+             * @default 0
+             */
+            crm_commercial_leads: number;
+            /**
+             * Crm Contacts
+             * @default 0
+             */
+            crm_contacts: number;
+            /**
+             * Crm Post Sale
+             * @default 0
+             */
+            crm_post_sale: number;
+            /**
+             * Days Count
+             * @default 0
+             */
+            days_count: number;
+            /**
+             * Google Spend
+             * @default 0
+             */
+            google_spend: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Is Partial
+             * @default false
+             */
+            is_partial: boolean;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Meta Spend
+             * @default 0
+             */
+            meta_spend: number;
+            /**
+             * Nomus Orders
+             * @default 0
+             */
+            nomus_orders: number;
+            /**
+             * Nomus Revenue
+             * @default 0
+             */
+            nomus_revenue: number;
+            /** Note */
+            note?: string | null;
+            /** Short Label */
+            short_label: string;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
         };
         /** MonthlyTargetRequest */
         MonthlyTargetRequest: {
@@ -20797,6 +20901,72 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "expired" | "rotating" | "compromised" | "revoked";
+        };
+        /** WeeklyMediaTimelineBucket */
+        WeeklyMediaTimelineBucket: {
+            /**
+             * Ads Leads
+             * @default 0
+             */
+            ads_leads: number;
+            /**
+             * Clicks
+             * @default 0
+             */
+            clicks: number;
+            /** Cpl */
+            cpl?: number | null;
+            /**
+             * Crm Commercial Leads
+             * @default 0
+             */
+            crm_commercial_leads: number;
+            /**
+             * Google Spend
+             * @default 0
+             */
+            google_spend: number;
+            /**
+             * Impressions
+             * @default 0
+             */
+            impressions: number;
+            /**
+             * Is Eg Operation
+             * @default true
+             */
+            is_eg_operation: boolean;
+            /**
+             * Is Eg Start Week
+             * @default false
+             */
+            is_eg_start_week: boolean;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Meta Spend
+             * @default 0
+             */
+            meta_spend: number;
+            /**
+             * Nomus Orders
+             * @default 0
+             */
+            nomus_orders: number;
+            /**
+             * Nomus Revenue
+             * @default 0
+             */
+            nomus_revenue: number;
+            /** Range Label */
+            range_label: string;
+            /**
+             * Spend
+             * @default 0
+             */
+            spend: number;
         };
         /** WhatsAppMessageLogSummary */
         WhatsAppMessageLogSummary: {
@@ -32653,6 +32823,7 @@ export interface operations {
             query?: {
                 days?: number;
                 segment?: string;
+                since?: string | null;
             };
             header?: never;
             path: {
