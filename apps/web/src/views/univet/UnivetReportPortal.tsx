@@ -106,20 +106,12 @@ const REPORT_SLIDES: SlideMeta[] = [
     subtitle: "Base Nomus ERP saneada exclusivamente para a linha Loupes — sem Safety/Laser e com item fiscal rateado nas lupas.",
   },
   {
-    id: "bastidores",
-    number: 8,
-    shortTitle: "Bastidores",
-    kicker: "08 · O Trabalho Invisível",
-    title: "A Máquina Construída nos Bastidores",
-    subtitle: "Infraestrutura de dados, automação comercial com IA Maia e arquitetura SEO/GEO que sustentam a escala em 2027.",
-  },
-  {
     id: "proximos-passos",
-    number: 9,
+    number: 8,
     shortTitle: "Plano 2027",
-    kicker: "09 · Recesso & Aceleração",
-    title: "Recesso Blindado, IA Maia & Plano 2027",
-    subtitle: "Operação contínua no fim de ano, repescagem automatizada em janeiro e consolidação de CAC/ROAS real em fevereiro.",
+    kicker: "08 · Operação Integrada, Recesso & Aceleração",
+    title: "Bastidores da Máquina, Recesso & Plano 2027",
+    subtitle: "Os 5 pilares já no ar, recesso blindado, repescagem via IA Maia em janeiro e CAC/ROAS real em fevereiro.",
   },
 ];
 
@@ -1633,9 +1625,9 @@ export function UnivetReportPortal() {
               </div>
             </article>
 
-            {/* ==================== SLIDE 8: BASTIDORES DA MÁQUINA (COMPLETO!) ==================== */}
+            {/* ==================== SLIDE 8: BASTIDORES & PLANO DE AÇÃO 2027 ==================== */}
             <article
-              id="report-slide-bastidores"
+              id="report-slide-proximos-passos"
               className={`uvReportSlide${!isSlideVisible(7) ? " uvReportSlide--hidden" : ""}`}
             >
               <header className="uvReportSlideHead">
@@ -1644,94 +1636,41 @@ export function UnivetReportPortal() {
                   <h2 className="uvReportTitle">{REPORT_SLIDES[7].title}</h2>
                   <p className="uvReportSubtitle">{REPORT_SLIDES[7].subtitle}</p>
                 </div>
-                <span className="uvReportBadgeAccent">Entregas Estruturais no Ar</span>
-              </header>
-
-              <div className="uvReportPillarsGrid">
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Layers size={18} />
-                  </div>
-                  <h4>1. Central de Inteligência em Tempo Real</h4>
-                  <p>
-                    Unificamos <strong>7 fontes</strong> num painel único (Google Ads, Meta Ads, Instagram, Search Console,
-                    Site/Clarity, Kommo CRM e Nomus ERP), eliminando planilhas manuais e cegueira de funil.
-                  </p>
-                  <span className="uvReportPillarProof">Portal ao vivo · atualização contínua</span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Bot size={18} />
-                  </div>
-                  <h4>2. Agente de IA Maia 24/7 no WhatsApp</h4>
-                  <p>
-                    Atende os <strong>{fmtPct(derived.foraHorarioShare, 0)} de contatos fora do expediente</strong>, tira
-                    dúvidas iniciais de preço/catálogo, coleta dados e transfere interessados para o comercial pela regra{" "}
-                    <strong>15 min + 15 min → Primeiro atendimento</strong>.
-                  </p>
-                  <span className="uvReportPillarProof">Transbordo + recesso configurados</span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Radar size={18} />
-                  </div>
-                  <h4>3. Rastreamento Ponta a Ponta (Site → CRM → Ads)</h4>
-                  <p>
-                    Captura automática de UTMs, cliques de anúncio e código <strong>REF invisível</strong> no WhatsApp,
-                    preparando o envio de conversões reais (Meta CAPI / Google) para o algoritmo buscar mais compradores.
-                  </p>
-                  <span className="uvReportPillarProof">
-                    {fmtInt(derived.clarityWaClicks)} cliques e {fmtInt(derived.clarityLeads)} atribuições por página
-                  </span>
-                </div>
-
-                <div className="uvReportPillar">
-                  <div className="uvReportPillarIcon">
-                    <Cpu size={18} />
-                  </div>
-                  <h4>4. Motor Próprio de Classificação &amp; Saneamento</h4>
-                  <p>
-                    Filtrou contatos internos da empresa, separou pós-venda de venda nova, isolou a linha Loupes no Nomus
-                    (sem Safety/Laser) e conciliou pedidos do ERP com o CRM.
-                  </p>
-                  <span className="uvReportPillarProof">
-                    {fmtInt(derived.commercialLeads)} oportunidades limpas ·{" "}
-                    {derived.tri ? `${fmtPct(derived.tri.conciliated_pct)} pedidos conciliados` : "ERP integrado"}
-                  </span>
-                </div>
-
-                <div className="uvReportPillar uvReportPillar--wide">
-                  <div className="uvReportPillarIcon">
-                    <Search size={18} />
-                  </div>
-                  <div>
-                    <h4>5. Nova Arquitetura Orgânica (SEO &amp; Busca por IA / GEO)</h4>
-                    <p>
-                      Saltamos de <strong>18 para 29 páginas indexadas</strong> com páginas por especialidade médica e
-                      odontológica, lupas, fotóforos e guias técnicos, além de <code>llms.txt</code> e atualização do
-                      preview de link para <strong>&ldquo;Lupas Cirúrgicas&rdquo;</strong>.
-                    </p>
-                  </div>
-                  <span className="uvReportPillarProof">+61% páginas indexadas no ar</span>
-                </div>
-              </div>
-            </article>
-
-            {/* ==================== SLIDE 9: RECESSO & PLANO DE AÇÃO 2027 ==================== */}
-            <article
-              id="report-slide-proximos-passos"
-              className={`uvReportSlide${!isSlideVisible(8) ? " uvReportSlide--hidden" : ""}`}
-            >
-              <header className="uvReportSlideHead">
-                <div>
-                  <span className="uvReportKicker">{REPORT_SLIDES[8].kicker}</span>
-                  <h2 className="uvReportTitle">{REPORT_SLIDES[8].title}</h2>
-                  <p className="uvReportSubtitle">{REPORT_SLIDES[8].subtitle}</p>
-                </div>
                 <span className="uvReportBadgeAccent">Dezembro 2026 → CIOSP &amp; Fev/2027</span>
               </header>
+
+              <div className="uvReportPillarsCompact">
+                <div>
+                  <Layers size={14} />
+                  <span>
+                    <strong>Central em Tempo Real:</strong> 7 fontes unificadas
+                  </span>
+                </div>
+                <div>
+                  <Bot size={14} />
+                  <span>
+                    <strong>IA Maia 24/7:</strong> acolhe {fmtPct(derived.foraHorarioShare, 0)} fora do horário
+                  </span>
+                </div>
+                <div>
+                  <Radar size={14} />
+                  <span>
+                    <strong>Rastreamento REF/UTM:</strong> site → CRM → ERP
+                  </span>
+                </div>
+                <div>
+                  <Cpu size={14} />
+                  <span>
+                    <strong>Saneamento IA:</strong> Loupes limpa e sem pós-venda
+                  </span>
+                </div>
+                <div>
+                  <Search size={14} />
+                  <span>
+                    <strong>SEO/GEO + Site:</strong> 18 → 29 páginas + Lupas Cirúrgicas
+                  </span>
+                </div>
+              </div>
 
               <div className="uvReportRoadmapGrid">
                 <div className="uvReportRoadCard">
@@ -1810,7 +1749,7 @@ export function UnivetReportPortal() {
             {canSeeEg && showAlignment && (
               <article
                 id="report-slide-alinhamento"
-                className={`uvReportSlide uvReportInternalOnly${!isSlideVisible(9) ? " uvReportSlide--hidden" : ""}`}
+                className={`uvReportSlide uvReportInternalOnly${!isSlideVisible(8) ? " uvReportSlide--hidden" : ""}`}
               >
                 <header className="uvReportSlideHead">
                   <div>
